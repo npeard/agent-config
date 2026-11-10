@@ -63,7 +63,9 @@ VALUE_FLAGS = frozenset(
 PACKAGE_RUNNERS = frozenset({"pixi", "uv", "poetry", "hatch"})
 RUNNERS = re.compile(r"python[\d.]*|pixi|uv|poetry|hatch|bash|sh|julia|Rscript|node")
 XDIST_ATTACHED = re.compile(r"-n(auto|logical|[1-9]\d*)")
-BENCH_NAME = re.compile(r"bench|benchmark|timing")
+# Only at the start of a name part, so `scaling_bench.py` and `benchmarks/`
+# count but a GUI called `workbench` is not mistaken for a timing run.
+BENCH_NAME = re.compile(r"(?<![a-z])(?:bench|timing)")
 
 
 def unwrap(words):
