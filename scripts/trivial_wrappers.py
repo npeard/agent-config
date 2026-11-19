@@ -1,125 +1,109 @@
 #!/usr/bin/env python
-"""Flag functions too thin to justify existing: trivial wrappers, one-use helpers.
+"""Flag files dense with definitions too thin to justify existing.
 
 CODING_STANDARDS rule 13 and the Lazy Element / Middle Man smells are
-judgement calls, and agents keep producing single-statement, single-use
-helpers in scripts a reader scans top to bottom. Each is a name the reader
-must hold and a jump they must make for no logic gained. This makes the call
-mechanical.
+judgement calls, and judged one definition at a time each thin helper looks
+harmless. The defect is their density: a file built as a stack of
+forwarders, where the reader jumps several names deep to reach the logic.
+So the rules are per file:
+
+- ``one-liners``: at most one non-method function (module-level or nested)
+  whose body is a single code line. A one-liner with more than 3 call sites
+  -- in its own file plus every module of the repo that imports it -- has
+  earned its name and does not count. Decorated functions (fixtures,
+  registrations, ``@overload``) and stubs (``...`` or ``pass``) do not count.
+- ``thin-class``: a class with fewer than 8 code lines in its body, except
+  dataclasses, NamedTuple, TypedDict, Enum, Protocol and exception/warning
+  classes, which are declarations rather than indirection.
+- ``thin-override`` (reported, never fails): a thin class that overrides a
+  method of its base, since polymorphism needs a class however small. A base
+  defined in the same file is checked by method name; an external base
+  cannot be seen, so any method other than ``__init__`` counts.
+
+Docstrings, comments and blank lines are not code lines. Test files
+(``test_*.py``, ``*_test.py``, ``conftest.py``, anything under ``tests/``
+or ``test/``) are skipped, and not counted as callers: one-line fixtures and
+small grouping classes are their idiom, and a call from a test is not reuse.
 
 Usage:
     python scripts/trivial_wrappers.py [--gate] PATH...
 
 PATH is a ``.py`` file or a directory searched recursively. Prints
-``path:line: <kind>: <name> (<n> call sites)`` per finding. Report mode exits
-0; ``--gate`` exits 1 on any finding. A file that cannot be read or parsed
-fails in both modes, since nothing was checked.
+``path:line: <rule>: <names> -- <fix>``. Without ``--gate`` it exits 0;
+with it, exits 1 on any ``one-liners`` or ``thin-class`` finding. A file
+that cannot be read or parsed fails in both modes, since nothing was
+checked.
 
-A finding is a module-level or nested function (methods are excluded) that is
-
-- ``trivial-wrapper``: its body, docstring excluded, is one statement -- a
-  return, bare expression or assignment -- whose value is a call, attribute,
-  constructor, literal or comprehension; or
-- ``single-use-helper``: private (``_``-prefixed) or nested, or public in a
-  script (a module with an ``if __name__`` block, whose functions have no
-  outside callers), and referenced exactly once in its module.
-
-A function that is both reports as a trivial wrapper. A public function
-referenced from the ``if __name__ == "__main__":`` block is an entry point
-and exempt, as is any decorated function, ``test_*`` function, or stub
-(``...`` body, e.g. an ``@overload``). Recursive calls are not uses.
-``# wrapper-ok: <reason>`` on the ``def`` line silences a
-finding; a marker with no reason is a ``bare-marker`` finding, the same
-convention as scripts/suppressions.py.
-
-Deliberately crude, like surface_area.py: call sites are every load of the
-bare name anywhere in the module, so a shadowing variable or a same-named
-function elsewhere in the file inflates the count.
+Deliberately crude, like surface_area.py: call sites are loads of the bare
+name, and an importing module is matched by the imported module's last
+dotted component, so a same-named module elsewhere in the repo adds callers.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
-import re
 import sys
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
-MARKER = re.compile(r"#\s*wrapper-ok\b(?P<rest>.*)")
-
-# The value kinds the spec calls trivial. Arithmetic, names and conditionals
-# are absent: they are logic, however short.
-TRIVIAL_VALUES = (
-    ast.Call,
-    ast.Attribute,
-    ast.Constant,
-    ast.List,
-    ast.Tuple,
-    ast.Set,
-    ast.Dict,
-    ast.ListComp,
-    ast.SetComp,
-    ast.DictComp,
-    ast.GeneratorExp,
-    ast.JoinedStr,
-)
-
+MAX_ONE_LINERS = 1
+EXEMPT_CALL_SITES = 3
+MIN_CLASS_LINES = 8
+EXEMPT_BASES = {
+    "NamedTuple",
+    "TypedDict",
+    "Enum",
+    "IntEnum",
+    "StrEnum",
+    "Flag",
+    "IntFlag",
+    "Protocol",
+    "BaseException",
+    "Exception",
+}
 FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 
 
 @dataclass(frozen=True)
 class Finding:
     line: int
-    kind: str
-    name: str
-    call_sites: int
+    rule: str
+    names: tuple[str, ...]
+    fails: bool
+    fix: str
 
 
-def has_reason(rest: str) -> bool:
-    """Whether the text after a marker explains anything."""
-    return bool(re.search(r"[A-Za-z]{3}", rest.strip(" -#:")))
-
-
-def functions(
-    node: ast.AST, *, nested: bool, in_class: bool
-) -> Iterator[tuple[FunctionNode, bool]]:
-    """Every non-method function with whether it is nested in another function.
-
-    ``in_class`` carries through a class body's nested classes and ``if``
-    blocks, so a method is excluded at any depth; a function nested in a
-    method is not a method.
-    """
+def functions(node: ast.AST, *, in_class: bool) -> Iterator[FunctionNode]:
+    """Every non-method function; one nested in a method is not a method."""
     for child in ast.iter_child_nodes(node):
         if isinstance(child, FunctionNode):
             if not in_class:
-                yield child, nested
-            yield from functions(child, nested=True, in_class=False)
+                yield child
+            yield from functions(child, in_class=False)
         else:
             yield from functions(
-                child,
-                nested=nested,
-                in_class=in_class or isinstance(child, ast.ClassDef),
+                child, in_class=in_class or isinstance(child, ast.ClassDef)
             )
 
 
-def statements(func: FunctionNode) -> list[ast.stmt]:
-    """The body without its docstring."""
-    body = func.body
-    if (
-        isinstance(body[0], ast.Expr)
-        and isinstance(body[0].value, ast.Constant)
-        and isinstance(body[0].value.value, str)
-    ):
-        return body[1:]
-    return body
+def docstring_lines(tree: ast.Module) -> set[int]:
+    docs = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Module | ast.ClassDef | FunctionNode)
+            and ast.get_docstring(node, clean=False) is not None
+        ):
+            first = node.body[0]
+            docs.update(range(first.lineno, first.end_lineno + 1))
+    return docs
 
 
 def is_stub(func: FunctionNode) -> bool:
-    """A placeholder or @overload signature: no statements, `pass` or `...`."""
-    body = statements(func)
+    body = func.body[1:] if ast.get_docstring(func) is not None else func.body
     return not body or (
         len(body) == 1
         and (
@@ -133,77 +117,171 @@ def is_stub(func: FunctionNode) -> bool:
     )
 
 
-def is_trivial(func: FunctionNode) -> bool:
-    body = statements(func)
-    if len(body) != 1:
-        return False
-    stmt = body[0]
-    if isinstance(stmt, ast.Return | ast.Expr | ast.Assign | ast.AnnAssign):
-        return isinstance(stmt.value, TRIVIAL_VALUES)
-    return False
+def base_name(node: ast.expr) -> str:
+    """``Protocol`` for ``typing.Protocol[T]``; ``""`` for anything else."""
+    if isinstance(node, ast.Subscript):
+        node = node.value
+    if isinstance(node, ast.Call):
+        node = node.func
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return node.id if isinstance(node, ast.Name) else ""
 
 
-def is_main_guard(node: ast.stmt) -> bool:
-    """Whether ``node`` is ``if __name__ == "__main__":``."""
-    if not (isinstance(node, ast.If) and isinstance(node.test, ast.Compare)):
-        return False
-    test = node.test
-    operands = [test.left, *test.comparators]
-    return (
-        len(test.ops) == 1
-        and isinstance(test.ops[0], ast.Eq)
-        and any(isinstance(o, ast.Name) and o.id == "__name__" for o in operands)
-        and any(isinstance(o, ast.Constant) and o.value == "__main__" for o in operands)
+def is_declaration(cls: ast.ClassDef) -> bool:
+    if any(base_name(d) == "dataclass" for d in cls.decorator_list):
+        return True
+    return any(
+        name in EXEMPT_BASES or name.endswith(("Error", "Exception", "Warning"))
+        for name in map(base_name, cls.bases)
     )
 
 
-def check(source: str) -> list[Finding]:
-    """Findings for one module's source, in line order."""
+def method_names(cls: ast.ClassDef) -> set[str]:
+    return {n.name for n in cls.body if isinstance(n, FunctionNode)}
+
+
+def overrides(cls: ast.ClassDef, local: dict[str, ast.ClassDef]) -> list[str]:
+    """The methods of ``cls`` that override one of its bases'."""
+    bases = [b for b in map(base_name, cls.bases) if b not in {"", "object"}]
+    if not bases:
+        return []
+    if all(b in local for b in bases):
+        inherited = set().union(*(method_names(local[b]) for b in bases))
+        return sorted(method_names(cls) & inherited)
+    return sorted(method_names(cls) - {"__init__"})
+
+
+def check(source: str, stem: str, callers: dict[tuple[str, str], int]) -> list[Finding]:
+    """Findings for one module, given ``(stem, name)`` call sites elsewhere."""
     tree = ast.parse(source)
     lines = source.splitlines()
+    docs = docstring_lines(tree)
+
+    def code_lines(first: int, last: int) -> int:
+        return sum(
+            n not in docs and lines[n - 1].strip()[:1] not in {"", "#"}
+            for n in range(first, last + 1)
+        )
+
     uses = Counter(
         n.id
         for n in ast.walk(tree)
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
     )
-    is_script = any(is_main_guard(stmt) for stmt in tree.body)
-    entry_points = {
-        n.id
-        for stmt in tree.body
-        if is_main_guard(stmt)
-        for n in ast.walk(stmt)
-        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
-    }
-    found = []
-    for func, nested in functions(tree, nested=False, in_class=False):
-        name = func.name
+    one_liners = []
+    for func in functions(tree, in_class=False):
+        if func.decorator_list or is_stub(func):
+            continue
+        if code_lines(func.body[0].lineno, func.end_lineno) != 1:
+            continue
         # A recursive call is the function using itself, not a caller.
         own = sum(
-            isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Load)
+            isinstance(n, ast.Name)
+            and n.id == func.name
+            and isinstance(n.ctx, ast.Load)
             for n in ast.walk(func)
         )
-        sites = uses[name] - own
-        # The marker may sit on any line of a multi-line signature.
-        # The signature may span lines, and a one-line body shares the line
-        # its colon is on; either way the marker belongs to the def.
-        first = func.body[0]
-        shares_line = ":" in lines[first.lineno - 1][: first.col_offset]
-        header = lines[func.lineno - 1 : first.lineno - (not shares_line)]
-        marker = next(filter(None, map(MARKER.search, header)), None)
-        if marker and not has_reason(marker.group("rest")):
-            found.append(Finding(func.lineno, "bare-marker", name, sites))
+        if (
+            uses[func.name] - own + callers.get((stem, func.name), 0)
+            <= EXEMPT_CALL_SITES
+        ):
+            one_liners.append(func)
+    found = []
+    if len(one_liners) > MAX_ONE_LINERS:
+        one_liners.sort(key=lambda f: f.lineno)
+        found.append(
+            Finding(
+                one_liners[MAX_ONE_LINERS].lineno,
+                "one-liners",
+                tuple(f.name for f in one_liners),
+                True,
+                f"{len(one_liners)} one-line functions with at most "
+                f"{EXEMPT_CALL_SITES} call sites; keep at most {MAX_ONE_LINERS}: "
+                "inline the rest at their call sites",
+            )
+        )
+    classes = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)]
+    local = {c.name: c for c in classes}
+    for cls in classes:
+        size = code_lines(cls.body[0].lineno, cls.end_lineno)
+        if size >= MIN_CLASS_LINES or is_declaration(cls):
             continue
-        # A decorator is a use (registration, fixture, route) and pytest
-        # collects test_* by name, so neither has a visible call site.
-        if marker or func.decorator_list or name.startswith("test_") or is_stub(func):
-            continue
-        if not nested and name in entry_points and name[0] != "_":
-            continue
-        if is_trivial(func):
-            found.append(Finding(func.lineno, "trivial-wrapper", name, sites))
-        elif (is_script or nested or name.startswith("_")) and sites == 1:
-            found.append(Finding(func.lineno, "single-use-helper", name, sites))
+        if over := overrides(cls, local):
+            fix = f"{size} code lines, overrides {', '.join(over)}; reported only"
+            found.append(Finding(cls.lineno, "thin-override", (cls.name,), False, fix))
+        else:
+            fix = (
+                f"{size} code lines (< {MIN_CLASS_LINES}): inline it into its "
+                "caller or merge it into the class it serves"
+            )
+            found.append(Finding(cls.lineno, "thin-class", (cls.name,), True, fix))
     return sorted(found, key=lambda f: f.line)
+
+
+def is_test(path: Path) -> bool:
+    name = path.name
+    return (
+        name == "conftest.py"
+        or name.startswith("test_")
+        or name.endswith("_test.py")
+        or bool({"tests", "test"} & set(path.parts[:-1]))
+    )
+
+
+def repo_root(path: Path) -> Path:
+    path = path.resolve()
+    return next((p for p in path.parents if (p / ".git").exists()), path.parent)
+
+
+@cache
+def repo_callers(root: Path) -> dict[Path, Counter]:
+    """Per non-test module under ``root``, its loads of imported names.
+
+    Keys are ``(module stem, name)``: ``from a.lib import f; f()``,
+    ``from a import lib; lib.f()`` and an importlib-loaded ``lib.f()`` all
+    count toward ``("lib", "f")``.
+    """
+    index = {}
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root)
+        if is_test(rel) or any(p.startswith(".") for p in rel.parts):
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+            continue
+        names, modules = {}, {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    modules[a.asname or a.name] = a.name.rpartition(".")[2]
+            elif isinstance(node, ast.ImportFrom):
+                stem = (node.module or "").rpartition(".")[2]
+                for a in node.names:
+                    # The imported name may be a function or a submodule.
+                    names[a.asname or a.name] = (stem, a.name)
+                    modules[a.asname or a.name] = a.name
+        counts = Counter()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                if node.id in names:
+                    counts[names[node.id]] += 1
+            elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                # A module loaded by importlib binds no import, so a bare
+                # ``platform_paths.f`` is read as the module of that name.
+                module = modules.get(node.value.id, node.value.id)
+                counts[(module, node.attr)] += 1
+        index[path.resolve()] = counts
+    return index
+
+
+def callers_of(path: Path) -> Counter:
+    total = Counter()
+    for other, counts in repo_callers(repo_root(path)).items():
+        if other != path.resolve():
+            total.update(counts)
+    return total
 
 
 def python_files(paths: list[str]) -> Iterator[Path]:
@@ -216,21 +294,24 @@ def main(argv: list[str] | None = None) -> int:
     # Escape what cp1252 stdout cannot encode; see check_ascii.main.
     sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--gate", action="store_true", help="exit 1 on any finding")
+    parser.add_argument("--gate", action="store_true", help="exit 1 on any failure")
     parser.add_argument("paths", nargs="+", help="files or directories to scan")
     args = parser.parse_args(argv)
-    total, failed = 0, False
+    failed = broken = False
     for path in python_files(args.paths):
+        if is_test(path):
+            continue
         try:
-            findings = check(path.read_text(encoding="utf-8"))
+            source = path.read_text(encoding="utf-8")
+            findings = check(source, path.stem, callers_of(path))
         except (OSError, SyntaxError, UnicodeDecodeError) as exc:
             print(f"{path}: cannot be checked ({exc})", file=sys.stderr)
-            failed = True
+            broken = True
             continue
         for f in findings:
-            print(f"{path}:{f.line}: {f.kind}: {f.name} ({f.call_sites} call sites)")
-        total += len(findings)
-    return int(failed or (args.gate and total > 0))
+            print(f"{path}:{f.line}: {f.rule}: {', '.join(f.names)} -- {f.fix}")
+            failed |= f.fails
+    return int(broken or (args.gate and failed))
 
 
 if __name__ == "__main__":

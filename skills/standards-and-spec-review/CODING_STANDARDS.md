@@ -264,10 +264,12 @@ class Graph:
 ```
 
 A module `surface_area.py` flags is a candidate, not a finding: judge
-whether it is shallow before reporting it.
+whether it is shallow before reporting it. Many thin definitions in one
+file are the same defect without a new file; the `trivial-wrappers`
+density hook enforces it.
 
 Examples: a function earns its name by shared logic;
-`pixi run trivial-wrappers` lists the rest.
+`pixi run trivial-wrappers` flags the files where they pile up.
 
 ## Fallback lens: the classic smells
 

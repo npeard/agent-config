@@ -169,7 +169,7 @@ CP1252_CASES = {
         (FIXTURES / "forward_refs" / "forward.typ").read_text(encoding="utf-8"),
     ),
     "trivial-wrappers": one_file(
-        "rho.py", "def f(x):\n    return g(x)\n\n\nf(1)\nf(2)\n"
+        "rho.py", "def f(x):\n    return g(x)\n\n\ndef h(x):\n    return x\n"
     ),
     "preflight": rho_branch,
     "new-report": lambda root: [
