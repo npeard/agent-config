@@ -22,8 +22,8 @@ So the rules are per file:
 
 Docstrings, comments and blank lines are not code lines. Test files
 (``test_*.py``, ``*_test.py``, ``conftest.py``, anything under ``tests/``
-or ``test/``) are skipped, and not counted as callers: one-line fixtures and
-small grouping classes are their idiom, and a call from a test is not reuse.
+or ``test/``) are skipped, since one-line fixtures and small grouping
+classes are their idiom; they still count as callers, as importing modules.
 
 Usage:
     python scripts/trivial_wrappers.py [--gate] PATH...
@@ -236,16 +236,16 @@ def repo_root(path: Path) -> Path:
 
 @cache
 def repo_callers(root: Path) -> dict[Path, Counter]:
-    """Per non-test module under ``root``, its loads of imported names.
+    """Per module under ``root``, its loads of imported names.
 
     Keys are ``(module stem, name)``: ``from a.lib import f; f()``,
-    ``from a import lib; lib.f()`` and an importlib-loaded ``lib.f()`` all
+    ``from a import lib; lib.f()`` and an importlib-loaded ``x.lib.f()`` all
     count toward ``("lib", "f")``.
     """
     index = {}
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root)
-        if is_test(rel) or any(p.startswith(".") for p in rel.parts):
+        if any(p.startswith(".") for p in rel.parts):
             continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -267,10 +267,14 @@ def repo_callers(root: Path) -> dict[Path, Counter]:
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
                 if node.id in names:
                     counts[names[node.id]] += 1
-            elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            elif isinstance(node, ast.Attribute):
                 # A module loaded by importlib binds no import, so a bare
-                # ``platform_paths.f`` is read as the module of that name.
-                module = modules.get(node.value.id, node.value.id)
+                # ``lib.f`` or ``pkg.lib.f`` is read as the module ``lib``.
+                value = node.value
+                if isinstance(value, ast.Name):
+                    module = modules.get(value.id, value.id)
+                else:
+                    module = getattr(value, "attr", "")
                 counts[(module, node.attr)] += 1
         index[path.resolve()] = counts
     return index

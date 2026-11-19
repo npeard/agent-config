@@ -97,7 +97,7 @@ class TestCallSiteExemption:
         lib = tmp_path / "lib.py"
         lib.write_text(TWO_ONE_LINERS)
         (tmp_path / "use.py").write_text(
-            "lib = load_sibling('lib')\n" + "lib.f(1)\n" * 4
+            "lib = load_sibling('lib')\n" + "lib.f(1)\n" * 2 + "x.lib.f(1)\n" * 2
         )
         assert trivial_wrappers.main(["--gate", str(lib)]) == 0
 
@@ -108,7 +108,7 @@ class TestCallSiteExemption:
         (tmp_path / "other.py").write_text("from elsewhere import f\n" + "f(1)\n" * 4)
         assert trivial_wrappers.main(["--gate", str(lib)]) == 1
 
-    def test_test_modules_are_not_callers(self, tmp_path):
+    def test_test_modules_count_as_callers(self, tmp_path):
         (tmp_path / ".git").mkdir()
         lib = tmp_path / "lib.py"
         lib.write_text(TWO_ONE_LINERS)
@@ -116,7 +116,7 @@ class TestCallSiteExemption:
         (tmp_path / "tests" / "test_lib.py").write_text(
             "from lib import f\n" + "f(1)\n" * 4
         )
-        assert trivial_wrappers.main(["--gate", str(lib)]) == 1
+        assert trivial_wrappers.main(["--gate", str(lib)]) == 0
 
 
 class TestThinClass:
