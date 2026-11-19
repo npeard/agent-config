@@ -53,19 +53,9 @@ import tempfile
 from pathlib import Path
 
 
-def forward_slashed(path) -> str:
-    """One separator convention everywhere, so two paths are comparable."""
-    return str(path).replace(os.sep, "/")
-
-
 def resolve(path: str) -> str:
     """Resolved and forward-slashed, with real case preserved."""
-    return forward_slashed(os.path.realpath(os.path.normpath(path)))
-
-
-def canonical(path: str) -> str:
-    """Resolved and lowercased: the form every pattern test uses."""
-    return resolve(path).lower()
+    return os.path.realpath(os.path.normpath(path)).replace(os.sep, "/")
 
 
 # Where specs live. `docs/superpowers/` is the writing-plans convention; the
@@ -125,7 +115,7 @@ this rule, and CODING_STANDARDS.md rule 11 for the author-facing half.\
 
 def is_spec(path: str) -> bool:
     """Whether this path is a spec or plan document."""
-    lowered = canonical(path)
+    lowered = resolve(path).lower()
     if not lowered.endswith(".md"):
         return False
     if any(fragment in lowered for fragment in SPEC_DIR_FRAGMENTS):
@@ -191,7 +181,7 @@ def main() -> int:
         return 0
 
     session = str(payload.get("session_id") or "")
-    project = canonical(payload.get("cwd") or os.getcwd())
+    project = resolve(payload.get("cwd") or os.getcwd()).lower()
     if not once_per_session(session, project):
         return 0
 

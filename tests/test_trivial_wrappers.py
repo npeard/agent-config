@@ -92,6 +92,15 @@ class TestCallSiteExemption:
         )
         assert trivial_wrappers.main(["--gate", str(lib)]) == 0
 
+    def test_package_init_is_keyed_by_the_package_name(self, tmp_path):
+        (tmp_path / ".git").mkdir()
+        init = tmp_path / "pkg" / "__init__.py"
+        init.parent.mkdir()
+        init.write_text(TWO_ONE_LINERS)
+        (tmp_path / "use_a.py").write_text("from pkg import f\nf(1)\nf(2)\n")
+        (tmp_path / "use_b.py").write_text("import pkg\npkg.f(1)\npkg.f(2)\n")
+        assert trivial_wrappers.main(["--gate", str(init)]) == 0
+
     def test_attribute_on_an_importlib_loaded_module_counts(self, tmp_path):
         (tmp_path / ".git").mkdir()
         lib = tmp_path / "lib.py"
@@ -206,6 +215,11 @@ class TestCli:
     def test_unparseable_file_fails_rather_than_passing_silently(self, tmp_path):
         path = tmp_path / "broken.py"
         path.write_text("def f(:\n")
+        assert trivial_wrappers.main([str(path)]) == 1
+
+    def test_source_with_null_bytes_fails_rather_than_crashing(self, tmp_path):
+        path = tmp_path / "nul.py"
+        path.write_bytes(b"x = 1\x00\n")
         assert trivial_wrappers.main([str(path)]) == 1
 
 

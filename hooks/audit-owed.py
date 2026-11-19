@@ -123,10 +123,6 @@ GIT_OPTIONS_WITH_VALUE = frozenset(
 HEREDOC = re.compile(r"(?<!<)<<-?\s*([\"\']?)([A-Za-z_][A-Za-z0-9_]*)\1")
 
 
-def is_config_asset(path: str) -> bool:
-    return path.startswith(CONFIG_PREFIXES) or path in CONFIG_FILES
-
-
 def without_heredocs(command: str) -> str:
     """The command with heredoc bodies removed.
 
@@ -201,32 +197,6 @@ def commits(command: str) -> bool:
         is_commit(tokens)
         for tokens in hook_lib.shell_commands(without_heredocs(command), tokenize)
     )
-
-
-def failed(response) -> bool:
-    """True only when the payload positively says the command failed.
-
-    This is the whole success guard, and it is deliberately incomplete. The
-    Bash payload carries stdout/stderr/interrupted and no exit status, so a
-    pre-commit rejection is invisible here. Two git-based proxies were tried
-    and both were wrong: "is the index clean" suppressed a path-limited commit
-    that had genuinely landed an asset, and "is the asset still staged" cost a
-    third subprocess -- three git calls at five seconds each against the ten
-    second budget register_hooks.py writes, so the hook could be killed
-    mid-run.
-
-    What is left unguarded is bounded and cheap: on a failed commit HEAD is the
-    *previous* commit, whose assets the idempotence check below has already
-    recorded, so nothing is emitted. The single exception is a branch's
-    first-ever commit failing, which records one line in a gitignored marker
-    that `pixi run audit --clear-owed` removes. That is a better trade than a
-    proxy wrong in a new way each round.
-
-    An earlier version also looked for `exit_code`/`is_error`, which are
-    transcript fields rather than hook-payload ones, so that guard was inert.
-    `interrupted` is the one failure the payload does report.
-    """
-    return bool(isinstance(response, dict) and response.get("interrupted"))
 
 
 def checkout_and_branch(cwd: str) -> tuple[str, str]:
@@ -350,7 +320,29 @@ def main() -> None:
     if not isinstance(command, str) or not commits(command):
         return
 
-    if failed(data.get("tool_response")):
+    # Success guard: skip only when the payload positively says the command
+    # failed (`interrupted`).
+    # This is the whole success guard, and it is deliberately incomplete. The
+    # Bash payload carries stdout/stderr/interrupted and no exit status, so a
+    # pre-commit rejection is invisible here. Two git-based proxies were tried
+    # and both were wrong: "is the index clean" suppressed a path-limited commit
+    # that had genuinely landed an asset, and "is the asset still staged" cost a
+    # third subprocess -- three git calls at five seconds each against the ten
+    # second budget register_hooks.py writes, so the hook could be killed
+    # mid-run.
+    #
+    # What is left unguarded is bounded and cheap: on a failed commit HEAD is the
+    # *previous* commit, whose assets the idempotence check below has already
+    # recorded, so nothing is emitted. The single exception is a branch's
+    # first-ever commit failing, which records one line in a gitignored marker
+    # that `pixi run audit --clear-owed` removes. That is a better trade than a
+    # proxy wrong in a new way each round.
+    #
+    # An earlier version also looked for `exit_code`/`is_error`, which are
+    # transcript fields rather than hook-payload ones, so that guard was inert.
+    # `interrupted` is the one failure the payload does report.
+    response = data.get("tool_response")
+    if isinstance(response, dict) and response.get("interrupted"):
         return
 
     # Where the commit happened. Without this the hook judged any `git commit`
@@ -396,7 +388,11 @@ def main() -> None:
     # commit landed; only the marker goes to the main checkout, because a
     # worktree is deleted when its branch merges and an obligation recorded
     # inside one dies with it.
-    touched = {p for p in committed_paths(resolved) if is_config_asset(p)}
+    touched = {
+        p
+        for p in committed_paths(resolved)
+        if p.startswith(CONFIG_PREFIXES) or p in CONFIG_FILES
+    }
     if not touched:
         return
 

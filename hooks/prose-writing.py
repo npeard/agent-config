@@ -52,40 +52,26 @@ from pathlib import Path, PurePosixPath
 import hook_lib
 
 
-def forward_slashed(path) -> str:
-    """One separator convention everywhere, so two paths are comparable.
-
-    project_root used str() directly and so returned OS-native separators
-    while resolve() returned forward slashes. Harmless in the product -- the
-    value is only a hash key -- but it made the two functions' outputs
-    incomparable, which showed up as a Windows-only test failure against
-    correct code.
-    """
-    return str(path).replace(os.sep, "/")
-
-
 def resolve(path: str) -> str:
     """Resolved and forward-slashed, with real case preserved.
 
     Use this whenever the result will touch the filesystem.
     """
-    return forward_slashed(os.path.realpath(os.path.normpath(path)))
-
-
-def canonical(path: str) -> str:
-    """Resolved and lowercased: the form every pattern test uses."""
-    return resolve(path).lower()
+    # One separator convention everywhere, so two paths are comparable:
+    # project_root once returned OS-native separators, which made its output
+    # incomparable with this one (a Windows-only test failure, correct code).
+    return os.path.realpath(os.path.normpath(path)).replace(os.sep, "/")
 
 
 # Same resolution order as audit-owed.py: the env overrides, then the link the
 # installer writes, so the hook works from any clone path.
-MASTER_REPO = canonical(
+MASTER_REPO = resolve(
     os.path.expanduser(
         os.environ.get("AGENT_CONFIG_REPO")
         or os.environ.get("CLAUDE_CONFIG_REPO")
         or "~/.agents/agent-config"
     )
-)
+).lower()
 SUFFIXES = (".tex", ".typ", ".bib", ".md", ".txt", ".rst")
 
 # Files that are prose-shaped but are bookkeeping or configuration. OUTLINE.md
@@ -263,7 +249,7 @@ def resolve_destination(path: str, base: str) -> str:
     was being joined onto cwd as a literal "~" directory, so realpath could
     not follow install.sh's symlink back into the master repo. The self-guard
     missed and the hook advised promoting a file already being edited here --
-    exactly what canonical()'s docstring says the realpath exists to prevent.
+    exactly what the realpath in resolve() exists to prevent.
     """
     expanded = os.path.expanduser(path)
     return expanded if os.path.isabs(expanded) else os.path.join(base, expanded)
@@ -291,7 +277,7 @@ def relevant(path: str) -> bool:
     # Asked of the platform rather than pattern-matched, because the temp
     # directory is /tmp, /private/tmp or /var/folders/... depending on the
     # machine, and prose written there is by definition throwaway.
-    if path.startswith(canonical(tempfile.gettempdir()) + "/"):
+    if path.startswith(resolve(tempfile.gettempdir()).lower() + "/"):
         return False
     if PurePosixPath(path).stem in EXCLUDED_STEMS:
         return False
@@ -317,8 +303,8 @@ def project_root(path: str) -> str:
     start = Path(path).parent
     for candidate in (start, *start.parents):
         if (candidate / ".git").exists():
-            return forward_slashed(candidate)
-    return forward_slashed(start)
+            return str(candidate).replace(os.sep, "/")
+    return str(start).replace(os.sep, "/")
 
 
 def main():

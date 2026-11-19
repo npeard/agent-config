@@ -92,8 +92,11 @@ def test_uncapped_xdist_is_denied_with_the_capped_command(command, monkeypatch, 
     "command",
     ["pytest -n 4", "cd r && pytest -n 4", "(pytest -n 4)", "{ pytest -n 4; }"],
 )
-def test_the_capped_command_is_exported_and_stays_valid_shell(command):
-    fixed = compute_guard.capped(command)
+def test_the_capped_command_is_exported_and_stays_valid_shell(
+    command, monkeypatch, capsys
+):
+    reason = pre(command, monkeypatch, capsys)["permissionDecisionReason"]
+    fixed = reason.split("Re-issue as: ", 1)[1]
     assert fixed == f"export {CAPS}; {command}"
     subprocess.run(["bash", "-n", "-c", fixed], check=True)
 

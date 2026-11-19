@@ -75,9 +75,8 @@ repos:
         name: Thin-definition density (CODING_STANDARDS rule 13)
         entry: pixi run --manifest-path pixi.toml -e dev python scripts/trivial_wrappers.py --gate
         language: system
-        # scripts/ only for now: hooks/ and install.py still fail, and are
-        # inlined in a later change.
-        files: ^scripts/.*\.py$
+        # install.py still fails and is inlined in a later change.
+        files: ^(scripts|hooks)/.*\.py$
 
 -   repo: meta
     hooks:

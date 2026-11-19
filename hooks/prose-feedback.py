@@ -57,17 +57,9 @@ from pathlib import Path
 import hook_lib
 
 
-def resolve(path: str) -> str:
-    """Resolved and forward-slashed, with real case preserved.
-
-    Use this whenever the result will touch the filesystem.
-    """
-    return os.path.realpath(os.path.normpath(path)).replace(os.sep, "/")
-
-
 def canonical(path: str) -> str:
-    """Resolved and lowercased: the form every pattern test uses."""
-    return resolve(path).lower()
+    """Resolved, forward-slashed and lowercased: the form every pattern test uses."""
+    return os.path.realpath(os.path.normpath(path)).replace(os.sep, "/").lower()
 
 
 # Same resolution order as audit-owed.py: the env overrides, then the link the
@@ -541,7 +533,11 @@ def main():
     candidates, named = edited_paths(data, tool_input, since)
     paths = [
         path
-        for path in map(resolve, candidates)
+        # Real case preserved: these paths touch the filesystem.
+        for path in (
+            os.path.realpath(os.path.normpath(c)).replace(os.sep, "/")
+            for c in candidates
+        )
         if relevant(path.lower()) and os.path.isfile(path)
     ][:MAX_FILES]
     if not paths:

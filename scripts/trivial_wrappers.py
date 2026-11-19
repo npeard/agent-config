@@ -307,8 +307,10 @@ def main(argv: list[str] | None = None) -> int:
             continue
         try:
             source = path.read_text(encoding="utf-8")
-            findings = check(source, path.stem, callers_of(path))
-        except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+            # A package's __init__.py is imported by the package's name.
+            stem = path.resolve().parent.name if path.stem == "__init__" else path.stem
+            findings = check(source, stem, callers_of(path))
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError) as exc:
             print(f"{path}: cannot be checked ({exc})", file=sys.stderr)
             broken = True
             continue
