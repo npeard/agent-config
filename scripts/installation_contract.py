@@ -8,22 +8,15 @@ GUIDANCE_NAME = "AGENTS.md"
 CODEX_HEADER = "<!-- Generated from {source}; rerun this repository's installer to refresh. -->\n\n"
 
 
-def canonical_guidance(repo: Path) -> str:
-    return (repo / GUIDANCE_NAME).read_text(encoding="utf-8")
-
-
-def claude_stub(repo: Path) -> str:
-    return f"@{(repo / GUIDANCE_NAME).as_posix()}\n"
-
-
 def codex_snapshot(repo: Path) -> str:
     source = (repo / GUIDANCE_NAME).as_posix()
-    return CODEX_HEADER.format(source=source) + canonical_guidance(repo)
+    guidance = (repo / GUIDANCE_NAME).read_text(encoding="utf-8")
+    return CODEX_HEADER.format(source=source) + guidance
 
 
 def instruction_adapters(repo: Path, home: Path) -> tuple[tuple[Path, str], ...]:
     return (
-        (home / ".claude" / "CLAUDE.md", claude_stub(repo)),
+        (home / ".claude" / "CLAUDE.md", f"@{(repo / GUIDANCE_NAME).as_posix()}\n"),
         (home / ".codex" / "AGENTS.md", codex_snapshot(repo)),
     )
 

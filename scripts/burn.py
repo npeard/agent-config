@@ -385,19 +385,17 @@ def transcript_files(project: str | None) -> list[tuple[Path, bool]]:
     return top + sub
 
 
-def session_of(path: Path, is_subagent: bool) -> str:
-    """The orchestrator session a transcript belongs to.
+def owner(path: Path, is_subagent: bool) -> tuple[str, str]:
+    """The orchestrator session and the project a transcript belongs to.
 
     A subagent file sits two directories below its session, so its cost is
     attributed to the session that spawned it rather than to a session of its
     own -- otherwise the per-session totals would split one piece of work in
     two and the delegation ratio would have no denominator.
     """
-    return path.parent.parent.name if is_subagent else path.stem
-
-
-def project_of(path: Path, is_subagent: bool) -> str:
-    return path.parent.parent.parent.name if is_subagent else path.parent.name
+    if is_subagent:
+        return path.parent.parent.name, path.parent.parent.parent.name
+    return path.stem, path.parent.name
 
 
 class Burn:
@@ -527,7 +525,7 @@ def collect(files: list[tuple[Path, bool]], since: str = "") -> dict[str, Burn]:
             lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
-        key = session_of(path, is_subagent)
+        key, project = owner(path, is_subagent)
         # tool_use id -> the command, if that call was delegable reading,
         # and "" otherwise. A result arrives in a later record than the call
         # that caused it, so sizing it by origin needs this join; without it
@@ -577,7 +575,7 @@ def collect(files: list[tuple[Path, bool]], since: str = "") -> dict[str, Burn]:
             message = record.get("message")
             if not isinstance(message, dict):
                 continue
-            burn = sessions.setdefault(key, Burn(project_of(path, is_subagent)))
+            burn = sessions.setdefault(key, Burn(project))
             burn.see(timestamp)
             usage = message.get("usage")
             if isinstance(usage, dict):
@@ -648,11 +646,6 @@ def nearest_rank(sizes_asc: list[int], percentile: int) -> int:
     return sizes_asc[max((percentile * len(sizes_asc) - 1) // 100, 0)]
 
 
-def all_read_sizes(sessions) -> list[tuple[int, str]]:
-    """Every session's read sizes as one list, for distribution()."""
-    return [entry for session in sessions for entry in session.read_sizes]
-
-
 def distribution(sizes: list[tuple[int, str]]) -> dict:
     """The shape of read-only result sizes, not just their mean.
 
@@ -706,7 +699,7 @@ def summary(sessions: dict[str, Burn]) -> dict:
     """Machine-readable, for tracking the two regression signals over time."""
     rounds = [b.review_rounds for b in sessions.values() if b.review_rounds]
     result_chars = sum(b.result_chars for b in sessions.values())
-    spread = distribution(all_read_sizes(sessions.values()))
+    spread = distribution([e for b in sessions.values() for e in b.read_sizes])
     share = spread["total"] / result_chars if result_chars else 0.0
     return {
         "sessions": len(sessions),
@@ -805,7 +798,7 @@ def render(sessions: dict[str, Burn], since: str, show_sessions: bool) -> None:
 
     dispatch_costs = [c for b in ordered for c in b.dispatch_costs]
     result_chars = sum(b.result_chars for b in ordered)
-    spread = distribution(all_read_sizes(ordered))
+    spread = distribution([e for b in ordered for e in b.read_sizes])
     read_only_chars = spread["total"]
     if result_chars:
         print(

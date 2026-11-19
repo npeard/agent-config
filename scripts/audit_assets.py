@@ -171,42 +171,21 @@ def script_files(root: Path = REPO_ROOT) -> list[Path]:
     return sorted((root / "scripts").glob("*.py"))
 
 
-def hook_files(root: Path = REPO_ROOT) -> list[Path]:
-    return sorted((root / "hooks").glob("*.py"))
-
-
 def rel(path: Path, root: Path = REPO_ROOT) -> str:
     return path.relative_to(root).as_posix()
-
-
-def skill_texts(root: Path = REPO_ROOT) -> list[tuple[Path, str]]:
-    """Every SKILL.md with its contents, read once.
-
-    Three checks want the same text -- the trigger clause, the budgets, and
-    the overlap scan -- and each walking skill_files itself meant the same
-    file was read three times and the same two lines written three times.
-    """
-    return [(path, path.read_text(encoding="utf-8")) for path in skill_files(root)]
-
-
-def first_clause(text: str) -> str:
-    """Up to the first sentence- or clause-ending mark.
-
-    The description is read top-down, so a trigger that arrives after a
-    leading sentence is a trigger the reader reaches second.
-    """
-    return re.split(r"[,.;:]|\s--\s|\s-\s", text, maxsplit=1)[0].strip()
 
 
 def check_trigger_shaped(root: Path = REPO_ROOT) -> list[Finding]:
     """P1: the description is the trigger."""
     out = []
-    for path, text in skill_texts(root):
-        value = description(text)
+    for path in skill_files(root):
+        value = description(path.read_text(encoding="utf-8"))
         if not value:
             out.append(Finding(1, rel(path, root), "no description in frontmatter"))
             continue
-        clause = first_clause(value)
+        # Up to the first sentence- or clause-ending mark: the description is
+        # read top-down, so a trigger after a leading sentence is reached second.
+        clause = re.split(r"[,.;:]|\s--\s|\s-\s", value, maxsplit=1)[0].strip()
         if not clause.lower().startswith(TRIGGER_OPENERS):
             out.append(
                 Finding(
@@ -274,8 +253,8 @@ def overlap_pairs(root: Path = REPO_ROOT) -> list[tuple[float, str, str]]:
     itself, which was twenty duplicated lines earning nothing.
     """
     described = []
-    for path, text in skill_texts(root):
-        value = description(text)
+    for path in skill_files(root):
+        value = description(path.read_text(encoding="utf-8"))
         if value:
             described.append((rel(path.parent, root), content_words(value)))
     scored = []
@@ -349,7 +328,9 @@ def required_references(path: Path, text: str) -> list[Path]:
     may point at the *project's* file of the same name, and AGENTS.md has its
     own ceiling already.
     """
-    named = {m.group(1).lower() for m in REQUIRED_READ.finditer(unfenced(text))}
+    named = {
+        m.group(1).lower() for m in REQUIRED_READ.finditer(FENCED_BLOCK.sub("", text))
+    }
     return [p for p in reference_files(path.parent) if p.name.lower() in named]
 
 
@@ -412,7 +393,8 @@ def check_budgets(root: Path = REPO_ROOT) -> list[Finding]:
     out += budget(
         "AGENTS.md", n, AGENTS_MD_WARN_WORDS, AGENTS_MD_MAX_WORDS, 3, f"{n} words"
     )
-    for path, text in skill_texts(root):
+    for path in skill_files(root):
+        text = path.read_text(encoding="utf-8")
         n = words(text)
         out += budget(
             rel(path, root),
@@ -560,23 +542,15 @@ READ_THE_SOURCE = re.compile(
 )
 
 
+# Stripped before READ_THE_SOURCE and REQUIRED_READ only. Those checks are
+# about an instruction to the reader, and inside a fence the same sentence is
+# an illustration -- AGENT_ASSET_PRINCIPLES.md documents this very
+# anti-pattern with a `Flag:` example, and a check that cannot tell a
+# counter-example from a directive reports the file teaching the rule as
+# breaking it. Not applied to the name-resolution checks: a script path or
+# task name in a fence is still a pointer a reader will follow, and README's
+# command block is exactly that.
 FENCED_BLOCK = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
-
-
-def unfenced(text: str) -> str:
-    """`text` with fenced code blocks removed.
-
-    Applied to READ_THE_SOURCE only. That check is about an instruction to
-    the reader, and inside a fence the same sentence is an illustration --
-    AGENT_ASSET_PRINCIPLES.md documents this very anti-pattern with a `Flag:`
-    example, and a check that cannot tell a counter-example from a directive
-    reports the file teaching the rule as breaking it.
-
-    Not applied to the name-resolution checks: a script path or task name in
-    a fence is still a pointer a reader will follow, and README's command
-    block is exactly that.
-    """
-    return FENCED_BLOCK.sub("", text)
 
 
 def prose_files(root: Path = REPO_ROOT) -> list[Path]:
@@ -638,7 +612,7 @@ def check_script_references(root: Path = REPO_ROOT) -> list[Finding]:
                     f"names `pixi run {name}`, which is not a task in pixi.toml",
                 )
             )
-        for hit in READ_THE_SOURCE.findall(unfenced(text)):
+        for hit in READ_THE_SOURCE.findall(FENCED_BLOCK.sub("", text)):
             out.append(
                 Finding(
                     4,
@@ -663,7 +637,7 @@ def layout_section(text: str) -> str:
     The finding below says "add a Layout entry", so the check has to mean
     that: a bare substring anywhere satisfied it, including inside a fence,
     and a README whose only mention of a skill was `ls skills/bloated` in a
-    command block passed. Fences go for the same reason as in unfenced() --
+    command block passed. Fences go for the same reason as at FENCED_BLOCK --
     inside one, a name is an example of usage rather than a description of
     the asset.
 
@@ -671,7 +645,7 @@ def layout_section(text: str) -> str:
     layout-file problem, and a check that reports every asset at once is one
     nobody reads.
     """
-    body = unfenced(text)
+    body = FENCED_BLOCK.sub("", text)
     start = body.find(LAYOUT_HEADING)
     if start == -1:
         return body
@@ -712,7 +686,7 @@ def check_asset_documented(root: Path = REPO_ROOT) -> list[Finding]:
     if not layout.is_file():
         return []
     region = layout_section(layout.read_text(encoding="utf-8"))
-    assets = [*hook_files(root), *script_files(root)]
+    assets = [*sorted((root / "hooks").glob("*.py")), *script_files(root)]
     assets += [d for d in sorted((root / "skills").glob("*")) if d.is_dir()]
     out = []
     for path in assets:
@@ -795,7 +769,7 @@ def check_read_and_emit(root: Path = REPO_ROOT) -> list[Finding]:
     plain stdout.
     """
     out = []
-    for path in [*script_files(root), *hook_files(root)]:
+    for path in [*script_files(root), *sorted((root / "hooks").glob("*.py"))]:
         if path.name == SELF:
             continue
         text = path.read_text(encoding="utf-8")
@@ -1259,12 +1233,10 @@ def clear_owed(root: Path) -> str:
     # either side: keep other branches that still exist, prune the rest.
     alive = live_branches(root)
 
-    def survives(b: str) -> bool:
-        # Unscoped entries have no branch to survive as, so they prune here.
-        return bool(b) and (b == branch or b in alive)
-
-    kept = [(b, a) for b, a in obligations if survives(b)]
-    keep_di = {(b, a): sha for (b, a), sha in discharges.items() if survives(b)}
+    # Unscoped entries have no branch to survive as, so they prune here.
+    survivors = {branch, *alive} - {""}
+    kept = [(b, a) for b, a in obligations if b in survivors]
+    keep_di = {(b, a): sha for (b, a), sha in discharges.items() if b in survivors}
     pruned = (len(obligations) - len(kept)) + (len(discharges) - len(keep_di))
 
     mine = [a for b, a in kept if b == branch]

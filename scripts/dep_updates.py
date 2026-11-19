@@ -215,10 +215,6 @@ def _newer(candidate: str, *baselines: str | None) -> bool:
     return key is not None
 
 
-def _normalize(name: str) -> str:
-    return re.sub(r"[-_.]+", "-", name).lower()
-
-
 def _manifest(root: Path) -> Path | None:
     if (root / "pixi.toml").is_file():
         return root / "pixi.toml"
@@ -470,7 +466,7 @@ def _conda_identity(pypi_name: str, reverse: dict[str, list[str]]) -> str:
     (checked 2026-09-23), so normalizing reported both as absent.
     """
     name = pypi_name.lower()
-    candidates = reverse.get(_normalize(pypi_name), [])
+    candidates = reverse.get(re.sub(r"[-_.]+", "-", pypi_name).lower(), [])
     return name if name in candidates or not candidates else candidates[0]
 
 
@@ -566,7 +562,9 @@ def _cross_source(pool, locked, mapping, fetch, run, platform, deadline):
     reverse: dict[str, list[str]] = {}
     for conda_name, pypi_name in (mapping or {}).items():
         if pypi_name:
-            reverse.setdefault(_normalize(pypi_name), []).append(conda_name)
+            reverse.setdefault(re.sub(r"[-_.]+", "-", pypi_name).lower(), []).append(
+                conda_name
+            )
     jobs = []
     for pkg, envs in locked.values():
         if pkg["kind"] == "conda":
@@ -745,10 +743,6 @@ def _cache_path(root: Path) -> Path:
     return root / ".pixi" / "agent-drift" / "deps.json"
 
 
-def _lock_path(root: Path) -> Path:
-    return _cache_path(root).with_name("refresh.lock")
-
-
 def _stamp(root: Path, manifest: Path) -> dict:
     return {
         "lock_sha256": _sha256(root / "pixi.lock"),
@@ -796,15 +790,15 @@ def last_known(root: Path) -> tuple[DepReport, float] | None:
     return _apply_acks(report, _acked(data)), checked_at
 
 
-def as_of(checked_at: float) -> str:
-    """The label for a result read from the cache, by local date."""
-    return time.strftime("as of %Y-%m-%d", time.localtime(checked_at))
-
-
 def refresh_running(
     root: Path, *, now: float, pid_alive: Callable[[int], bool]
 ) -> bool:
-    return lock_holder(_lock_path(root), now=now, pid_alive=pid_alive) is not None
+    return (
+        lock_holder(
+            _cache_path(root).with_name("refresh.lock"), now=now, pid_alive=pid_alive
+        )
+        is not None
+    )
 
 
 @dataclass
@@ -831,7 +825,8 @@ class CacheView:
         """The suffix for a stale report's summary; empty when fresh."""
         if self.state == "fresh" or self.checked_at is None:
             return ""
-        return f" ({as_of(self.checked_at)}; {self.refresh})"
+        as_of = time.strftime("as of %Y-%m-%d", time.localtime(self.checked_at))
+        return f" ({as_of}; {self.refresh})"
 
 
 def cache_view(
@@ -1077,11 +1072,6 @@ def release_lock(path: Path, *, pid: int) -> None:
         path.unlink(missing_ok=True)
 
 
-def _exit_on_signal(signum, _frame):
-    # SystemExit unwinds main's finally, which kills the pixi children.
-    raise SystemExit(128 + signum)
-
-
 def _report(root: Path, args) -> int:
     start = time.time()
     report = check(
@@ -1121,7 +1111,7 @@ def main(argv: list[str]) -> int:
     if not args.refresh or _manifest(root) is None:
         return _report(root, args)
 
-    lock, pid = _lock_path(root), os.getpid()
+    lock, pid = _cache_path(root).with_name("refresh.lock"), os.getpid()
     holder = acquire_lock(
         lock, pid=pid, now=time.time(), pid_alive=platform_paths.pid_alive
     )
@@ -1133,7 +1123,11 @@ def main(argv: list[str]) -> int:
         for name in ("SIGTERM", "SIGBREAK")
         if hasattr(signal, name)
     ]
-    previous = {signum: signal.signal(signum, _exit_on_signal) for signum in trapped}
+    # SystemExit unwinds the finally below, which kills the pixi children.
+    previous = {
+        signum: signal.signal(signum, lambda signum, _frame: sys.exit(128 + signum))
+        for signum in trapped
+    }
     try:
         return _report(root, args)
     finally:

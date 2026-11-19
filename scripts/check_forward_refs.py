@@ -90,8 +90,7 @@ class Event:
     in_appendix: bool
 
 
-def strip_latex_comments(text: str) -> str:
-    return re.sub(r"(?<!\\)%[^\n]*", "", text)
+LATEX_COMMENT = re.compile(r"(?<!\\)%[^\n]*")
 
 
 def strip_typst_comments(text: str) -> str:
@@ -137,7 +136,7 @@ def latex_events(
     included twice; the first definition of a label would win anyway.
     """
     visited.add(path.resolve())
-    text = strip_latex_comments(path.read_text(encoding="utf-8"))
+    text = LATEX_COMMENT.sub("", path.read_text(encoding="utf-8"))
     events: list[Event] = []
     for m in LATEX_TOKEN.finditer(text):
         line = text.count("\n", 0, m.start()) + 1
@@ -229,7 +228,7 @@ def begins_document(path: Path) -> bool:
     # Streamed so a large non-root file is read only as far as it must be.
     try:
         with path.open(encoding="utf-8", errors="replace") as lines:
-            return any("\\begin{document}" in strip_latex_comments(x) for x in lines)
+            return any("\\begin{document}" in LATEX_COMMENT.sub("", x) for x in lines)
     except OSError:
         return False
 
