@@ -11,6 +11,10 @@ import pytest
 import thresholds
 
 
+def numbers(line: str) -> list[float]:
+    return [float(m.group()) for m in thresholds.NUMBER.finditer(thresholds.code(line))]
+
+
 def diff(before: str, after: str, path: str = "t.py") -> str:
     return f"+++ b/{path}\n@@\n-{before}\n+{after}\n"
 
@@ -37,7 +41,7 @@ class TestLoosened:
     def test_scientific_notation_is_parsed_as_one_number(self):
         """Without it, abs=1e-9 -> abs=1e-3 parsed as 9 -> 3 and read as a
         tightening, hiding a tolerance relaxed by six orders of magnitude."""
-        assert thresholds.numbers("abs=1e-3") == [1e-3]
+        assert numbers("abs=1e-3") == [1e-3]
 
     def test_underscored_integers(self):
         found = thresholds.findings(
@@ -107,7 +111,7 @@ class TestParsingRobustness:
         assert found and "upper bound" in found[0]
 
     def test_underscored_numbers_still_parse(self):
-        assert thresholds.numbers("assert n < 50_000") == [50000.0]
+        assert numbers("assert n < 50_000") == [50000.0]
 
     def test_finding_is_attributed_to_the_right_file(self):
         """The path was updated at `+++` while the pending hunk was flushed at
@@ -198,7 +202,7 @@ class TestRenames:
         )
 
     def test_a_digit_inside_an_identifier_is_not_a_number(self):
-        assert thresholds.numbers("assert v1_norm < 5") == [5.0]
+        assert numbers("assert v1_norm < 5") == [5.0]
 
 
 class TestNamedLimits:

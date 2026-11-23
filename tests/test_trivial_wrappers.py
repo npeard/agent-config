@@ -9,227 +9,226 @@ import trivial_wrappers
 
 FIXTURES = Path(__file__).parent / "fixtures" / "trivial_wrappers"
 
+TWO_ONE_LINERS = "def f(x):\n    return g(x)\n\n\ndef h(x):\n    return x + 1\n"
+SPLIT_BASE = "class B:\n" + "".join(
+    f"    def m{i}(self):\n        a = {i}\n        return a\n" for i in range(3)
+)
 
-def findings(source: str) -> list[tuple[str, str, int]]:
-    """(kind, name, call sites) per finding, in source order."""
-    return [(f.kind, f.name, f.call_sites) for f in trivial_wrappers.check(source)]
+
+def findings(source: str) -> list[tuple[str, tuple[str, ...]]]:
+    """(rule, names) per finding, in source order, with no other modules."""
+    return [(f.rule, f.names) for f in trivial_wrappers.check(source, "m", {})]
 
 
-class TestTrivialWrapper:
+class TestOneLiners:
+    def test_one_one_liner_per_file_passes(self):
+        assert findings("def f(x):\n    return g(x)\n") == []
+
+    def test_two_one_liners_fail_and_name_both(self):
+        assert findings(TWO_ONE_LINERS) == [("one-liners", ("f", "h"))]
+
+    def test_nested_non_method_one_liner_counts(self):
+        source = (
+            "def f(x):\n    return g(x)\n\n\n"
+            "def outer(a):\n    def inner(x):\n        return x * 2\n"
+            "    b = inner(a)\n    return b\n"
+        )
+        assert findings(source) == [("one-liners", ("f", "inner"))]
+
+    def test_methods_do_not_count(self):
+        methods = "".join(
+            f"    def m{i}(self):\n        return {i}\n" for i in range(4)
+        )
+        source = "def f(x):\n    return g(x)\n\n\nclass C:\n" + methods
+        assert findings(source) == []
+
+    def test_docstrings_and_comments_are_not_code_lines(self):
+        body = (
+            '    """Doc\n    spanning lines."""\n    # a comment\n\n    return g(x)\n'
+        )
+        source = f"def f(x):\n{body}\n\ndef h(x):\n{body}"
+        assert findings(source) == [("one-liners", ("f", "h"))]
+
+    def test_a_statement_split_over_lines_is_not_a_one_liner(self):
+        source = "def k(x):\n    return g(\n        x,\n    )\n\n\n" + TWO_ONE_LINERS
+        assert findings(source) == [("one-liners", ("f", "h"))]
+
     @pytest.mark.parametrize(
-        "body",
+        "extra",
         [
-            "return g(x)",
-            "return x.attr",
-            "return 3",
-            "return [x, x]",
-            "return [i for i in x]",
-            "g(x)",
-            "y = g(x)",
+            "@pytest.fixture\ndef data():\n    return g()\n",
+            "def stub(x):\n    ...\n",
+            "def stub(x):\n    pass\n",
         ],
     )
-    def test_one_statement_of_each_listed_value_kind_is_flagged(self, body):
-        source = f"def f(x):\n    {body}\n\n\nf(1)\nf(2)\n"
-        assert findings(source) == [("trivial-wrapper", "f", 2)]
+    def test_decorated_and_stub_functions_do_not_count(self, extra):
+        assert findings("def f(x):\n    return g(x)\n\n\n" + extra) == []
 
-    def test_docstring_does_not_count_as_a_statement(self):
-        source = 'def f(x):\n    """Doc."""\n    return g(x)\n\n\nf(1)\nf(2)\n'
-        assert findings(source) == [("trivial-wrapper", "f", 2)]
 
-    @pytest.mark.parametrize(
-        "body",
-        ["y = g(x)\n    return y", "return x + 1", "return x", "pass"],
-    )
-    def test_real_logic_is_not_flagged(self, body):
-        source = f"def f(x):\n    {body}\n\n\nf(1)\nf(2)\n"
-        assert findings(source) == []
+class TestCallSiteExemption:
+    def test_more_than_three_in_file_call_sites_exempt_it(self):
+        assert findings(TWO_ONE_LINERS + "f(1)\nf(2)\nf(3)\nf(4)\n") == []
 
-    def test_methods_are_excluded(self):
-        source = "class C:\n    def m(self):\n        return g()\n\n    def _n(self):\n        return 1\n"
-        assert findings(source) == []
+    def test_three_call_sites_do_not(self):
+        source = TWO_ONE_LINERS + "f(1)\nf(2)\nf(3)\n"
+        assert findings(source) == [("one-liners", ("f", "h"))]
+
+    def test_recursion_is_not_a_call_site(self):
+        source = "def f(n):\n    return f(n - 1) + f(n - 2) + f(0) + f(1)\n\n\n"
+        assert findings(source + "def h(x):\n    return x\n") == [
+            ("one-liners", ("f", "h"))
+        ]
+
+    def test_calls_from_importing_modules_count(self, tmp_path):
+        (tmp_path / ".git").mkdir()
+        lib = tmp_path / "pkg" / "lib.py"
+        lib.parent.mkdir()
+        lib.write_text(TWO_ONE_LINERS)
+        (tmp_path / "pkg" / "use_a.py").write_text(
+            "from pkg.lib import f\nf(1)\nf(2)\n"
+        )
+        (tmp_path / "pkg" / "use_b.py").write_text(
+            "from pkg import lib as L\nL.f(1)\nL.f(2)\n"
+        )
+        assert trivial_wrappers.main(["--gate", str(lib)]) == 0
+
+    def test_package_init_is_keyed_by_the_package_name(self, tmp_path):
+        (tmp_path / ".git").mkdir()
+        init = tmp_path / "pkg" / "__init__.py"
+        init.parent.mkdir()
+        init.write_text(TWO_ONE_LINERS)
+        (tmp_path / "use_a.py").write_text("from pkg import f\nf(1)\nf(2)\n")
+        (tmp_path / "use_b.py").write_text("import pkg\npkg.f(1)\npkg.f(2)\n")
+        assert trivial_wrappers.main(["--gate", str(init)]) == 0
+
+    def test_attribute_on_an_importlib_loaded_module_counts(self, tmp_path):
+        (tmp_path / ".git").mkdir()
+        lib = tmp_path / "lib.py"
+        lib.write_text(TWO_ONE_LINERS)
+        (tmp_path / "use.py").write_text(
+            "lib = load_sibling('lib')\n" + "lib.f(1)\n" * 2 + "x.lib.f(1)\n" * 2
+        )
+        assert trivial_wrappers.main(["--gate", str(lib)]) == 0
+
+    def test_a_module_that_does_not_import_it_is_not_a_caller(self, tmp_path):
+        (tmp_path / ".git").mkdir()
+        lib = tmp_path / "lib.py"
+        lib.write_text(TWO_ONE_LINERS)
+        (tmp_path / "other.py").write_text("from elsewhere import f\n" + "f(1)\n" * 4)
+        assert trivial_wrappers.main(["--gate", str(lib)]) == 1
+
+    def test_test_modules_count_as_callers(self, tmp_path):
+        (tmp_path / ".git").mkdir()
+        lib = tmp_path / "lib.py"
+        lib.write_text(TWO_ONE_LINERS)
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests" / "test_lib.py").write_text(
+            "from lib import f\n" + "f(1)\n" * 4
+        )
+        assert trivial_wrappers.main(["--gate", str(lib)]) == 0
+
+
+class TestThinClass:
+    def test_small_class_fails(self):
+        source = "class C:\n    def __init__(self, x):\n        self.x = x\n"
+        assert findings(source) == [("thin-class", ("C",))]
+
+    def test_eight_code_lines_pass(self):
+        body = "".join(f"        self.a{i} = {i}\n" for i in range(7))
+        assert findings(f"class C:\n    def __init__(self):\n{body}") == []
+
+    def test_docstrings_and_comments_do_not_reach_eight(self):
+        doc = '    """Doc.\n\n    More.\n\n    Still more.\n    """\n    # note\n'
+        assert findings(f"class C:\n{doc}    x = 1\n") == [("thin-class", ("C",))]
 
     @pytest.mark.parametrize(
         "source",
         [
-            "class C:\n    class D:\n        def m(self):\n            return g()\n",
-            (
-                "class C:\n    class D:\n        class E:\n"
-                "            def _m(self):\n                return 1\n"
-            ),
-            "class C:\n    if X:\n        def m(self):\n            return g()\n",
+            "@dataclass\nclass C:\n    x: int\n",
+            "@dataclasses.dataclass(frozen=True)\nclass C:\n    x: int\n",
+            "class C(NamedTuple):\n    x: int\n",
+            "class C(typing.TypedDict):\n    x: int\n",
+            "class C(enum.Enum):\n    A = 1\n",
+            "class C(StrEnum):\n    A = 'a'\n",
+            "class C(Protocol[T]):\n    def m(self) -> T: ...\n",
+            "class BadInput(ValueError):\n    pass\n",
+            "class Slow(UserWarning):\n    pass\n",
         ],
     )
-    def test_methods_at_any_class_depth_are_excluded(self, source):
+    def test_exempt_kinds(self, source):
         assert findings(source) == []
 
-    def test_nested_function_is_checked(self):
+    def test_override_of_an_external_base_is_reported_not_failed(self):
+        source = "class C(nn.Module):\n    def forward(self, x):\n        return x\n"
+        result = trivial_wrappers.check(source, "m", {})
+        assert [(f.rule, f.fails) for f in result] == [("thin-override", False)]
+
+    def test_override_of_a_local_base_is_reported(self):
+        source = SPLIT_BASE + "\n\nclass C(B):\n    def m0(self):\n        return 0\n"
+        assert findings(source) == [("thin-override", ("C",))]
+
+    def test_new_methods_only_on_a_local_base_fail(self):
         source = (
-            "def outer(a):\n"
-            "    def inner(x):\n"
-            "        return g(x)\n"
-            "    y = inner(a)\n"
-            "    return inner(y), a + 1\n"
+            SPLIT_BASE + "\n\nclass C(B):\n    def other(self):\n        return 0\n"
         )
-        assert findings(source) == [("trivial-wrapper", "inner", 2)]
+        assert findings(source) == [("thin-class", ("C",))]
 
-
-class TestSingleUseHelper:
-    def test_private_function_used_once_is_flagged(self):
-        source = "def _h(x):\n    y = x + 1\n    return y\n\n\ndef run():\n    return _h(1)\n"
-        assert ("single-use-helper", "_h", 1) in findings(source)
-
-    def test_private_function_used_twice_is_not(self):
-        source = "def _h(x):\n    y = x + 1\n    return y\n\n\ndef run():\n    a = _h(1)\n    return _h(a)\n"
-        assert findings(source) == []
-
-    def test_nested_function_used_once_is_flagged(self):
-        source = (
-            "def run(a):\n"
-            "    def step(x):\n"
-            "        y = x + 1\n"
-            "        return y\n"
-            "    return step(a)\n"
-        )
-        assert findings(source) == [("single-use-helper", "step", 1)]
-
-    def test_public_module_function_used_once_is_not(self):
-        source = "def h(x):\n    y = x + 1\n    return y\n\n\nrun = h(1)\n"
-        assert findings(source) == []
-
-    def test_trivial_and_single_use_reports_the_wrapper_kind_once(self):
-        source = "def _h(x):\n    return g(x)\n\n\ndef run():\n    a = _h(1)\n    return a + 1\n"
-        assert findings(source) == [("trivial-wrapper", "_h", 1)]
-
-
-class TestEntryPointExemption:
-    MAIN = "\n\nif __name__ == '__main__':\n    print(run())\n"
-
-    def test_public_function_called_from_main_block_is_exempt(self):
-        source = "def run():\n    return g()\n" + self.MAIN
-        assert findings(source) == []
-
-    def test_private_function_called_from_main_block_is_not_exempt(self):
-        source = (
-            "def _run():\n    return g()\n\n\nif __name__ == '__main__':\n    _run()\n"
-        )
-        assert findings(source) == [("trivial-wrapper", "_run", 1)]
-
-
-class TestMarker:
-    def test_reasoned_marker_silences_the_finding(self):
-        source = "def f(x):  # wrapper-ok: names the units\n    return g(x)\n\n\nf(1)\nf(2)\n"
-        assert findings(source) == []
-
-    def test_bare_marker_is_itself_a_finding(self):
-        source = "def f(x):  # wrapper-ok\n    return g(x)\n\n\nf(1)\nf(2)\n"
-        assert findings(source) == [("bare-marker", "f", 2)]
-
-    def test_bare_marker_on_a_function_that_is_otherwise_fine_is_flagged(self):
-        source = (
-            "def f(x):  # wrapper-ok:\n    y = x + 1\n    return y\n\n\nf(1)\nf(2)\n"
-        )
-        assert findings(source) == [("bare-marker", "f", 2)]
+    def test_subclass_with_only_init_fails(self):
+        source = "class C(nn.Module):\n    def __init__(self):\n        self.x = 1\n"
+        assert findings(source) == [("thin-class", ("C",))]
 
 
 class TestCli:
-    def test_output_format_and_report_mode_exit_zero(self, tmp_path, capsys):
+    def test_gate_message_names_file_rule_names_and_fix(self, tmp_path, capsys):
         path = tmp_path / "m.py"
-        path.write_text("def f(x):\n    return g(x)\n\n\nf(1)\nf(2)\n")
+        path.write_text(TWO_ONE_LINERS)
+        assert trivial_wrappers.main(["--gate", str(path)]) == 1
+        out = capsys.readouterr().out
+        assert f"{path}:5: one-liners: f, h" in out
+        assert "inline" in out
+
+    def test_report_mode_prints_failures_and_exits_zero(self, tmp_path, capsys):
+        path = tmp_path / "m.py"
+        path.write_text(TWO_ONE_LINERS)
         assert trivial_wrappers.main([str(path)]) == 0
-        assert capsys.readouterr().out.splitlines() == [
-            f"{path}:1: trivial-wrapper: f (2 call sites)"
-        ]
+        assert "one-liners" in capsys.readouterr().out
 
-    def test_gate_exits_one_on_a_finding_and_zero_on_none(self, tmp_path):
-        bad = tmp_path / "bad.py"
-        bad.write_text("def f(x):\n    return g(x)\n")
-        good = tmp_path / "good.py"
-        good.write_text("def f(x):\n    y = x + 1\n    return y\n")
-        assert trivial_wrappers.main(["--gate", str(bad)]) == 1
-        assert trivial_wrappers.main(["--gate", str(good)]) == 0
+    def test_reported_only_items_print_but_pass_the_gate(self, tmp_path, capsys):
+        path = tmp_path / "m.py"
+        path.write_text(
+            "class C(nn.Module):\n    def forward(self, x):\n        return x\n"
+        )
+        assert trivial_wrappers.main(["--gate", str(path)]) == 0
+        assert "thin-override: C" in capsys.readouterr().out
 
-    def test_directory_is_walked(self, tmp_path, capsys):
-        (tmp_path / "a.py").write_text("def f(x):\n    return g(x)\n")
-        trivial_wrappers.main([str(tmp_path)])
-        assert "a.py:1: trivial-wrapper: f" in capsys.readouterr().out
+    @pytest.mark.parametrize("name", ["tests/x.py", "test_x.py", "conftest.py"])
+    def test_test_files_are_skipped(self, tmp_path, name):
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(TWO_ONE_LINERS)
+        assert trivial_wrappers.main(["--gate", str(path)]) == 0
+
+    def test_directory_is_walked(self, tmp_path):
+        (tmp_path / "a.py").write_text(TWO_ONE_LINERS)
+        assert trivial_wrappers.main(["--gate", str(tmp_path)]) == 1
 
     def test_unparseable_file_fails_rather_than_passing_silently(self, tmp_path):
         path = tmp_path / "broken.py"
         path.write_text("def f(:\n")
         assert trivial_wrappers.main([str(path)]) == 1
 
+    def test_source_with_null_bytes_fails_rather_than_crashing(self, tmp_path):
+        path = tmp_path / "nul.py"
+        path.write_bytes(b"x = 1\x00\n")
+        assert trivial_wrappers.main([str(path)]) == 1
+
 
 class TestRealScripts:
-    def test_pre_cleanup_example_flags_its_one_use_helpers(self):
+    def test_pre_cleanup_example_fails(self):
         source = (FIXTURES / "antisymmetric_xx.py").read_text()
-        names = {f.name for f in trivial_wrappers.check(source)}
-        assert {
-            "_config",
-            "_dipolar",
-            "_nn_native",
-            "_z_rotation",
-            "_half_sequence",
-            "make_pulse",
-        } <= names
+        rules = {f.rule for f in trivial_wrappers.check(source, "a", {}) if f.fails}
+        assert rules
 
-    def test_cleaned_example_has_no_findings(self):
+    def test_cleaned_example_passes(self):
         source = (FIXTURES / "nnn_dipolar_xx.py").read_text()
-        assert trivial_wrappers.check(source) == []
-
-
-class TestExemptions:
-    @pytest.mark.parametrize(
-        "source",
-        [
-            "@register\ndef _f():\n    return g()\n",
-            "@pytest.fixture\ndef data():\n    return g()\n",
-            "@overload\ndef f(x: int) -> int: ...\n\n\nf(1)\nf(2)\n",
-            "def f(x):\n    ...\n\n\nf(1)\nf(2)\n",
-            'def f(x):\n    """Only a docstring."""\n\n\nf(1)\nf(2)\n',
-            "def f(x):\n    pass\n\n\nf(1)\nf(2)\n",
-            "def test_it():\n    assert g()\n    return g()\n",
-            "def test_thing():\n    g()\n",
-        ],
-    )
-    def test_not_a_wrapper(self, source):
-        assert findings(source) == []
-
-
-class TestMinors:
-    def test_marker_on_closing_line_of_a_multiline_def(self):
-        source = "def f(\n    x,\n):  # wrapper-ok: names the unit\n    return g(x)\n\n\nf(1)\nf(2)\n"
-        assert findings(source) == []
-
-    def test_recursion_is_not_a_use(self):
-        source = "def _f(n):\n    y = n - 1\n    return _f(y)\n\n\ndef run():\n    a = _f(3)\n    return a + 1\n"
-        assert findings(source) == [("single-use-helper", "_f", 1)]
-
-
-class TestRound2:
-    @pytest.mark.parametrize("body", ["...", "pass", '"""Doc only."""'])
-    def test_private_stub_used_once_is_not_a_helper(self, body):
-        source = (
-            f"def _f():\n    {body}\n\n\ndef run():\n    a = _f()\n    return a + 1\n"
-        )
-        assert findings(source) == []
-
-    def test_marker_when_one_line_body_is_on_the_closing_line(self):
-        source = "def f(\n    x,\n):  # wrapper-ok: names the unit\n    return g(x)\n"
-        assert findings(source) == []
-        source = "def f(\n    x,\n): return g(x)  # wrapper-ok: names the unit\n"
-        assert findings(source) == []
-
-
-class TestScriptPublicHelpers:
-    HELPER = "def helper(x):\n    y = x + 1\n    return y\n\n\ndef run():\n    a = helper(1)\n    return a + 1\n"
-    MAIN = "\n\nif __name__ == '__main__':\n    run()\n"
-
-    def test_public_one_use_helper_in_a_script_is_flagged(self):
-        assert findings(self.HELPER + self.MAIN) == [("single-use-helper", "helper", 1)]
-
-    def test_same_helper_in_a_library_module_is_not(self):
-        assert findings(self.HELPER) == []
-
-    def test_entry_point_is_still_exempt(self):
-        source = "def run():\n    a = 1\n    return a + 1\n" + self.MAIN
-        assert findings(source) == []
+        assert trivial_wrappers.check(source, "nnn_dipolar_xx", {}) == []

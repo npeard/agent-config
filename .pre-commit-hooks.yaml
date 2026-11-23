@@ -13,7 +13,7 @@
   files: \.(py|tex|typ)$
 
 - id: trivial-wrappers
-  name: Trivial wrapper functions
+  name: Thin-definition density (one-liners, thin classes)
   entry: trivial-wrappers --gate
   language: python
   types: [python]

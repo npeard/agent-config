@@ -98,13 +98,11 @@ class TestCost:
 class TestPaths:
     def test_subagent_cost_is_attributed_to_its_parent_session(self):
         path = Path("/p/-proj/abc-123/subagents/agent-def.jsonl")
-        assert burn.session_of(path, True) == "abc-123"
-        assert burn.project_of(path, True) == "-proj"
+        assert burn.owner(path, True) == ("abc-123", "-proj")
 
     def test_top_level_transcript_is_its_own_session(self):
         path = Path("/p/-proj/abc-123.jsonl")
-        assert burn.session_of(path, False) == "abc-123"
-        assert burn.project_of(path, False) == "-proj"
+        assert burn.owner(path, False) == ("abc-123", "-proj")
 
 
 class TestTranscriptDiscovery:

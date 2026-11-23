@@ -173,7 +173,7 @@ repos:
 | ------------------ | ------------------------------------------------------------------------ |
 | `check-ascii`      | Any non-ASCII character in Python or Markdown                            |
 | `plain-math`       | Plain-text math (`alpha`, `x^2`) in plot labels and documents            |
-| `trivial-wrappers` | Python functions too thin to justify existing                            |
+| `trivial-wrappers` | Python files dense with one-line functions and thin classes              |
 | `forward-refs`     | A LaTeX or Typst document citing a label before the label appears        |
 | `report-check`     | A report whose figure list disagrees with its document or figure scripts |
 

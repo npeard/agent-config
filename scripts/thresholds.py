@@ -41,7 +41,7 @@ NUMBER = re.compile(r"(?<![\w.])\d+(?:_\d+)*(?:\.\d+)?(?:[eE][+-]?\d+)?(?!\w)")
 # Tolerances are looser when larger, whatever the surrounding comparison.
 TOLERANCE = re.compile(r"\b(?:abs|rel|delta|atol|rtol|tolerance)\s*=\s*")
 
-# An inline comment is stripped before anything else. `shape()` hashed the
+# An inline comment is stripped before anything else. Matching by shape hashed the
 # whole line, so `assert err < 0.5  # loosened` and `assert err < 0.001` had
 # different shapes and never paired -- the one case where the loosening
 # announces itself in words was the one case that went unreported. A `#`
@@ -80,15 +80,6 @@ FLOOR_WORDS = ("MIN", "FLOOR")
 def code(line: str) -> str:
     """The line without its inline comment or surrounding whitespace."""
     return COMMENT.sub("", line).strip()
-
-
-def shape(line: str) -> str:
-    """The line with every number replaced, so two versions can be matched."""
-    return NUMBER.sub("#", code(line))
-
-
-def numbers(line: str) -> list[float]:
-    return [float(m.group()) for m in NUMBER.finditer(code(line))]
 
 
 def bounds(line: str) -> list[tuple[str, float]]:
@@ -172,13 +163,15 @@ def findings(diff: str) -> list[str]:
     out = []
     for path, removed, added in hunks(diff):
         by_shape: dict[str, str] = {}
+        # A line's shape is its code with every number replaced, so the
+        # before and after versions of one bound can be matched.
         for line in removed:
             if bounds(line):
-                by_shape.setdefault(shape(line), line)
+                by_shape.setdefault(NUMBER.sub("#", code(line)), line)
         for line in added:
             if not bounds(line):
                 continue
-            before = by_shape.get(shape(line))
+            before = by_shape.get(NUMBER.sub("#", code(line)))
             if before is None:
                 continue
             why = loosened(before, line)

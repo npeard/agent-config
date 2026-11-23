@@ -361,10 +361,6 @@ def long_inline_math(
     return found
 
 
-def is_chained(sentence: str) -> bool:
-    return CHAINED.search(INLINE_MATH.sub(" ", without_refs(sentence))) is not None
-
-
 def nearest_rank(sorted_values: list[int], fraction: float) -> int:
     return sorted_values[max(math.ceil(fraction * len(sorted_values)) - 1, 0)]
 
@@ -401,7 +397,10 @@ def sentence_stats(
     lengths = sorted(n for n, _, _ in rows)
     count = len(rows)
     long_count = sum(n > LONG_SENTENCE_WORDS for n in lengths)
-    chained = sum(is_chained(t) for _, _, t in rows)
+    chained = sum(
+        CHAINED.search(INLINE_MATH.sub(" ", without_refs(t))) is not None
+        for _, _, t in rows
+    )
     longest = sorted(rows, key=lambda r: (-r[0], r[1]))[:LONGEST_SHOWN]
     return {
         "count": count,

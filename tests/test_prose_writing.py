@@ -363,11 +363,11 @@ class TestPathCasePreservation:
         spec.loader.exec_module(module)
         return module
 
-    def test_resolve_keeps_case_and_canonical_drops_it(self, tmp_path: Path):
+    def test_resolve_keeps_case_and_lowercasing_drops_it(self, tmp_path: Path):
         hook = self.hook_module()
         target = str(tmp_path / "Thesis" / "Main.tex")
         assert "Thesis" in hook.resolve(target)
-        assert "thesis" in hook.canonical(target)
+        assert "thesis" in hook.resolve(target).lower()
 
     def test_project_root_finds_a_mixed_case_git_root(self, tmp_path: Path):
         hook = self.hook_module()

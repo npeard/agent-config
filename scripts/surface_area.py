@@ -192,16 +192,16 @@ def measure(repo: str, package: str, base: str, head: str) -> dict[str, Any]:
     }
 
 
-def _rate(value: float | None) -> str:
-    return "n/a" if value is None else f"{value:.1f}"
-
-
 def render(report: dict[str, Any]) -> str:
     by_module: dict[str, list[str]] = {}
     for symbol in report["new_public_symbols"]:
         module, name = symbol.rsplit(".", 1)
         by_module.setdefault(module, []).append(name)
     symbols, edges = report["new_public_symbols"], report["new_edges"]
+    symbol_rate, edge_rate = (
+        "n/a" if rate is None else f"{rate:.1f}"
+        for rate in (report["public_symbols_per_100_loc"], report["edges_per_100_loc"])
+    )
     lines = [
         (
             f"Surface area of {report['package']}, {report['base']}..{report['head']}"
@@ -210,15 +210,9 @@ def render(report: dict[str, Any]) -> str:
         "",
         f"New modules ({len(report['new_modules'])}):",
         *(f"  {module}" for module in report["new_modules"]),
-        (
-            f"New public symbols ({len(symbols)},"
-            f" {_rate(report['public_symbols_per_100_loc'])} per 100 net LOC):"
-        ),
+        (f"New public symbols ({len(symbols)}, {symbol_rate} per 100 net LOC):"),
         *(f"  {module}: {', '.join(names)}" for module, names in by_module.items()),
-        (
-            f"New import edges ({len(edges)},"
-            f" {_rate(report['edges_per_100_loc'])} per 100 net LOC):"
-        ),
+        (f"New import edges ({len(edges)}, {edge_rate} per 100 net LOC):"),
         *(f"  {importer} -> {imported}" for importer, imported in edges),
         f"Flagged new modules ({len(report['flagged_modules'])}):",
     ]

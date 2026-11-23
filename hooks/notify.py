@@ -153,22 +153,6 @@ def reason(data):
     return None
 
 
-def muted():
-    """Whether this process should stay silent.
-
-    Presence, not value: any non-empty CLAUDE_NOTIFY_OFF mutes. The one-off
-    case -- `CLAUDE_NOTIFY_OFF=1 claude` for a session in a quiet room -- is
-    the whole point, and a truth-y string parser here would only introduce a
-    disagreement about what "0" means.
-    """
-    return bool(os.environ.get("CLAUDE_NOTIFY_OFF"))
-
-
-def sound_for(which):
-    """The configured sound name for a reason, environment first."""
-    return os.environ.get(f"CLAUDE_NOTIFY_SOUND_{which.upper()}", SOUNDS.get(which, ""))
-
-
 def looks_like_a_path(name):
     """Whether a sound name is a path rather than a bare system-sound name.
 
@@ -250,16 +234,23 @@ def banner_argv(title, message):
                 # notification permission.
                 return [candidate, "-title", title, "-message", message]
         # AppleScript string literals escape only backslash and quote.
-        script = f'display notification "{applescript(message)}" with title "{applescript(title)}"'
+        body, heading = (
+            t.replace("\\", "\\\\").replace('"', '\\"') for t in (message, title)
+        )
+        script = f'display notification "{body}" with title "{heading}"'
         return ["osascript", "-e", script]
     if os.name == "nt":
         # A balloon through the shell's own notify area: it needs no
         # third-party module, unlike the toast APIs.
+        # Single-quoted PowerShell strings: only ' is special, doubled.
+        ps_title, ps_message = (
+            "'" + t.replace("'", "''") + "'" for t in (title, message)
+        )
         script = (
             "[reflection.assembly]::LoadWithPartialName('System.Windows.Forms')|Out-Null;"
             "$n=New-Object System.Windows.Forms.NotifyIcon;"
             "$n.Icon=[System.Drawing.SystemIcons]::Information;$n.Visible=$true;"
-            f"$n.ShowBalloonTip(5000,{powershell_literal(title)},{powershell_literal(message)},'Info');"
+            f"$n.ShowBalloonTip(5000,{ps_title},{ps_message},'Info');"
             "Start-Sleep -Seconds 5;$n.Dispose()"
         )
         return ["powershell", "-NoProfile", "-Command", script]
@@ -267,15 +258,6 @@ def banner_argv(title, message):
     if notify_send:
         return [notify_send, "--app-name=Claude Code", title, message]
     return None
-
-
-def applescript(text):
-    return text.replace("\\", "\\\\").replace('"', '\\"')
-
-
-def powershell_literal(text):
-    """A single-quoted PowerShell string. Only ' is special, doubled."""
-    return "'" + text.replace("'", "''") + "'"
 
 
 def project(data):
@@ -317,7 +299,9 @@ def spawn(argv):
 
 
 def announce(which, title, message):
-    argv = sound_argv(sound_for(which))
+    # Environment first, then the default for the reason.
+    name = os.environ.get(f"CLAUDE_NOTIFY_SOUND_{which.upper()}", SOUNDS.get(which, ""))
+    argv = sound_argv(name)
     if argv:
         spawn(argv)
     if not BANNER:
@@ -328,7 +312,11 @@ def announce(which, title, message):
 
 
 def main():
-    if muted():
+    # Presence, not value: any non-empty CLAUDE_NOTIFY_OFF mutes. The one-off
+    # case -- `CLAUDE_NOTIFY_OFF=1 claude` for a session in a quiet room -- is
+    # the whole point, and a truth-y string parser here would only introduce a
+    # disagreement about what "0" means.
+    if os.environ.get("CLAUDE_NOTIFY_OFF"):
         return
     try:
         data = json.load(sys.stdin)

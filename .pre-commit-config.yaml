@@ -71,6 +71,11 @@ repos:
         entry: pixi run --manifest-path pixi.toml -e dev python scripts/check_ascii.py
         language: system
         types_or: [python, markdown]
+    -   id: trivial-wrappers
+        name: Thin-definition density (CODING_STANDARDS rule 13)
+        entry: pixi run --manifest-path pixi.toml -e dev python scripts/trivial_wrappers.py --gate
+        language: system
+        files: ^((scripts|hooks)/.*|install)\.py$
 
 -   repo: meta
     hooks:

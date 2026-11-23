@@ -343,10 +343,13 @@ class TestSoundResolution:
 
 
 class TestBanner:
-    def test_applescript_quotes_are_escaped(self, notify):
+    def test_applescript_quotes_are_escaped(self, notify, monkeypatch):
         r"""An unescaped " ends the AppleScript literal and the notification
         silently never appears."""
-        assert notify.applescript('say "hi" \\ bye') == r"say \"hi\" \\ bye"
+        monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(notify, "TERMINAL_NOTIFIER", ())
+        script = notify.banner_argv("t", 'say "hi" \\ bye')[-1]
+        assert r'"say \"hi\" \\ bye"' in script
 
     def test_the_title_is_the_project_directory(self, notify):
         assert notify.project({"cwd": "/Users/x/Projects/thesis"}) == "thesis"

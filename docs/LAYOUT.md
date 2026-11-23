@@ -477,13 +477,15 @@ and pricing remain separate and unchanged.
   caller or a read of another module's privates, because a LOC diff does
   not show how many concepts a reader must now hold; it is also a
   report, and the one script that needs a third-party package (`grimp`).
-  `trivial_wrappers.py` lists the functions too thin to justify existing
-  -- a one-statement body, or a private or nested helper used once -- as
-  the mechanical half of rule 13; a reasoned `wrapper-ok` marker exempts
-  one, and `--gate` makes it fail. `plain_math.py` flags ASCII stand-ins
-  for math (`phi`, `3pi/2`, `|<x>|`, `J1`, `kappa_b`) in Typst and LaTeX
-  prose and in the string literals a matplotlib script passes to a
-  label, title, tick or legend call, outside `$...$`; a reasoned
+  `trivial_wrappers.py` is the mechanical half of rule 13: it fails a
+  file holding more than one one-line function with three or fewer call
+  sites, or a class under eight code lines that is not a declaration
+  (dataclass, enum, exception and the like), and reports small classes
+  that override a base method; `--gate` makes it fail, and is the
+  exported `trivial-wrappers` hook. `plain_math.py` flags ASCII
+  stand-ins for math (`phi`, `3pi/2`, `|<x>|`, `J1`, `kappa_b`) in Typst
+  and LaTeX prose and in the string literals a matplotlib script passes
+  to a label, title, tick or legend call, outside `$...$`; a reasoned
   `math-ok` comment exempts a line, and its docstring is also the
   exported `plain-math` hook. `check_forward_refs.py` is the gate: it
   fails when a LaTeX or Typst document cites a label defined later in

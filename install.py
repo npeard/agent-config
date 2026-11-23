@@ -53,20 +53,6 @@ platform_paths = _load_platform_paths()
 installation_contract = _load_installation_contract()
 
 REPO = Path(__file__).resolve().parent
-GUIDANCE_NAME = installation_contract.GUIDANCE_NAME
-CODEX_HEADER = installation_contract.CODEX_HEADER
-
-
-def canonical_guidance(repo: Path = REPO) -> str:
-    return installation_contract.canonical_guidance(repo)
-
-
-def claude_stub(repo: Path = REPO) -> str:
-    return installation_contract.claude_stub(repo)
-
-
-def codex_snapshot(repo: Path = REPO) -> str:
-    return installation_contract.codex_snapshot(repo)
 
 
 def back_up(dest: Path) -> None:

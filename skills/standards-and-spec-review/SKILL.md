@@ -79,8 +79,9 @@ worth a look.
 Also run
 `pixi run --manifest-path ~/.agents/agent-config/pixi.toml trivial-wrappers ABSOLUTE_PATH...`
 in report mode over the Python files the branch added or changed. It
-lists one-statement and single-use functions, the function-level half of
-rule 13; each is a candidate to judge, not a finding.
+flags files dense with one-line functions and thin classes, the
+function-level half of rule 13; a `one-liners` or `thin-class` line is a
+finding, a `thin-override` line a candidate to judge.
 
 Do not restate the rules here or in the report -- name them. A reviewer
 that pastes the rulebook back at the reader buries its own findings.

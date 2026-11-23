@@ -210,15 +210,6 @@ def uncapped_xdist(command):
     return any(is_pytest(words) and uses_xdist(words) for words, _ in map(unwrap, raw))
 
 
-def capped(command):
-    """`command` with the thread caps exported for everything it runs.
-
-    Always an export statement: a prefix assignment would be invalid before a
-    subshell or brace group.
-    """
-    return f"export {CAPS}; {command.strip()}"
-
-
 def loadavg():
     return os.getloadavg()
 
@@ -269,7 +260,9 @@ def pre(command, in_subagent):
             "pytest with xdist and no thread caps: each worker would start a "
             "thread per core in numpy/torch, oversubscribing the machine "
             "(12 workers drove load to 136 on 12 cores). Re-issue as: "
-            + capped(command)
+            # Always an export statement: a prefix assignment would be
+            # invalid before a subshell or brace group.
+            + f"export {CAPS}; {command.strip()}"
         )
         return
     if any(is_benchmark(words, timed) for words, timed in simple_commands(command)):

@@ -678,8 +678,8 @@ class TestLastKnown:
         assert report.from_cache
         # Acks still apply: only the newer, unacknowledged release shows.
         assert names(report.cross_source) == [("pytorch-gpu", "2.15.0")]
-        assert dep_updates.as_of(NOW) == time.strftime(
-            "as of %Y-%m-%d", time.localtime(NOW)
+        assert dep_updates.CacheView(report, NOW, "due").label == time.strftime(
+            " (as of %Y-%m-%d; refresh started)", time.localtime(NOW)
         )
 
     def test_refresh_running_follows_the_lock(self, project):

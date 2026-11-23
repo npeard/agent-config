@@ -102,7 +102,7 @@ principle = 5
 date = "2026-08-27"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "58a07575a32d6644d0be60dfbab1bc6409574f8d606c54eb53273604df0961f1"
+asset_sha = "d6ea08d656372db6fd812df09e44014d8002301149be5c6529afba273f7226a8"
 note = """
 One path is in scope: text that reaches a shell interpreter. The second,
 `session_id` reaching a watchdog marker filename, was removed with the
@@ -210,7 +210,7 @@ principle = 5
 date = "2026-10-21"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "db7161f0fceb9fc3b1db3b0827369cfddc6d45c304407ceac271acee4d924ffa"
+asset_sha = "3324669c11ca3b8cd8422f1292c044ff9445f1df6b98d99b0f7d870757675fd1"
 note = """
 Exactly one read value reaches agent context: `tool_input.file_path` from a
 Write or Edit payload, interpolated into the fixed MESSAGE -- the path the
@@ -238,7 +238,7 @@ principle = 5
 date = "2026-10-21"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "a60020fd4993250a59cd3f6b959dbd8aedd47d19ee0fb90129df3eb09ba38da5"
+asset_sha = "f19c7de840e047db50ef6de13214fc026dc8009243524ee17af097159a294e71"
 note = """
 The hook reads `git diff-tree` paths and the marker file, and emits asset
 paths into `additionalContext` -- content this repo did not author reaching
@@ -325,7 +325,7 @@ principle = 5
 date = "2026-09-03"
 cause = "rule-not-enforced"
 outcome = "tier-0"
-asset_sha = "5df7a4926cde9a8350bc382c97d50e09fe3d414ba275af1929e3a93e9d58e782"
+asset_sha = "3e7f16dd70c8dd0289892a01d92ce2b44fcdd87082320e4c4346fd8e99727a72"
 note = """
 Reads every session transcript and prints a report a model will read, so it
 hits the same read/emit conjunction as friction.py. Fixed rather than
@@ -427,7 +427,7 @@ principle = 4
 date = "2026-09-08"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "3e97831bd79acc7c05ab452c712cefc238ec7ecb17d1957c0f57e880079b8a92"
+asset_sha = "cc5a43af533b41876599a17640191b39bc18195945d6e55c8bbcb4896e982c2a"
 note = """
 This module is an import-only contract shared by install.py and preflight.py:
 it defines canonical guidance, generated adapter formats and destination
@@ -518,7 +518,7 @@ principle = 5
 date = "2026-10-21"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "2debf2aed999f59d1129a1e257ed45eb3db6cde86fb29568fbc8269e722317ae"
+asset_sha = "ba0973ad86d13be03abf276e4e09d9c6228fd30820f9588afb5b2a4fe5135b38"
 note = """
 Reads PyPI JSON, `pixi search`, `pixi list` and the solver's stderr. It prints
 a summary that the SessionStart hook will carry into agent context in every
@@ -573,7 +573,7 @@ principle = 5
 date = "2026-10-31"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "44ac34bbbff7188fda4d8ac2df0f5deeb82334191b872498bdb1bb01685ca5b1"
+asset_sha = "ea27a652883d30b1f9e5ef4070201d52e3799377c6d724dc4a78306d722fe17a"
 note = """
 The hook runs check_forward_refs.py, prose_metrics.py and prose_density.py as
 subprocesses, with an argument list and no shell, and emits what they report
@@ -635,7 +635,7 @@ principle = 5
 date = "2026-10-30"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "0996ac1270af66b08f62190bbfe8cd11f96a85ee12cb97e3f450fd9a4e2bd491"
+asset_sha = "058a85b846d6de50cdebf63d75d10f7c2717b3f62e7921dcece3126577332b61"
 note = """
 The only text read from outside the command is `ps` output, whose process
 command lines are written by whoever started each process; the busy-machine
