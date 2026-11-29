@@ -462,6 +462,7 @@ def check_precommit_installed(report: Report, root: Path) -> None:
 # new reports, but two hand-built repos still hit it, so check every Snakefile.
 # Delete this when pulp ships an arm64 CBC or Snakemake catches the OSError.
 GREEDY = re.compile(r"^scheduler:\s*['\"]?greedy['\"]?\s*(#.*)?$", re.MULTILINE)
+GREEDY_FLAG = re.compile(r"--scheduler[=\s]+['\"]?greedy\b")
 
 
 def shared_snakemake_profile(root: Path) -> Path | None:
@@ -508,6 +509,37 @@ def greedy_shared_profile(root: Path) -> Path | None:
     return None
 
 
+def pixi_snakemake_commands(root: Path) -> list[str]:
+    """Every pixi task command that runs snakemake, from either manifest.
+
+    A project may set the scheduler on the command line instead of in a
+    profile; the tasks are where it actually invokes snakemake.
+    """
+    import tomllib
+
+    commands: list[str] = []
+    for name, table in (("pixi.toml", ()), ("pyproject.toml", ("tool", "pixi"))):
+        try:
+            data = tomllib.loads((root / name).read_text(encoding="utf-8"))
+        except (tomllib.TOMLDecodeError, OSError):
+            continue
+        for key in table:
+            data = data.get(key, {})
+        # Tasks may sit at the top, under a feature, or under a target.
+        stack = [data]
+        while stack:
+            node = stack.pop()
+            tasks = node.get("tasks")
+            for task in tasks.values() if isinstance(tasks, dict) else ():
+                cmd = task.get("cmd") if isinstance(task, dict) else task
+                if isinstance(cmd, list):
+                    cmd = " ".join(str(c) for c in cmd)
+                if isinstance(cmd, str) and re.search(r"\bsnakemake\b", cmd):
+                    commands.append(cmd)
+            stack += [v for v in node.values() if isinstance(v, dict)]
+    return commands
+
+
 def check_snakemake_scheduler(report: Report, root: Path) -> None:
     listed = git(
         "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"
@@ -526,6 +558,10 @@ def check_snakemake_scheduler(report: Report, root: Path) -> None:
     if shared is not None:
         report.add(OK, "snakemake scheduler", f"greedy, shared profile {shared}")
         return
+    commands = pixi_snakemake_commands(root)
+    if commands and all(GREEDY_FLAG.search(c) for c in commands):
+        report.add(OK, "snakemake scheduler", "greedy, set in pixi tasks")
+        return
     unfixed = [
         f
         for f in snakefiles
@@ -543,6 +579,7 @@ def check_snakemake_scheduler(report: Report, root: Path) -> None:
             [
                 "fix: `scheduler: greedy` in profiles/default/config.yaml beside each",
                 "or: one greedy profile named by SNAKEMAKE_PROFILE in pixi's activation env",
+                "or: `--scheduler greedy` in every pixi task that runs snakemake",
             ],
         )
     else:

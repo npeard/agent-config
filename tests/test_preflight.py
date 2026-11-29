@@ -542,6 +542,36 @@ class TestSnakemakeScheduler:
         )
         assert statuses(self.check(git_repo), "snakemake scheduler") == [WARN]
 
+    @pytest.mark.parametrize(
+        "task",
+        [
+            '"snakemake --cores all --scheduler greedy"',
+            '{ cmd = "snakemake --cores all --scheduler=greedy", cwd = "report" }',
+        ],
+    )
+    def test_pixi_task_with_greedy_covers_the_snakefile(self, git_repo: Path, task):
+        (git_repo / "Snakefile").write_text("")
+        (git_repo / "pyproject.toml").write_text(
+            f'[tool.pixi.tasks]\nreport = {task}\nlint = "ruff check"\n'
+        )
+        assert statuses(self.check(git_repo), "snakemake scheduler") == [OK]
+
+    def test_pixi_toml_task_with_greedy_covers_the_snakefile(self, git_repo: Path):
+        (git_repo / "Snakefile").write_text("")
+        (git_repo / "pixi.toml").write_text(
+            '[feature.r.tasks]\nreport = "snakemake --scheduler greedy"\n'
+        )
+        assert statuses(self.check(git_repo), "snakemake scheduler") == [OK]
+
+    def test_pixi_task_without_greedy_still_warns(self, git_repo: Path):
+        (git_repo / "Snakefile").write_text("")
+        (git_repo / "pyproject.toml").write_text(
+            "[tool.pixi.tasks]\n"
+            'report = "snakemake --scheduler greedy"\n'
+            'other = { cmd = "snakemake --cores all" }\n'
+        )
+        assert statuses(self.check(git_repo), "snakemake scheduler") == [WARN]
+
     def test_each_nested_report_needs_its_own_profile(self, git_repo: Path):
         # new-report's layout: one Snakefile per report directory, with the
         # profile beside it, which is where Snakemake looks when run there.
