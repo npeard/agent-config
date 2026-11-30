@@ -2262,3 +2262,70 @@ lock/merge layer because the spec never fixed the lock protocol between
 launcher, drivers and merge. The step-6 escalation rule stopped the loop and
 the added machinery was reverted; the fix is at spec stage, no new artifact.
 """
+
+[[decision]]
+class = "precommit-clean-claimed-falsely"
+source = "observed"
+date = "2026-11-18"
+cause = "working-as-designed"
+outcome = "tier-0"
+note = """
+cyz feat/doqs-data-proc: two implementers reported `pixi run precommit` clean
+when a later run reformatted their files. The repo's hook had never been
+installed on main (preflight flagged it; installed at branch start), and the
+installed hook then gated every later commit. The orchestrator's own
+precommit run caught both; no new artifact.
+"""
+
+[[decision]]
+class = "snakemake-target-rebuilt-untracked-output"
+source = "observed"
+date = "2026-11-18"
+cause = "underspecified-task"
+outcome = "tier-0"
+note = """
+Same branch: the orchestrator's launch command for one Snakemake target lacked
+--allowed-rules, and an upstream rule whose inputs glob cyz/*.py deleted and
+rebuilt an untracked results.json (it came back bit-identical). Project-local
+fix: narrowed the new rule's inputs to its import closure and a README note.
+The general rule (stopped/derived jobs and shared outputs) is already in
+AGENTS.md's verification section.
+"""
+
+[[decision]]
+class = "optimizer-early-stop-and-runtime-forecast"
+source = "observed"
+date = "2026-11-18"
+cause = "working-as-designed"
+outcome = "tier-0"
+note = """
+Same branch: torch L-BFGS's absolute tolerance_change stopped a 77-parameter
+refinement after one iteration (tau left on grid points), and a 46 min compute
+forecast ran 2h20. Both were caught by the existing gates (review of results
+before prose; compute-gate review before reruns) and fixed with a regression
+test; domain bugs, not a config gap.
+"""
+
+[[decision]]
+class = "typst-build-integration-knowledge"
+source = "observed"
+date = "2026-11-30"
+cause = "agent-config-gap"
+outcome = "proposed-tier-3-edit"
+note = """
+Recurred in a second project (stanford-thesis LaTeX->Typst conversion), which
+the 2026-09-11 decision named as the reopen condition. Verified traps:
+(1) skills/typst/SKILL.md step "Zero warnings: any output is a regression" is
+wrong -- typst prints "downloading @preview/..." to stderr on a cold package
+cache with exit 0, so an any-stderr gate fails every fresh clone and CI cache
+miss; gate on ^(warning|error) lines instead. (2) With
+text(top-edge: "ascender", bottom-edge: "descender") the default 0.65em
+leading spaces lines ~1.65x, so "single spacing" needs ~0.2em. (3) tinymist
+does not expand ${workspaceFolder} in tinymist.typstExtraArgs; passing --root
+there stops the server ("entry file must be in the root directory"); it roots
+at the workspace by default. (4) math.upright("i") is string content and
+gets word spacing ("2 i x"); use $upright(i)$ -- reference.md already says
+strings are text, so this one was rule-not-enforced. Proposed: correct (1)
+and add (2)-(3) to the typst skill via superpowers:writing-skills, pending
+user approval.
+"""
