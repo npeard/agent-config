@@ -218,8 +218,8 @@ Attachment grouping uses parentheses, not braces: `x^(2+2)`, not
 Compiling proves the syntax parsed. It says nothing about numbering,
 references, or whether anything fits. Before calling a Typst build good:
 
-1. **Zero warnings.** A clean compile prints nothing, so any output is a
-   regression. Grep stderr rather than eyeballing.
+1. **Zero warnings.** Fail on a non-zero exit or a stderr line matching
+   `^(warning|error)`; a cold cache prints `downloading` and exits 0.
 2. **Read the numbers out of the render.** `pdftotext -layout`, or
    `typst compile --format png --pages N`, then grep for the equation
    and section numbers you expect. This is the only thing that catches
