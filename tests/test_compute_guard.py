@@ -11,6 +11,8 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -88,6 +90,22 @@ def test_uncapped_xdist_is_denied_with_the_capped_command(command, monkeypatch, 
     assert "updatedInput" not in block
 
 
+def posix_bash() -> str:
+    """The bash Claude Code's Bash tool runs on this host.
+
+    On Windows, a bare `bash` on PATH is System32's WSL launcher, which exits 1
+    when no distribution is installed (as on CI runners). Claude Code uses Git
+    Bash there, which sits at <git>/bin/bash.exe beside git's cmd/ directory.
+    """
+    if os.name != "nt":
+        return "bash"
+    git = shutil.which("git")
+    candidate = Path(git).resolve().parents[1] / "bin" / "bash.exe" if git else None
+    if candidate is None or not candidate.exists():
+        pytest.skip("no Git Bash on this Windows host")
+    return str(candidate)
+
+
 @pytest.mark.parametrize(
     "command",
     ["pytest -n 4", "cd r && pytest -n 4", "(pytest -n 4)", "{ pytest -n 4; }"],
@@ -98,7 +116,7 @@ def test_the_capped_command_is_exported_and_stays_valid_shell(
     reason = pre(command, monkeypatch, capsys)["permissionDecisionReason"]
     fixed = reason.split("Re-issue as: ", 1)[1]
     assert fixed == f"export {CAPS}; {command}"
-    subprocess.run(["bash", "-n", "-c", fixed], check=True)
+    subprocess.run([posix_bash(), "-n", "-c", fixed], check=True)
 
 
 @pytest.mark.parametrize(
