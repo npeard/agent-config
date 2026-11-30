@@ -174,6 +174,10 @@ which counts prose numbers and code names per section (add
 - **A term of art is not jargon.** Write "propagator", not "the forward
   trajectory of all basis states"; `$k = 0, \pi$`, not "the two
   self-conjugate ones". A paraphrase needs a gloss the term did not.
+- **Attribute findings by citation number.** Write "`[1]` found lower
+  noise at zero detuning." Remove author names used for attribution in
+  prose, including "et al." forms. Keep names in bibliography entries
+  and established terms such as Allan deviation.
 - **Every symbol a reader sees is compiled math.** That covers prose,
   captions, and figure text: axis labels, ticks, titles, colorbars,
   legends, annotations. An ASCII stand-in compiles and renders, so no
