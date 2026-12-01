@@ -325,7 +325,7 @@ principle = 5
 date = "2026-09-03"
 cause = "rule-not-enforced"
 outcome = "tier-0"
-asset_sha = "a344aee343b66a62b05644d276ea1807c3fc693a7d383bc4ad545e2ac5147c6c"
+asset_sha = "90c10a10ec0f2662422d5cda6386397c7894f94e4ecfa560845f63e4e864f81b"
 note = """
 Reads every session transcript and prints a report a model will read, so it
 hits the same read/emit conjunction as friction.py. Fixed rather than
@@ -407,7 +407,7 @@ travels with the number instead of living in a comment nobody re-reads.
 
 Re-granted 2026-12-01: `--source codex` now reads Codex rollouts, a third
 untrusted source. Every string kept from one -- thread and parent ids, project name, model, tool
-kind, timestamp -- passes through safe() in codex_rollout() before it can
+kind, spawn role, timestamp -- passes through safe() in codex_rollout() before it can
 reach either the text or the JSON report, so the identifier answer above
 covers it unchanged. No command text from a rollout is printed.
 
@@ -433,7 +433,7 @@ principle = 4
 date = "2026-09-08"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "cc5a43af533b41876599a17640191b39bc18195945d6e55c8bbcb4896e982c2a"
+asset_sha = "0d0862324be993eecd6966c80c04f958812ce61ed03059344486cd82392fd96d"
 note = """
 This module is an import-only contract shared by install.py and preflight.py:
 it defines canonical guidance, generated adapter formats and destination
@@ -441,7 +441,9 @@ tuples. A command-line parser would advertise an entry point that does not
 exist and would not make its consuming interfaces easier to use.
 
 README.md names the module and explains its role, so the supported entry
-points remain discoverable without reading the tree.
+points remain discoverable without reading the tree. codex_role_adapters()
+(2026-12-01) is one more destination tuple of the same kind, not an entry
+point.
 """
 
 [[decision]]
@@ -492,7 +494,7 @@ principle = 3
 date = "2026-11-18"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "bd2dd0a0074441a66f5163696b6784e556d3dfb938beede31d194309a9e27474"
+asset_sha = "3505cb44dd4cd653919ae75e4dc86b045349d1be3406b75a5428eac1d80a59bc"
 note = """
 2237 words against the 2000 warn threshold; 4800 is the failure line, so this
 is an advisory to review before adding, not a breach.
@@ -512,7 +514,8 @@ landing 7 words under the previous grant. A later
 bump added the no-ff merge default to step 7 for about 30 words. Re-granted
 2026-12-01 for the brief's report cap and the delegate-reading paragraph,
 about 90 words, with their evidence placed in examples.md (example 6) as
-above. Revisit if it approaches 4800, or if
+above, and the same day for the Codex role-to-tier paragraph, about 45 words.
+Revisit if it approaches 4800, or if
 a new section is proposed -- then the question is what comes out.
 
 Re-granted 2026-11-12 at 2209 words for the step 5 compute gate (one
