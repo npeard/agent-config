@@ -362,17 +362,91 @@ class TestCli:
         assert "review_rounds_mean" in data
         assert data["cost_total"] >= 0
 
-    def test_codex_source_reports_unsupported_json(self, capsys):
-        """Without a priced Codex usage schema, a cost total would be made up."""
-        assert burn.main(["--source", "codex", "--json"]) == 0
-        payload = json.loads(capsys.readouterr().out)
-        assert payload["status"] == "unsupported"
-        assert payload["source"] == "codex"
-        assert "usage" in payload["reason"]
+    def test_codex_tree_attributes_growth_and_flags_same_model_spawns(
+        self, capsys, monkeypatch, tmp_path
+    ):
+        day = tmp_path / "2026" / "11" / "30"
+        day.mkdir(parents=True)
 
-    def test_codex_source_reports_unsupported_to_humans(self, capsys):
-        assert burn.main(["--source", "codex"]) == 0
-        assert "unsupported" in capsys.readouterr().out.lower()
+        def rollout(name, events):
+            (day / name).write_text("\n".join(json.dumps(e) for e in events) + "\n")
+
+        def usage(context, total):
+            return {
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "last_token_usage": {"input_tokens": context},
+                        "total_token_usage": {
+                            "input_tokens": total,
+                            "cached_input_tokens": total // 2,
+                            "output_tokens": 7,
+                        },
+                    },
+                },
+            }
+
+        stamp = "2026-11-30T00:00:00Z"
+        rollout(
+            "a.jsonl",
+            [
+                {
+                    "type": "session_meta",
+                    "payload": {
+                        "id": "root",
+                        "cwd": "/x/gyros",
+                        "timestamp": stamp,
+                        "source": "vscode",
+                    },
+                },
+                {"type": "turn_context", "payload": {"model": "big"}},
+                usage(100, 100),
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "custom_tool_call",
+                        "name": "exec",
+                        "input": "tools.web__run({})",
+                    },
+                },
+                usage(400, 500),
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "function_call",
+                        "name": "spawn_agent",
+                        "arguments": json.dumps({"model": "big"}),
+                    },
+                },
+                usage(500, 1000),
+            ],
+        )
+        rollout(
+            "b.jsonl",
+            [
+                {
+                    "type": "session_meta",
+                    "payload": {
+                        "id": "kid",
+                        "cwd": "/x/gyros",
+                        "timestamp": stamp,
+                        "source": {
+                            "subagent": {"thread_spawn": {"parent_thread_id": "root"}}
+                        },
+                    },
+                },
+                {"type": "turn_context", "payload": {"model": "big"}},
+                usage(50, 3000),
+            ],
+        )
+        monkeypatch.setattr(burn, "CODEX_SESSIONS", tmp_path)
+        assert burn.main(["--source", "codex", "--json", "--all-time"]) == 0
+        (tree,) = json.loads(capsys.readouterr().out)
+        assert tree["growth"] == {"start": 100, "web": 300, "spawn_agent": 100}
+        assert (tree["input"], tree["sub_input"], tree["subagents"]) == (1000, 3000, 1)
+        assert tree["orchestrator_share"] == 0.25
+        assert tree["same_model_spawns"] == 1
 
     def test_default_json_keeps_the_claude_summary_shape(self, capsys, monkeypatch):
         monkeypatch.setattr(burn, "transcript_files", lambda project: [])

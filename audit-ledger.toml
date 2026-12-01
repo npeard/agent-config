@@ -325,7 +325,7 @@ principle = 5
 date = "2026-09-03"
 cause = "rule-not-enforced"
 outcome = "tier-0"
-asset_sha = "3e7f16dd70c8dd0289892a01d92ce2b44fcdd87082320e4c4346fd8e99727a72"
+asset_sha = "ae56f2d482f99240b8d20b8a1c98061fe2e79bce1c1d4768bb25d406959cf53e"
 note = """
 Reads every session transcript and prints a report a model will read, so it
 hits the same read/emit conjunction as friction.py. Fixed rather than
@@ -404,6 +404,12 @@ The PRICING table is the residual risk this cannot close by construction: a
 stale rate produces confidently wrong dollars. Answered by printing the
 rates and their verification date alongside every total, so the assumption
 travels with the number instead of living in a comment nobody re-reads.
+
+Re-granted 2026-12-01: `--source codex` now reads Codex rollouts, a third
+untrusted source. Every string kept from one -- project name, model, tool
+kind, timestamp -- passes through safe() in codex_rollout() before it can
+reach either the text or the JSON report, so the identifier answer above
+covers it unchanged. No command text from a rollout is printed.
 
 Re-granted 2026-09-11 for the `--source codex` branch, and re-derived rather
 than re-stamped because the honest answer here is short: that branch adds no

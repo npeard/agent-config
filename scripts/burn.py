@@ -873,6 +873,163 @@ def render(sessions: dict[str, Burn], since: str, show_sessions: bool) -> None:
         print("  review rounds per session: none recorded")
 
 
+CODEX_SESSIONS = Path.home() / ".codex" / "sessions"
+
+# Kinds of Codex call, in order, by what the exec script mentions. Codex
+# wraps every shell or web call in one `exec` JavaScript tool, so the tool
+# name says nothing and the kind is read off the script text.
+CODEX_KINDS = (
+    ("image", re.compile(r"view_image")),
+    ("web", re.compile(r"web__run")),
+    ("write", re.compile(r"apply_patch|cat\s*>")),
+    ("build/test", RUNNER),
+    ("read", READ_ISH),
+)
+
+
+def codex_kind(name: str, text: str) -> str:
+    if name != "exec":
+        return name
+    return next((kind for kind, pattern in CODEX_KINDS if pattern.search(text)), "exec")
+
+
+def codex_rollout(path: Path) -> dict | None:
+    """One rollout reduced to what the report needs, or None if unreadable.
+
+    Every string kept is an identifier that reaches the printed report, so
+    each goes through safe(), as the Claude path's do (audit P5).
+
+    Context growth is credited to the call made just before it, because a
+    call's output is what the next request re-sends. Codex reports usage
+    per request, so this is exact per step and approximate per kind.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    meta, total, growth, models = {}, {}, collections.Counter(), []
+    spawns: list[str] = []
+    calls = previous = peak = 0
+    last = "start"
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        kind = event.get("type")
+        if kind == "session_meta":
+            meta = payload
+        elif kind == "turn_context" and isinstance(payload.get("model"), str):
+            models.append(safe(payload["model"]))
+        elif payload.get("type") in ("function_call", "custom_tool_call"):
+            name = str(payload.get("name"))
+            text = str(payload.get("input") or payload.get("arguments") or "")
+            last = safe(codex_kind(name, text))
+            if name == "spawn_agent":
+                try:
+                    spawns.append(safe(json.loads(text).get("model") or "?"))
+                except (ValueError, AttributeError):
+                    spawns.append("?")
+        elif payload.get("type") == "token_count" and payload.get("info"):
+            info = payload["info"]
+            now = numeric(info.get("last_token_usage", {}).get("input_tokens"))
+            growth[last] += max(0, now - previous)
+            previous, peak, calls = now, max(peak, now), calls + 1
+            total = info.get("total_token_usage") or total
+    if not meta:
+        return None
+    source = meta.get("source")
+    spawn_info = (
+        source.get("subagent", {}).get("thread_spawn", {})
+        if isinstance(source, dict)
+        else {}
+    )
+    return {
+        "id": meta.get("id") or path.stem,
+        "parent": spawn_info.get("parent_thread_id"),
+        "project": safe(Path(str(meta.get("cwd") or "")).name),
+        "timestamp": safe(meta.get("timestamp") or ""),
+        "model": models[0] if models else "?",
+        "calls": calls,
+        "peak_context": peak,
+        "input": numeric(total.get("input_tokens")),
+        "cached": numeric(total.get("cached_input_tokens")),
+        "output": numeric(total.get("output_tokens")),
+        "growth": dict(growth),
+        "spawn_models": spawns,
+    }
+
+
+def codex_trees(project: str | None, since: str) -> list[dict]:
+    """Top-level Codex sessions, each with its subagents' token totals.
+
+    `same_model_spawns` is the regression signal for spawn-agent-model.py,
+    which denies a child on the parent's model: it should trend to zero.
+    """
+    rollouts = [
+        r
+        for f in sorted(CODEX_SESSIONS.glob("*/*/*/*.jsonl"))
+        if (r := codex_rollout(f))
+    ]
+    rollouts = [
+        r
+        for r in rollouts
+        if r["timestamp"][:10] >= since
+        and (not project or r["project"] == safe(project))
+    ]
+    children = collections.defaultdict(list)
+    for r in rollouts:
+        if r["parent"]:
+            children[r["parent"]].append(r)
+    trees = []
+    for root in (r for r in rollouts if not r["parent"] and r["calls"]):
+        subs = children[root["id"]]
+        sub_input = sum(s["input"] for s in subs)
+        trees.append(
+            {
+                **root,
+                "subagents": len(subs),
+                "sub_input": sub_input,
+                "sub_models": dict(collections.Counter(s["model"] for s in subs)),
+                "orchestrator_share": root["input"] / max(1, root["input"] + sub_input),
+                "same_model_spawns": sum(
+                    m == root["model"] for m in root["spawn_models"]
+                ),
+            }
+        )
+    return trees
+
+
+def render_codex(trees: list[dict], since: str) -> None:
+    print(
+        f"codex sessions since {since or 'all time'} (tokens; Codex usage is unpriced)"
+    )
+    for t in trees:
+        print(
+            f"\n{t['timestamp'][:16]}  {t['project']}  {t['model']}  "
+            f"{t['calls']} calls, peak context {tokens(t['peak_context'])}"
+        )
+        print(
+            f"  orchestrator input {tokens(t['input'])} ({t['cached'] / max(1, t['input']):.0%} cached), "
+            f"output {tokens(t['output'])}; {t['orchestrator_share']:.0%} of tree input"
+        )
+        print(
+            f"  {t['subagents']} subagents, input {tokens(t['sub_input'])}, models {t['sub_models']}; "
+            f"same-model spawns {t['same_model_spawns']} (expected 0)"
+        )
+        grown = sum(t["growth"].values()) or 1
+        print(
+            "  context growth by kind: "
+            + ", ".join(
+                f"{k} {v / grown:.0%}"
+                for k, v in sorted(t["growth"].items(), key=lambda kv: -kv[1])
+            )
+        )
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="machine-readable summary")
@@ -898,19 +1055,15 @@ def main(argv: list[str]) -> int:
     )
     args = parser.parse_args(argv)
 
+    since = cutoff_date(None if args.all_time else args.since)
     if args.source == "codex":
-        unsupported = {
-            "status": "unsupported",
-            "source": "codex",
-            "reason": "Codex captures do not provide priced usage data.",
-        }
+        trees = codex_trees(args.project, since)
         if args.json:
-            print(json.dumps(unsupported))
+            print(json.dumps(trees, indent=2))
         else:
-            print(f"codex cost reporting unsupported: {unsupported['reason']}")
+            render_codex(trees, since)
         return 0
 
-    since = cutoff_date(None if args.all_time else args.since)
     sessions = collect(transcript_files(args.project), since)
     if args.json:
         print(json.dumps(summary(sessions), indent=2))
