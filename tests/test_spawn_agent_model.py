@@ -10,6 +10,7 @@ from conftest import run_hook
 
 HOOK = Path(__file__).resolve().parent.parent / "hooks" / "spawn-agent-model.py"
 BRIEF = {"task_name": "t", "message": "m"}
+ROLED = {**BRIEF, "agent_type": "worker", "fork_turns": "none"}
 
 
 def denied(payload) -> bool:
@@ -27,21 +28,33 @@ def spawn(tool_input) -> dict:
 
 
 @pytest.mark.parametrize(
-    "extra",
+    "tool_input",
     [
-        {},
-        {"model": "gpt-6.2-sol"},
-        {"fork_turns": "none"},
-        {"model": " ", "fork_turns": "none"},
+        BRIEF,
+        {**BRIEF, "fork_turns": "none"},
+        {**BRIEF, "agent_type": "worker"},
+        {**ROLED, "agent_type": " "},
+        {**ROLED, "agent_type": "default"},
+        {**ROLED, "agent_type": "Default"},
+        # The 2026-12-01 dodge: any model name satisfied a model-name check.
+        {**ROLED, "model": "gpt-5.6-sol"},
     ],
 )
-def test_denies_unless_both_stated(extra):
-    assert denied(spawn({**BRIEF, **extra}))
+def test_denies(tool_input):
+    assert denied(spawn(tool_input))
 
 
-@pytest.mark.parametrize("fork", ["none", "all"])
-def test_allows_named_choices(fork):
-    assert not denied(spawn({**BRIEF, "model": "gpt-6.2-sol", "fork_turns": fork}))
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        ROLED,
+        {**ROLED, "fork_turns": "all"},
+        {**ROLED, "reasoning_effort": "high"},
+        {**ROLED, "model": "gpt-6.2-astra", "message": "[strong-model: proof] m"},
+    ],
+)
+def test_allows(tool_input):
+    assert not denied(spawn(tool_input))
 
 
 def test_matches_unprefixed_name():
@@ -63,38 +76,8 @@ def test_silent_on_other_input(payload):
     assert not denied(payload)
 
 
-PARENT = "gpt-6.2-sol"
-NAMED = {**BRIEF, "fork_turns": "none"}
-
-
-def test_denies_parent_model_from_payload():
-    assert denied({**spawn({**NAMED, "model": PARENT}), "model": PARENT})
-
-
-def test_denies_parent_model_from_transcript(tmp_path):
-    rollout = tmp_path / "rollout.jsonl"
-    rollout.write_text(
-        json.dumps({"type": "turn_context", "payload": {"model": "old"}})
-        + "\n"
-        + json.dumps({"type": "turn_context", "payload": {"model": PARENT}})
-        + "\n"
-    )
-    payload = {**spawn({**NAMED, "model": PARENT}), "transcript_path": str(rollout)}
-    assert denied(payload)
-
-
-def test_allows_parent_model_with_marker():
-    brief = {**NAMED, "model": PARENT, "message": "[strong-model: design review] m"}
-    assert not denied({**spawn(brief), "model": PARENT})
-
-
-def test_allows_cheaper_model():
-    assert not denied({**spawn({**NAMED, "model": "gpt-6-luna"}), "model": PARENT})
-
-
-def test_skips_check_when_parent_unknown(tmp_path):
-    payload = {
-        **spawn({**NAMED, "model": PARENT}),
-        "transcript_path": str(tmp_path / "gone"),
-    }
-    assert not denied(payload)
+def test_denial_names_every_role_file():
+    out = run_hook(HOOK, spawn(BRIEF))
+    reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"]
+    for role in (HOOK.parent.parent / "codex" / "agents").glob("*.toml"):
+        assert role.stem in reason

@@ -10,21 +10,25 @@ In the picdev session of 2026-11-18, six spawns passed only `task_name` and
 of inherited context for briefs of about 2k characters. The tree read about
 57M input tokens in 35 minutes, and the workspace ran out of credits.
 
-Like agent-model.py this denies, and each value only has to be stated:
-`fork_turns: "all"` and the parent's own model are both still allowed.
+Stating a model was not enough either. In the gyros sessions of
+2026-11-30 and 2026-12-01 a denied spawn was retried with the parent's own
+model, and when that was denied too, with a legacy model (gpt-5.6-sol):
+any check on the model name is satisfied by naming some other model.
+Codex's own spawn_agent guidance adds to this by telling the model not to
+set `model` at all.
+
+So a spawn now names an `agent_type` -- one of the roles in codex/agents/,
+which the installer places in ~/.codex/agents/ -- and the role pins the
+model and effort. Choosing a role is what Codex's guidance asks for, so
+the hook and the tool stop pulling in opposite directions. `default` is
+denied because it is the inherit-everything route. A raw `model` is
+allowed only with STRONG_MARKER and a reason, for the task no role fits.
+`reasoning_effort` stays free: tuning effort within a role is cheap to get
+wrong. `fork_turns` must still be stated.
+
 The marker exists only to satisfy register_hooks' every-hook-declares
 invariant: Claude Code has no tool named spawn_agent, so that entry never
 fires. register_codex_hooks.py is what makes it live.
-
-Stating the model was not enough. In the gyros session of 2026-11-30 the
-first spawn was denied and the retry simply wrote in the parent's own
-model, so all five children ran gpt-6.2-sol and the subagent tree read
-about 19M input tokens. A child on the parent's model is therefore denied
-too, unless the brief carries the STRONG_MARKER with a reason -- a cheaper
-model is the default and the flagship has to be argued for. The parent's
-model comes from the payload when Codex sends one, else from the last
-turn_context in the rollout at transcript_path; if neither is readable the
-check is skipped rather than guessed.
 """
 
 import json
@@ -33,45 +37,27 @@ from pathlib import Path
 
 import hook_lib
 
-REASON = (
-    "Pass `model` and `fork_turns` to spawn_agent explicitly. Omitting "
-    "`fork_turns` forks the whole parent conversation into the child, and "
-    'the child re-sends it on every turn. Use `fork_turns: "none"` with a '
-    "self-contained brief that gives files as absolute paths, unless the "
-    "child truly needs the history. Omitting `model` inherits this session's "
-    "model. Name one and set `reasoning_effort`: low effort for mechanical "
-    "work (scoped fixes, re-reviewing one diff, sweeps), medium for "
-    "implementation and review, a stronger model only for design-sensitive "
-    "work."
-)
-
 STRONG_MARKER = "[strong-model:"
-SAME_MODEL_REASON = (
-    "This spawn names the session's own model. Pick a cheaper model for the "
-    "child; a scoped brief rarely needs the flagship. If it does (design-"
-    "sensitive review, hard debugging), put "
-    f"`{STRONG_MARKER} <why>]` in the message and resend."
+# Read from the role files rather than listed here, so adding or retiring a
+# role cannot leave this message naming roles that do not exist.
+ROLES = sorted(
+    p.stem
+    for p in (Path(__file__).resolve().parent.parent / "codex" / "agents").glob(
+        "*.toml"
+    )
 )
 
 
-def parent_model(data: dict) -> "str | None":
-    model = data.get("model")
-    if isinstance(model, str) and model.strip():
-        return model
-    try:
-        lines = Path(data["transcript_path"]).read_text(encoding="utf-8").splitlines()
-    except (KeyError, TypeError, OSError):
-        return None
-    for line in reversed(lines):
-        if '"turn_context"' not in line:
-            continue
-        try:
-            model = json.loads(line)["payload"]["model"]
-        except (ValueError, KeyError, TypeError):
-            continue
-        if isinstance(model, str):
-            return model
-    return None
+def reason() -> str:
+    return (
+        "Pass `agent_type` and `fork_turns` to spawn_agent. Pick the role that "
+        f"fits the task ({', '.join(ROLES)}); each pins its own model, and the "
+        "spawn_agent tool describes them. `default` inherits this session's "
+        'model and is not allowed. Use `fork_turns: "none"` with a '
+        "self-contained brief that gives files as absolute paths, unless the "
+        "child truly needs the history. Leave `model` unset; if no role fits, "
+        f"put `{STRONG_MARKER} <why>]` in the message."
+    )
 
 
 def stated(value) -> bool:
@@ -93,15 +79,16 @@ def main():
     tool_input = data.get("tool_input")
     if not isinstance(tool_input, dict):
         return
-    model = tool_input.get("model")
-    if not (stated(model) and stated(tool_input.get("fork_turns"))):
-        hook_lib.deny(REASON)
-        return
+    role = tool_input.get("agent_type")
     message = tool_input.get("message")
-    if model.strip() == parent_model(data) and not (
-        isinstance(message, str) and STRONG_MARKER in message
+    argued = isinstance(message, str) and STRONG_MARKER in message
+    if (
+        not stated(tool_input.get("fork_turns"))
+        or not stated(role)
+        or role.strip().lower() == "default"
+        or (stated(tool_input.get("model")) and not argued)
     ):
-        hook_lib.deny(SAME_MODEL_REASON)
+        hook_lib.deny(reason())
 
 
 if __name__ == "__main__":
