@@ -183,7 +183,7 @@ design-sensitive work and review do. Wrong upward wastes tokens, wrong
 downward a whole round trip.
 
 On Codex the tier is an `agent_type`, never a `model`: each role in
-`codex/agents/` pins its own model and effort, and the
+`~/.codex/agents/` pins its own model and effort, and the
 `spawn-agent-model` hook denies a spawn that names none. Roughly,
 `explorer` is Explore, `worker` and `reviewer` are Sonnet, `debugger` is
 Opus and above, `runner` and `light` are Haiku.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # claude-hook: PreToolUse spawn_agent
-"""Require Codex `spawn_agent` calls to name their model and their history.
+"""Require Codex `spawn_agent` calls to name a role and their history.
 
 The Codex counterpart of agent-model.py, for a worse default. Omitting
 `model` inherits the parent's model, and omitting `fork_turns` defaults to
@@ -21,12 +21,14 @@ So a spawn now names an `agent_type` -- one of the roles in codex/agents/,
 which the installer places in ~/.codex/agents/ -- and the role pins the
 model and effort. Choosing a role is what Codex's guidance asks for, so
 the hook and the tool stop pulling in opposite directions. `default` is
-denied because it is the inherit-everything route. A raw `model` is
-allowed only with STRONG_MARKER and a reason, for the task no role fits.
+denied because it is the inherit-everything route, and so is a role name
+with no file behind it, which Codex would only reject a round trip later.
+For the task no role fits, a raw `model` with STRONG_MARKER and a reason
+is allowed with or without a role.
 `reasoning_effort` stays free: tuning effort within a role is cheap to get
 wrong. `fork_turns` must still be stated.
 
-The marker exists only to satisfy register_hooks' every-hook-declares
+The `# claude-hook:` marker line exists only to satisfy register_hooks' every-hook-declares
 invariant: Claude Code has no tool named spawn_agent, so that entry never
 fires. register_codex_hooks.py is what makes it live.
 """
@@ -79,15 +81,23 @@ def main():
     tool_input = data.get("tool_input")
     if not isinstance(tool_input, dict):
         return
+    if not stated(tool_input.get("fork_turns")):
+        hook_lib.deny(reason())
+        return
     role = tool_input.get("agent_type")
     message = tool_input.get("message")
-    argued = isinstance(message, str) and STRONG_MARKER in message
-    if (
-        not stated(tool_input.get("fork_turns"))
-        or not stated(role)
-        or role.strip().lower() == "default"
-        or (stated(tool_input.get("model")) and not argued)
-    ):
+    if stated(tool_input.get("model")):
+        allowed = isinstance(message, str) and STRONG_MARKER in message
+        allowed = allowed and (
+            not stated(role) or role.strip().lower() == "default" or role in ROLES
+        )
+    else:
+        allowed = (
+            role in ROLES
+            if ROLES
+            else stated(role) and role.strip().lower() != "default"
+        )
+    if not allowed:
         hook_lib.deny(reason())
 
 

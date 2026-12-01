@@ -325,7 +325,7 @@ principle = 5
 date = "2026-09-03"
 cause = "rule-not-enforced"
 outcome = "tier-0"
-asset_sha = "90c10a10ec0f2662422d5cda6386397c7894f94e4ecfa560845f63e4e864f81b"
+asset_sha = "e32e3f095803d629b5f15d2b056ae8dbc1bd2c779e7bd57d88dd0990b0f989af"
 note = """
 Reads every session transcript and prints a report a model will read, so it
 hits the same read/emit conjunction as friction.py. Fixed rather than
@@ -407,7 +407,7 @@ travels with the number instead of living in a comment nobody re-reads.
 
 Re-granted 2026-12-01: `--source codex` now reads Codex rollouts, a third
 untrusted source. Every string kept from one -- thread and parent ids, project name, model, tool
-kind, spawn role, timestamp -- passes through safe() in codex_rollout() before it can
+kind, spawn role and override model, timestamp -- passes through safe() in codex_rollout() before it can
 reach either the text or the JSON report, so the identifier answer above
 covers it unchanged. No command text from a rollout is printed.
 
@@ -433,7 +433,7 @@ principle = 4
 date = "2026-09-08"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "0d0862324be993eecd6966c80c04f958812ce61ed03059344486cd82392fd96d"
+asset_sha = "dec0f88eda19466c4642caad97b961f373851eb8adb15b7661f8863de6298488"
 note = """
 This module is an import-only contract shared by install.py and preflight.py:
 it defines canonical guidance, generated adapter formats and destination
@@ -494,7 +494,7 @@ principle = 3
 date = "2026-11-18"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "3505cb44dd4cd653919ae75e4dc86b045349d1be3406b75a5428eac1d80a59bc"
+asset_sha = "9a5a4535051ce7d16c53cdbc19622ea0d9f61fea404d0f297381219afcd5f2b3"
 note = """
 2237 words against the 2000 warn threshold; 4800 is the failure line, so this
 is an advisory to review before adding, not a breach.

@@ -84,6 +84,17 @@ class TestFreshMachine:
         assert not (roles / "retired.toml").exists()
         assert (roles / "mine.toml").exists()
 
+    def test_an_updated_role_replaces_its_generated_copy_without_a_backup(
+        self, tmp_path
+    ):
+        assert run(tmp_path) == 0
+        worker = tmp_path / ".codex" / "agents" / "worker.toml"
+        header = worker.read_text(encoding="utf-8").split("\n\n", 1)[0]
+        worker.write_text(header + "\n\nmodel = 'old'\n", encoding="utf-8")
+        assert run(tmp_path) == 0
+        assert "model = 'old'" not in worker.read_text(encoding="utf-8")
+        assert not list(worker.parent.glob("*.bak"))
+
     def test_every_skill_is_linked_for_both_hosts(self, tmp_path):
         assert run(tmp_path) == 0
         for installed in skill_destinations(tmp_path):

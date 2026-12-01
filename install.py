@@ -110,35 +110,13 @@ def install_instructions(home: Path) -> None:
     """Install the exact Claude and Codex adapters from the canonical source."""
     for dest, expected in installation_contract.instruction_adapters(REPO, home):
         install_generated_file(dest, expected)
-    roles = installation_contract.codex_role_adapters(REPO, home)
-    for dest, expected in roles:
+    for dest, expected in installation_contract.codex_role_adapters(REPO, home):
+        if installation_contract.is_generated_role(dest, REPO):
+            dest.unlink()
         install_generated_file(dest, expected)
-    prune_roles(home, {dest for dest, _ in roles})
-
-
-def prune_roles(home: Path, current: set[Path]) -> None:
-    """Drop generated role files whose source role is gone.
-
-    A stale role is offered to every spawn as a real one, as a stale skill
-    link would be. Only files carrying this checkout's generated header are
-    ours; a role the user wrote by hand is left alone.
-    """
-    roles = home / ".codex" / "agents"
-    if not roles.is_dir():
-        return
-    prefix = installation_contract.ROLE_HEADER.format(
-        source=(REPO / installation_contract.ROLES_DIR).as_posix() + "/"
-    ).split(";")[0]
-    for path in sorted(roles.glob("*.toml")):
-        if path in current or platform_paths.is_link(path):
-            continue
-        try:
-            first = path.read_text(encoding="utf-8").splitlines()[:1]
-        except (OSError, UnicodeError):
-            continue
-        if first and first[0].startswith(prefix):
-            path.unlink()
-            print(f"Pruned {path} (role no longer exists)")
+    for path in installation_contract.stale_roles(REPO, home):
+        path.unlink()
+        print(f"Pruned {path} (role no longer exists)")
 
 
 def install_link(src: Path, dest: Path) -> str | None:

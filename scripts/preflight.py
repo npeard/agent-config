@@ -1110,11 +1110,15 @@ def check_instructions(report: Report, root: Path, home: Path) -> None:
     stale = [
         dest.stem for dest, expected in roles if not _generated_current(dest, expected)
     ]
-    if stale:
+    leftover = [p.stem for p in installation_contract.stale_roles(root, home)]
+    if stale or leftover:
+        problems = [f"missing or stale: {', '.join(stale)}"] if stale else []
+        if leftover:
+            problems.append(f"source removed: {', '.join(leftover)}")
         report.add(
             WARN,
             "Codex roles",
-            f"missing or stale: {', '.join(stale)} ({_install_hint()})",
+            f"{'; '.join(problems)} ({_install_hint()})",
         )
     elif roles:
         report.add(OK, "Codex roles", f"{len(roles)} current")

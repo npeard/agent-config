@@ -1205,6 +1205,19 @@ class TestInstructionAdapters:
         assert "runner" in details(report, "Codex roles")
         assert "worker" not in details(report, "Codex roles")
 
+    def test_a_generated_role_whose_source_is_gone_warns(self, tmp_path: Path):
+        root = make_installable_project(tmp_path)
+        (root / "codex" / "agents").mkdir(parents=True)
+        source = root / "codex" / "agents" / "retired.toml"
+        source.write_text("name = 'retired'\n", encoding="utf-8")
+        home = tmp_path / "home"
+        write_expected_adapters(root, home)
+        source.unlink()
+        report = preflight.Report()
+        preflight.check_instructions(report, root, home)
+        assert statuses(report, "Codex roles") == [WARN]
+        assert "source removed: retired" in details(report, "Codex roles")
+
     def test_a_missing_claude_adapter_warns_with_its_path(self, tmp_path: Path):
         root = make_installable_project(tmp_path)
         home = tmp_path / "home"

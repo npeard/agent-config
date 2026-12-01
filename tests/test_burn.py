@@ -398,6 +398,16 @@ class TestCli:
                 },
             }
 
+        def output(call_id, text):
+            return {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call_output",
+                    "call_id": call_id,
+                    "output": text,
+                },
+            }
+
         stamp = "2026-11-30T00:00:00Z"
         rollout(
             "a.jsonl",
@@ -432,7 +442,13 @@ class TestCli:
                     },
                 },
                 spawn("c2", {"agent_type": "runner"}),
+                output("c2", '{"task_name":"/root/b"}'),
                 spawn("c3", {}),
+                output("c3", '{"task_name":"/root/c"}'),
+                spawn("c4", {"agent_type": "worker"}),
+                output("c4", "collab spawn failed: agent thread limit reached"),
+                spawn("c5", {"agent_type": "worker", "model": "gpt-6.2-astra"}),
+                output("c5", '{"task_name":"/root/e"}'),
                 usage(300_000, 1000),
             ],
         )
@@ -461,8 +477,12 @@ class TestCli:
         assert tree["long_context_calls"] == 1
         assert (tree["input"], tree["sub_input"], tree["subagents"]) == (1000, 3000, 1)
         assert tree["orchestrator_share"] == 0.25
-        # The denied `default` spawn is not counted; the role-less one is.
-        assert tree["spawn_roles"] == {"runner": 1, "unroled": 1}
+        # Denied and failed spawns are not counted; overrides are kept apart.
+        assert tree["spawn_roles"] == {
+            "runner": 1,
+            "unroled": 1,
+            "override:gpt-6.2-astra": 1,
+        }
 
     def test_default_json_keeps_the_claude_summary_shape(self, capsys, monkeypatch):
         monkeypatch.setattr(burn, "transcript_files", lambda project: [])

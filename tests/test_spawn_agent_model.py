@@ -38,6 +38,9 @@ def spawn(tool_input) -> dict:
         {**ROLED, "agent_type": "Default"},
         # The 2026-12-01 dodge: any model name satisfied a model-name check.
         {**ROLED, "model": "gpt-5.6-sol"},
+        {**ROLED, "agent_type": "implementer"},
+        {**ROLED, "agent_type": "Worker"},
+        {**ROLED, "agent_type": "nope", "model": "m", "message": "[strong-model: x] m"},
     ],
 )
 def test_denies(tool_input):
@@ -51,6 +54,13 @@ def test_denies(tool_input):
         {**ROLED, "fork_turns": "all"},
         {**ROLED, "reasoning_effort": "high"},
         {**ROLED, "model": "gpt-6.2-astra", "message": "[strong-model: proof] m"},
+        # The escape hatch the denial offers must be reachable without a role.
+        {
+            **BRIEF,
+            "fork_turns": "none",
+            "model": "gpt-6.2-astra",
+            "message": "[strong-model: proof] m",
+        },
     ],
 )
 def test_allows(tool_input):

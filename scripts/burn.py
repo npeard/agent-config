@@ -878,12 +878,6 @@ CODEX_SESSIONS = Path.home() / ".codex" / "sessions"
 # Kinds of Codex call, in order, by what the exec script mentions. Codex
 # wraps every shell or web call in one `exec` JavaScript tool, so the tool
 # name says nothing and the kind is read off the script text.
-#
-# Above this many input tokens a request is billed at about twice the base
-# rate (third-party pricing tables, 2026-12-01; OpenAI's page unverified).
-# The 2026-11-25 gyros orchestrator peaked at 450k, so this is the context
-# size worth keeping an orchestrator under.
-CODEX_LONG_CONTEXT = 272_000
 CODEX_KINDS = (
     ("image", re.compile(r"view_image")),
     ("web", re.compile(r"web__run")),
@@ -891,6 +885,12 @@ CODEX_KINDS = (
     ("build/test", RUNNER),
     ("read", READ_ISH),
 )
+
+# Above this many input tokens a request is billed at about twice the base
+# rate (third-party pricing tables, 2026-12-01; OpenAI's page unverified).
+# The 2026-11-25 gyros orchestrator peaked at 450k, so this is the context
+# size worth keeping an orchestrator under.
+CODEX_LONG_CONTEXT = 272_000
 
 
 def codex_kind(name: str, text: str) -> str:
@@ -914,7 +914,8 @@ def codex_rollout(path: Path) -> dict | None:
     except OSError:
         return None
     meta, total, growth, models = {}, {}, collections.Counter(), []
-    spawns: dict[str, str] = {}  # call_id -> role, dropped if the hook denied it
+    pending: dict[str, str] = {}  # call_id -> role, until its output arrives
+    spawns: collections.Counter = collections.Counter()
     calls = previous = peak = long_calls = 0
     last = "start"
     for line in lines:
@@ -936,16 +937,27 @@ def codex_rollout(path: Path) -> dict | None:
             last = safe(codex_kind(name, text))
             if name == "spawn_agent":
                 try:
-                    role = str(json.loads(text).get("agent_type") or "").strip()
+                    arguments = json.loads(text)
+                    role = str(arguments.get("agent_type") or "").strip()
+                    model = str(arguments.get("model") or "").strip()
                 except (ValueError, AttributeError):
-                    role = ""
+                    role = model = ""
                 unroled = not role or role.lower() == "default"
-                spawns[str(payload.get("call_id"))] = (
-                    "unroled" if unroled else safe(role)
+                # A raw model is the hook's escape hatch; counted apart so
+                # leaning on it shows up instead of hiding under a role.
+                pending[str(payload.get("call_id"))] = (
+                    f"override:{safe(model)}"
+                    if model
+                    else "unroled"
+                    if unroled
+                    else safe(role)
                 )
         elif payload.get("type") in ("function_call_output", "custom_tool_call_output"):
-            if str(payload.get("output")).startswith("Tool call blocked"):
-                spawns.pop(str(payload.get("call_id")), None)
+            # Only a launched spawn answers with its task_name; a hook denial
+            # or a Codex failure ("agent thread limit reached") does not.
+            role = pending.pop(str(payload.get("call_id")), None)
+            if role and '"task_name"' in str(payload.get("output")):
+                spawns[role] += 1
         elif payload.get("type") == "token_count" and payload.get("info"):
             info = payload["info"]
             now = numeric(info.get("last_token_usage", {}).get("input_tokens"))
@@ -976,14 +988,15 @@ def codex_rollout(path: Path) -> dict | None:
         "cached": numeric(total.get("cached_input_tokens")),
         "output": numeric(total.get("output_tokens")),
         "growth": dict(growth),
-        "spawn_roles": dict(collections.Counter(spawns.values())),
+        "spawn_roles": dict(spawns),
     }
 
 
 def codex_trees(project: str | None, since: str) -> list[dict]:
     """Top-level Codex sessions, each with its subagents' token totals.
 
-    `spawn_roles` counts spawns that got past spawn-agent-model.py, by role.
+    `spawn_roles` counts spawns that launched, by role, with raw-model
+    overrides under `override:<model>`.
     Its `unroled` entry is that hook's regression signal and should stay at
     zero; a role that is never chosen is a candidate for removal.
     """
