@@ -2329,3 +2329,22 @@ strings are text, so this one was rule-not-enforced. Proposed: correct (1)
 and add (2)-(3) to the typst skill via superpowers:writing-skills, pending
 user approval.
 """
+
+[[decision]]
+class = "compute-gate-weak-substitute"
+source = "observed"
+date = "2026-12-01"
+cause = "rule-not-enforced"
+outcome = "tier-1"
+note = """
+doqs banded-GN session: three detached batches (~25 h) launched after a
+per-task diff reviewer was told it was "also the compute gate" and one
+production-size profile; the plan itself made code-review + simplify
+conditional and ordered them after profiling. The branch-wide review and
+simplify after compute found a wrong gain ratio under truncated CG, no stall
+exit and hot-loop waste, forcing a re-run. The rule was read, not misread: a
+weaker form satisfied it in name, and re-launches were never re-gated.
+Fix: compute-guard asks before a nohup/setsid launch unless
+.git/compute-gate names HEAD; the skill names the substitutes it rejects.
+Reopen if launches dodge it via run_in_background or a wrapper script.
+"""

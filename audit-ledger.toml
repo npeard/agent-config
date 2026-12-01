@@ -635,7 +635,7 @@ principle = 5
 date = "2026-10-30"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "058a85b846d6de50cdebf63d75d10f7c2717b3f62e7921dcece3126577332b61"
+asset_sha = "0b761ba7d868c5c3d7e1502eba2c55f579acb94f2493b7bee1d3dd83b293633f"
 note = """
 The only text read from outside the command is `ps` output, whose process
 command lines are written by whoever started each process; the busy-machine
@@ -649,4 +649,7 @@ for a sustained instruction, and the deny's own instruction -- stop and
 report the busy machine to the orchestrator -- leaves nothing to act on but
 the report.
 The deny reason echoes the command the agent itself issued.
+Re-granted 2026-12-01 for the compute-gate check: it compares the git HEAD
+and the `compute-gate` file's contents but puts neither in its reason, which
+is fixed text.
 """
