@@ -122,12 +122,29 @@ instructions:
 - Run the project's format/precommit itself before reporting. The
   orchestrator running the formatter is a smell -- a subagent stopped
   early.
+
 - Launch a job that outlasts a few minutes detached and return; see
   `compute-job-safety`'s "Long jobs".
+
 - Batch independent shell commands into one call; each costs over a
   second of harness overhead (example 4).
+
 - Run the narrowest test target that covers the change; the full suite
   runs once, at step 5 (example 3).
+
+- Report in under about 2k tokens; put detail in a file and give its
+  path. A report sits in the orchestrator's context for every later
+  turn.
+
+**The orchestrator delegates reading as well as writing.** Web research,
+whole-file reads and sweeps go to a subagent that returns a summary, and
+a topic handed to a subagent is not also researched by the orchestrator.
+In the gyros session of 2026-11-30 the orchestrator ran its own
+datasheet searches after spawning an evidence subagent for them; web
+results and file reads were over half of its 240k-token context, re-sent
+on each of 97 calls. When several subagents need the same spec, plan or
+source file, write one digest to `scratch/` and hand them its path
+rather than letting each re-read the originals.
 
 Name skills, never quote them -- reading one to brief someone else pays
 for it twice, and the orchestrator is the expensive place to pay. Name
