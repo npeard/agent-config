@@ -21,6 +21,28 @@ def instruction_adapters(repo: Path, home: Path) -> tuple[tuple[Path, str], ...]
     )
 
 
+ROLES_DIR = Path("codex") / "agents"
+ROLE_HEADER = (
+    "# Generated from {source}; rerun this repository's installer to refresh.\n\n"
+)
+
+
+def codex_role_adapters(repo: Path, home: Path) -> tuple[tuple[Path, str], ...]:
+    """Codex agent roles, which Codex discovers in ~/.codex/agents/.
+
+    Generated copies rather than links, like the AGENTS.md snapshot: the
+    header names the source, which is also how prune_roles() recognises a
+    file as ours.
+    """
+    return tuple(
+        (
+            home / ".codex" / "agents" / src.name,
+            ROLE_HEADER.format(source=src.as_posix()) + src.read_text(encoding="utf-8"),
+        )
+        for src in sorted((repo / ROLES_DIR).glob("*.toml"))
+    )
+
+
 def skill_destinations(home: Path) -> tuple[Path, Path]:
     return (home / ".claude" / "skills", home / ".agents" / "skills")
 

@@ -1,0 +1,9 @@
+name = "explorer"
+description = """Read-only codebase questions and sweeps: locate code, trace a call path, \
+summarize files. Use instead of reading files yourself whenever the answer, not the file \
+contents, is what you need. Spawn several in parallel for independent questions."""
+model = "gpt-6.1-terra"
+model_reasoning_effort = "low"
+developer_instructions = """You answer one scoped question about the codebase. Do not edit \
+files. Return the answer with file:line references in under 2k tokens; if supporting detail \
+is longer, write it to a file under scratch/ and give its path."""
