@@ -492,7 +492,7 @@ principle = 3
 date = "2026-11-18"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "a4cf9a17c833ab2153797991b1b1ee09bcd448243fbd457e202ef3fcf8d1170d"
+asset_sha = "bd2dd0a0074441a66f5163696b6784e556d3dfb938beede31d194309a9e27474"
 note = """
 2237 words against the 2000 warn threshold; 4800 is the failure line, so this
 is an advisory to review before adding, not a breach.
@@ -509,7 +509,10 @@ in examples.md, which is where the evidence goes.
 The ceiling is doing its job: this branch added the brief instructions and the
 fix-round paragraph and paid for them by tightening the surrounding prose,
 landing 7 words under the previous grant. A later
-bump added the no-ff merge default to step 7 for about 30 words. Revisit if it approaches 4800, or if
+bump added the no-ff merge default to step 7 for about 30 words. Re-granted
+2026-12-01 for the brief's report cap and the delegate-reading paragraph,
+about 90 words, with their evidence placed in examples.md (example 6) as
+above. Revisit if it approaches 4800, or if
 a new section is proposed -- then the question is what comes out.
 
 Re-granted 2026-11-12 at 2209 words for the step 5 compute gate (one
