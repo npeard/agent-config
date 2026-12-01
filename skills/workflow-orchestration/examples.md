@@ -50,3 +50,14 @@ would have been about 180 h of output from code about to change. An L =
 
 **What to do:** the step 5 compute gate -- review and simplify, profile
 at production size, then launch with the code frozen.
+
+### 6. Orchestrator doing its own research
+
+**What happened:** in a Codex gyros session (2026-11-30) the
+orchestrator spawned an evidence subagent, then ran the same datasheet
+searches itself. Web results and file reads were over half of its
+240k-token context, re-sent on each of 97 calls; its subagents each
+re-read the same spec and plotting script.
+
+**What to do:** delegate reading, not only writing; hand parallel
+subagents one shared digest instead of the originals.
