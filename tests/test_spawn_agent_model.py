@@ -61,3 +61,40 @@ def test_matches_unprefixed_name():
 )
 def test_silent_on_other_input(payload):
     assert not denied(payload)
+
+
+PARENT = "gpt-6.2-sol"
+NAMED = {**BRIEF, "fork_turns": "none"}
+
+
+def test_denies_parent_model_from_payload():
+    assert denied({**spawn({**NAMED, "model": PARENT}), "model": PARENT})
+
+
+def test_denies_parent_model_from_transcript(tmp_path):
+    rollout = tmp_path / "rollout.jsonl"
+    rollout.write_text(
+        json.dumps({"type": "turn_context", "payload": {"model": "old"}})
+        + "\n"
+        + json.dumps({"type": "turn_context", "payload": {"model": PARENT}})
+        + "\n"
+    )
+    payload = {**spawn({**NAMED, "model": PARENT}), "transcript_path": str(rollout)}
+    assert denied(payload)
+
+
+def test_allows_parent_model_with_marker():
+    brief = {**NAMED, "model": PARENT, "message": "[strong-model: design review] m"}
+    assert not denied({**spawn(brief), "model": PARENT})
+
+
+def test_allows_cheaper_model():
+    assert not denied({**spawn({**NAMED, "model": "gpt-6-luna"}), "model": PARENT})
+
+
+def test_skips_check_when_parent_unknown(tmp_path):
+    payload = {
+        **spawn({**NAMED, "model": PARENT}),
+        "transcript_path": str(tmp_path / "gone"),
+    }
+    assert not denied(payload)
