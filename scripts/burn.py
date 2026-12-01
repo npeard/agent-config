@@ -948,8 +948,10 @@ def codex_rollout(path: Path) -> dict | None:
         else {}
     )
     return {
-        "id": meta.get("id") or path.stem,
-        "parent": spawn_info.get("parent_thread_id"),
+        "id": safe(meta.get("id") or path.stem, 64),
+        "parent": safe(spawn_info["parent_thread_id"], 64)
+        if spawn_info.get("parent_thread_id")
+        else None,
         "project": safe(Path(str(meta.get("cwd") or "")).name),
         "timestamp": safe(meta.get("timestamp") or ""),
         "model": models[0] if models else "?",
