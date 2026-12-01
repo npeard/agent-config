@@ -1119,9 +1119,10 @@ def make_installable_project(root: Path) -> Path:
 
 
 def write_expected_adapters(root: Path, home: Path) -> None:
-    for dest, expected in preflight.installation_contract.instruction_adapters(
+    contract = preflight.installation_contract
+    for dest, expected in contract.instruction_adapters(
         root, home
-    ):
+    ) + contract.codex_role_adapters(root, home):
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(expected, encoding="utf-8")
 
@@ -1184,6 +1185,38 @@ class TestInstructionAdapters:
         assert str(home / ".codex" / "AGENTS.md") in details(
             report, "Codex instructions"
         )
+
+    def test_a_stale_codex_role_warns_by_name(self, tmp_path: Path):
+        root = make_installable_project(tmp_path)
+        (root / "codex" / "agents").mkdir(parents=True)
+        for name in ("worker", "runner"):
+            (root / "codex" / "agents" / f"{name}.toml").write_text(
+                f"name = '{name}'\n", encoding="utf-8"
+            )
+        home = tmp_path / "home"
+        write_expected_adapters(root, home)
+        report = preflight.Report()
+        preflight.check_instructions(report, root, home)
+        assert statuses(report, "Codex roles") == [OK]
+        (home / ".codex" / "agents" / "runner.toml").write_text("x", encoding="utf-8")
+        report = preflight.Report()
+        preflight.check_instructions(report, root, home)
+        assert statuses(report, "Codex roles") == [WARN]
+        assert "runner" in details(report, "Codex roles")
+        assert "worker" not in details(report, "Codex roles")
+
+    def test_a_generated_role_whose_source_is_gone_warns(self, tmp_path: Path):
+        root = make_installable_project(tmp_path)
+        (root / "codex" / "agents").mkdir(parents=True)
+        source = root / "codex" / "agents" / "retired.toml"
+        source.write_text("name = 'retired'\n", encoding="utf-8")
+        home = tmp_path / "home"
+        write_expected_adapters(root, home)
+        source.unlink()
+        report = preflight.Report()
+        preflight.check_instructions(report, root, home)
+        assert statuses(report, "Codex roles") == [WARN]
+        assert "source removed: retired" in details(report, "Codex roles")
 
     def test_a_missing_claude_adapter_warns_with_its_path(self, tmp_path: Path):
         root = make_installable_project(tmp_path)

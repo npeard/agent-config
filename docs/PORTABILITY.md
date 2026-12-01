@@ -39,8 +39,8 @@ the portable core.
 | User skills                | Agent Skills directories        | `~/.claude/skills`                | `~/.agents/skills`                                                                | Prefer `~/.agents/skills` when supported                                    |
 | Project skills             | Agent Skills directories        | `.claude/skills`                  | `.agents/skills`                                                                  | Prefer `.agents/skills` when supported                                      |
 | Lifecycle automation       | Shared policy behind an adapter | `settings.json` hooks             | Five mapped hooks in `~/.codex/hooks.json`; configuration requires `/hooks` trust | Host hook/extension API, when one exists                                    |
-| Subagents and model choice | Semantic work classification    | Claude agent and model vocabulary | Codex agent and reasoning vocabulary                                              | Host capability map; never put product model names in the portable contract |
-| Session analytics          | Normalized report input         | Claude transcript and cost reader | Versioned Codex v1 friction reader; cost explicitly unsupported                   | Provider reader or an explicit unsupported result                           |
+| Subagents and model choice | Semantic work classification    | Claude agent and model vocabulary | Roles in `~/.codex/agents/` (from `codex/agents/`) that pin model and effort      | Host capability map; never put product model names in the portable contract |
+| Session analytics          | Normalized report input         | Claude transcript and cost reader | Codex v1 friction reader; rollout token reader; cost explicitly unpriced          | Provider reader or an explicit unsupported result                           |
 | Live integrations          | MCP                             | Supported                         | Supported                                                                         | MCP where available                                                         |
 
 ## Codex lifecycle adapter

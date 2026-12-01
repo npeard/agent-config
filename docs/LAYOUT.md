@@ -99,10 +99,11 @@ command failures with `pixi run friction -- --source codex`. This
 adapter captures only non-interactive `codex exec --json` runs and never
 reads or consumes interactive Codex session state.
 
-The v1 reader supports friction only. `pixi run burn -- --source codex`
-reports that Codex cost reporting is unsupported because the capture has
-no priced usage data; it never estimates a cost. Claude `burn` output
-and pricing remain separate and unchanged.
+`pixi run burn -- --source codex` reads Codex's own session rollouts
+under `~/.codex/sessions/` rather than the capture: per session tree,
+the orchestrator's and subagents' input tokens, peak context, context
+growth by kind of call, and spawns by role. It reports tokens only;
+Codex usage carries no prices, so it never estimates a cost.
 
 ## Layout
 
@@ -399,11 +400,18 @@ and pricing remain separate and unchanged.
   specialists and `fork` are left alone -- a specialist may pin its own
   model, and `fork` ignores the override.
 - `hooks/spawn-agent-model.py` -- the Codex counterpart: denies a
-  `spawn_agent` call that does not state both `model` and `fork_turns`.
-  Codex's defaults are worse than Claude's. Omitting `fork_turns` forks
-  the whole parent conversation into every child. One picdev session
-  spent about 57M input tokens in 35 minutes that way, with every child
-  on the parent's model.
+  `spawn_agent` call that does not name a role (`agent_type`, not
+  `default`) and `fork_turns`, or that sets a raw `model` without a
+  stated reason. Codex's defaults are worse than Claude's. Omitting
+  `fork_turns` forks the whole parent conversation into every child. One
+  picdev session spent about 57M input tokens in 35 minutes that way,
+  with every child on the parent's model.
+- `codex/agents/*.toml` -- the Codex agent roles the hook requires. Each
+  pins a model, an effort and short `developer_instructions`; its
+  `description` is what Codex shows the orchestrator inside the
+  `spawn_agent` tool. The installer writes them to `~/.codex/agents/`,
+  where Codex discovers them, as generated copies headed with their
+  source, and prunes copies whose source is gone.
 - `hooks/agent-resume-size.py` -- denies a `SendMessage` that would
   resume a subagent whose context is over the hook's cap (the docstring
   has the cost, the cap and the silent cases).

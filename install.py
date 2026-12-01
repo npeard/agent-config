@@ -110,6 +110,13 @@ def install_instructions(home: Path) -> None:
     """Install the exact Claude and Codex adapters from the canonical source."""
     for dest, expected in installation_contract.instruction_adapters(REPO, home):
         install_generated_file(dest, expected)
+    for dest, expected in installation_contract.codex_role_adapters(REPO, home):
+        if installation_contract.is_generated_role(dest, REPO):
+            dest.unlink()
+        install_generated_file(dest, expected)
+    for path in installation_contract.stale_roles(REPO, home):
+        path.unlink()
+        print(f"Pruned {path} (role no longer exists)")
 
 
 def install_link(src: Path, dest: Path) -> str | None:

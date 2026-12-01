@@ -1098,15 +1098,7 @@ def check_instructions(report: Report, root: Path, home: Path) -> None:
         installation_contract.instruction_adapters(root, home),
         strict=True,
     ):
-        try:
-            current = (
-                dest.is_file()
-                and not platform_paths.is_link(dest)
-                and dest.read_text(encoding="utf-8") == expected
-            )
-        except (OSError, UnicodeError):
-            current = False
-        if current:
+        if _generated_current(dest, expected):
             report.add(OK, label, f"{dest}: current")
         else:
             report.add(
@@ -1114,6 +1106,33 @@ def check_instructions(report: Report, root: Path, home: Path) -> None:
                 label,
                 f"{dest}: missing or stale ({_install_hint()})",
             )
+    roles = installation_contract.codex_role_adapters(root, home)
+    stale = [
+        dest.stem for dest, expected in roles if not _generated_current(dest, expected)
+    ]
+    leftover = [p.stem for p in installation_contract.stale_roles(root, home)]
+    if stale or leftover:
+        problems = [f"missing or stale: {', '.join(stale)}"] if stale else []
+        if leftover:
+            problems.append(f"source removed: {', '.join(leftover)}")
+        report.add(
+            WARN,
+            "Codex roles",
+            f"{'; '.join(problems)} ({_install_hint()})",
+        )
+    elif roles:
+        report.add(OK, "Codex roles", f"{len(roles)} current")
+
+
+def _generated_current(dest: Path, expected: str) -> bool:
+    try:
+        return (
+            dest.is_file()
+            and not platform_paths.is_link(dest)
+            and dest.read_text(encoding="utf-8") == expected
+        )
+    except (OSError, UnicodeError):
+        return False
 
 
 def check_skills(

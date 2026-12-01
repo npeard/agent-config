@@ -362,7 +362,7 @@ class TestCli:
         assert "review_rounds_mean" in data
         assert data["cost_total"] >= 0
 
-    def test_codex_tree_attributes_growth_and_flags_same_model_spawns(
+    def test_codex_tree_attributes_growth_and_counts_roles(
         self, capsys, monkeypatch, tmp_path
     ):
         day = tmp_path / "2026" / "11" / "30"
@@ -384,6 +384,27 @@ class TestCli:
                             "output_tokens": 7,
                         },
                     },
+                },
+            }
+
+        def spawn(call_id, arguments):
+            return {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "spawn_agent",
+                    "call_id": call_id,
+                    "arguments": json.dumps(arguments),
+                },
+            }
+
+        def output(call_id, text):
+            return {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call_output",
+                    "call_id": call_id,
+                    "output": text,
                 },
             }
 
@@ -411,15 +432,24 @@ class TestCli:
                     },
                 },
                 usage(400, 500),
+                spawn("c1", {"agent_type": "default"}),
                 {
                     "type": "response_item",
                     "payload": {
-                        "type": "function_call",
-                        "name": "spawn_agent",
-                        "arguments": json.dumps({"model": "big"}),
+                        "type": "function_call_output",
+                        "call_id": "c1",
+                        "output": "Tool call blocked by PreToolUse hook",
                     },
                 },
-                usage(500, 1000),
+                spawn("c2", {"agent_type": "runner"}),
+                output("c2", '{"task_name":"/root/b"}'),
+                spawn("c3", {}),
+                output("c3", '{"task_name":"/root/c"}'),
+                spawn("c4", {"agent_type": "worker"}),
+                output("c4", "collab spawn failed: agent thread limit reached"),
+                spawn("c5", {"agent_type": "worker", "model": "gpt-6.2-astra"}),
+                output("c5", '{"task_name":"/root/e"}'),
+                usage(300_000, 1000),
             ],
         )
         rollout(
@@ -443,10 +473,16 @@ class TestCli:
         monkeypatch.setattr(burn, "CODEX_SESSIONS", tmp_path)
         assert burn.main(["--source", "codex", "--json", "--all-time"]) == 0
         (tree,) = json.loads(capsys.readouterr().out)
-        assert tree["growth"] == {"start": 100, "web": 300, "spawn_agent": 100}
+        assert tree["growth"] == {"start": 100, "web": 300, "spawn_agent": 299_600}
+        assert tree["long_context_calls"] == 1
         assert (tree["input"], tree["sub_input"], tree["subagents"]) == (1000, 3000, 1)
         assert tree["orchestrator_share"] == 0.25
-        assert tree["same_model_spawns"] == 1
+        # Denied and failed spawns are not counted; overrides are kept apart.
+        assert tree["spawn_roles"] == {
+            "runner": 1,
+            "unroled": 1,
+            "override:gpt-6.2-astra": 1,
+        }
 
     def test_default_json_keeps_the_claude_summary_shape(self, capsys, monkeypatch):
         monkeypatch.setattr(burn, "transcript_files", lambda project: [])
