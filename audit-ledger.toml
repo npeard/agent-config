@@ -494,7 +494,7 @@ principle = 3
 date = "2026-11-18"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "9a5a4535051ce7d16c53cdbc19622ea0d9f61fea404d0f297381219afcd5f2b3"
+asset_sha = "0306ac710b2c098c92a095e038b3ddc571afef9d5a6c4d7b97e4e7230c2773b9"
 note = """
 2237 words against the 2000 warn threshold; 4800 is the failure line, so this
 is an advisory to review before adding, not a breach.
@@ -515,6 +515,8 @@ bump added the no-ff merge default to step 7 for about 30 words. Re-granted
 2026-12-01 for the brief's report cap and the delegate-reading paragraph,
 about 90 words, with their evidence placed in examples.md (example 6) as
 above, and the same day for the Codex role-to-tier paragraph, about 45 words.
+Re-granted 2026-12-02 for the compute-gate record and re-gate rule in step 5
+(about 60 words; evidence in examples.md 5), now at 2446 words.
 Revisit if it approaches 4800, or if
 a new section is proposed -- then the question is what comes out.
 
