@@ -18,6 +18,16 @@ PreToolUse: a benchmark/timing command while the 1-minute load average exceeds
 half the cores asks the user, showing the busiest processes, because timings
 taken on a loaded machine are meaningless and the user may want to defer.
 
+PreToolUse: a detached launch (`nohup`/`setsid` before an interpreter or task
+runner, not pytest) asks unless the repo's git dir holds `compute-gate` naming
+the current HEAD. A doqs session launched three batches (~25 h) after only a
+per-task diff review and a profile; the whole-branch code-review and simplify,
+run after all compute, found a wrong gain ratio, no stall exit and a redundant
+hot loop, forcing a re-run. The rule was read, but a weaker review stood in for
+it, and nothing tied a launch to the gate. Keying on HEAD re-gates a new batch
+after any commit. Known false negatives: `run_in_background` and `&` without
+nohup, a launcher script, and a marker written without doing the review.
+
 PostToolUse: a test run that took over SLOW_TEST_SECONDS gets a note, using the
 `duration_ms` the host supplies (so no start time is stored).
 
@@ -33,6 +43,7 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 
 import hook_lib
 
@@ -50,6 +61,7 @@ ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 WRAPPERS = {
     "env": {"-u", "--unset", "-C", "--chdir", "-S"},
     "nohup": set(),
+    "setsid": set(),
     "command": set(),
     "time": {"-o", "--output", "-f", "--format"},
     "timeout": {"-s", "--signal", "-k", "--kill-after"},
@@ -254,7 +266,63 @@ def load_report():
     )
 
 
-def pre(command, in_subagent):
+DETACHERS = frozenset({"nohup", "setsid"})
+GATE = (
+    "Detached long-job launch with no compute gate recorded for this HEAD. "
+    "workflow-orchestration step 5: run code-review at high effort (filtered "
+    "through superpowers:receiving-code-review) and simplify, with an "
+    "efficiency emphasis, over every module the job imports -- a per-task diff "
+    "review or a profile does not substitute -- then profile one unit at "
+    "production size, then record it: "
+    'git rev-parse HEAD > "$(git rev-parse --git-dir)/compute-gate". '
+    "Skip only for a job under about an hour."
+)
+
+
+def detached_launches(command):
+    for words in hook_lib.shell_commands(command, hook_lib.tokenize):
+        while words and ASSIGNMENT.match(words[0]):
+            words = words[1:]
+        if not words or base(words[0]) not in DETACHERS:
+            continue
+        inner, _ = unwrap(words)
+        if inner and RUNNERS.fullmatch(base(inner[0])) and not is_pytest(inner):
+            return True
+    return False
+
+
+def gate_recorded(cwd):
+    """Whether `compute-gate` in cwd's git dir names the current HEAD; True
+    outside a repo, where there is nothing to key on."""
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--absolute-git-dir", "HEAD"],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        ).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return True
+    git_dir, head = out
+    try:
+        return (Path(git_dir) / "compute-gate").read_text(
+            encoding="utf-8"
+        ).strip() == head
+    except OSError:
+        return False
+
+
+def pre(command, in_subagent, cwd):
+    if detached_launches(command) and not gate_recorded(cwd):
+        if in_subagent:
+            hook_lib.deny(GATE + " Report back to the orchestrator.")
+        else:
+            hook_lib.ask(GATE + " Approve only if the gate was passed.")
+        return
     if uncapped_xdist(command):
         hook_lib.deny(
             "pytest with xdist and no thread caps: each worker would start a "
@@ -311,7 +379,7 @@ def main():
             return
         command = data["tool_input"]["command"]
         if data["hook_event_name"] == "PreToolUse":
-            pre(command, bool(data.get("agent_id")))
+            pre(command, bool(data.get("agent_id")), data.get("cwd") or os.getcwd())
         elif data["hook_event_name"] == "PostToolUse":
             post(command, data["duration_ms"])
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):

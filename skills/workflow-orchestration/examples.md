@@ -51,6 +51,13 @@ would have been about 180 h of output from code about to change. An L =
 **What to do:** the step 5 compute gate -- review and simplify, profile
 at production size, then launch with the code frozen.
 
+A later doqs batch (~25 h over three stages) ran after only a per-task
+reviewer "also acting as the gate" and a production-size profile. The
+whole-branch review afterwards found a gain ratio wrong under truncated
+CG, no stall exit (up to 1490 of 2000 iterations wasted) and a hot loop
+refactoring the same band per ket -- a re-run. The substitute passed for
+the gate because it shared the name.
+
 ### 6. Orchestrator doing its own research
 
 **What happened:** in a Codex gyros session (2026-11-30) the

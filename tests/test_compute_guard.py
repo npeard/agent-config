@@ -321,3 +321,69 @@ def test_the_deny_contract_holds_as_a_subprocess():
     }
     block = json.loads(run_hook(HOOK, payload))["hookSpecificOutput"]
     assert block["permissionDecision"] == "deny"
+
+
+LAUNCH = "nohup pixi run python -m pkg.batch --concurrency 4 > run.log 2>&1 &"
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q"]
+        + ["--allow-empty", "-m", "x"],
+        cwd=tmp_path,
+        check=True,
+    )
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def record_gate(repo):
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    (repo / ".git" / "compute-gate").write_text(head, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "command", [LAUNCH, "setsid python run.py", "X=1 nohup nice -n 5 python job.py"]
+)
+def test_an_ungated_detached_launch_asks_with_the_gate(
+    command, repo, monkeypatch, capsys
+):
+    block = pre(command, monkeypatch, capsys)
+    assert block["permissionDecision"] == "ask"
+    assert "code-review" in block["permissionDecisionReason"]
+
+
+def test_a_gate_recorded_for_head_lets_the_launch_pass(repo, monkeypatch, capsys):
+    record_gate(repo)
+    assert pre(LAUNCH, monkeypatch, capsys) is None
+
+
+def test_a_commit_after_the_gate_asks_again(repo, monkeypatch, capsys):
+    record_gate(repo)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q"]
+        + ["--allow-empty", "-m", "y"],
+        cwd=repo,
+        check=True,
+    )
+    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
+
+
+@pytest.mark.parametrize(
+    "command", ["nohup pytest -n 0 tests/", "python job.py", "nohup tail -f x.log"]
+)
+def test_non_launches_pass_without_a_gate(command, repo, monkeypatch, capsys):
+    assert pre(command, monkeypatch, capsys) is None
+
+
+def test_outside_a_repo_the_launch_passes(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert pre(LAUNCH, monkeypatch, capsys) is None
