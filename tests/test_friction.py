@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import ClassVar
 
@@ -880,7 +879,11 @@ def write_session(root: Path, *records: dict) -> None:
     (project / "s1.jsonl").write_text("\n".join(json.dumps(r) for r in records))
 
 
-SINCE = datetime(2026, 1, 1, tzinfo=UTC)
+def session_paths(root: Path) -> list[Path]:
+    return sorted(root.glob("*/*.jsonl"))
+
+
+SINCE = "2026-01-01"
 
 
 class TestIterHuman:
@@ -897,7 +900,9 @@ class TestIterHuman:
             user_record("meta turn", isMeta=True),
             {"type": "assistant", "message": {"content": "assistant text"}},
         )
-        assert [t for _, _, t in friction.iter_human(tmp_path, SINCE)] == [
+        assert [
+            t for _, _, t in friction.iter_human(session_paths(tmp_path), SINCE)
+        ] == [
             "Why did you skip simplify?",
             "block text kept",
         ]
@@ -908,12 +913,32 @@ class TestIterHuman:
             user_record("Base directory for this skill: /x\n\nrun simplify"),
             user_record("typed"),
         )
-        assert [t for _, _, t in friction.iter_human(tmp_path, SINCE)] == ["typed"]
+        assert [
+            t for _, _, t in friction.iter_human(session_paths(tmp_path), SINCE)
+        ] == ["typed"]
 
     def test_iter_human_respects_window(self, tmp_path: Path):
         write_session(tmp_path, user_record("old"))
-        late = datetime(2026, 12, 2, tzinfo=UTC)
-        assert list(friction.iter_human(tmp_path, late)) == []
+        late = "2026-12-02"
+        assert list(friction.iter_human(session_paths(tmp_path), late)) == []
+
+
+class TestHumanProject:
+    def test_human_mode_honors_project(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+    ):
+        for name in ("keep", "other"):
+            (tmp_path / name).mkdir()
+            (tmp_path / name / "s.jsonl").write_text(
+                json.dumps(user_record(f"{name}: why did you skip simplify?"))
+            )
+        monkeypatch.setattr(friction, "PROJECTS_DIR", tmp_path)
+        monkeypatch.setattr(friction, "read_ledger", lambda: ({}, None))
+        assert friction.main(["--human", "--all-time", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["errors_seen"] == 2
+        argv = ["--human", "--all-time", "--json", "--project", "keep"]
+        assert friction.main(argv) == 0
+        assert json.loads(capsys.readouterr().out)["errors_seen"] == 1
 
 
 class TestHumanClasses:

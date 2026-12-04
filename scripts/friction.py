@@ -227,8 +227,8 @@ def result_text(block: dict) -> str:
     return str(content or "")
 
 
-def iter_errors(paths: list[Path], since: str = ""):
-    """Yield (session_id, timestamp, text) for each failed tool result."""
+def iter_records(paths: list[Path], since: str):
+    """Yield (path, record) for each parsed main-thread record in the window."""
     for path in paths:
         try:
             lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -250,19 +250,26 @@ def iter_errors(paths: list[Path], since: str = ""):
             # evidence whenever a transcript omitted a timestamp.
             if since and timestamp and timestamp[:10] < since:
                 continue
-            message = record.get("message") or {}
-            content = message.get("content")
-            if not isinstance(content, list):
-                continue
-            for block in content:
-                if not isinstance(block, dict):
-                    continue
-                if block.get("type") == "tool_result" and block.get("is_error"):
-                    yield (
-                        record.get("sessionId") or path.stem,
-                        timestamp,
-                        result_text(block),
-                    )
+            yield path, record
+
+
+def iter_errors(paths: list[Path], since: str = ""):
+    """Yield (session_id, timestamp, text) for each failed tool result."""
+    for path, record in iter_records(paths, since):
+        content = (record.get("message") or {}).get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if (
+                isinstance(block, dict)
+                and block.get("type") == "tool_result"
+                and block.get("is_error")
+            ):
+                yield (
+                    record.get("sessionId") or path.stem,
+                    record.get("timestamp") or "",
+                    result_text(block),
+                )
 
 
 def human_text(message: dict) -> str:
@@ -285,30 +292,17 @@ def human_text(message: dict) -> str:
     return text
 
 
-def iter_human(projects_dir: Path, since: datetime):
+def iter_human(paths: list[Path], since: str = ""):
     """Yield (session_id, timestamp, text) for each message the user typed."""
-    cutoff = since.date().isoformat()
-    for path in sorted(projects_dir.glob("*/*.jsonl")):
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
+    for path, record in iter_records(paths, since):
+        if record.get("type") != "user" or record.get("isMeta"):
             continue
-        for line in lines:
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue
-            if (
-                record.get("type") != "user"
-                or record.get("isSidechain")
-                or record.get("isMeta")
-            ):
-                continue
-            timestamp = record.get("timestamp") or ""
-            if timestamp and timestamp[:10] < cutoff:
-                continue
-            if text := human_text(record.get("message") or {}):
-                yield record.get("sessionId") or path.stem, timestamp, text
+        if text := human_text(record.get("message") or {}):
+            yield (
+                record.get("sessionId") or path.stem,
+                record.get("timestamp") or "",
+                text,
+            )
 
 
 def iter_codex_errors(paths: list[Path], since: str = ""):
@@ -550,13 +544,7 @@ def source_reader(human: bool):
     of which one they are fed.
     """
     if human:
-
-        def read_human(_paths, since: str):
-            # An empty window means all time; iter_human wants a datetime.
-            start = datetime.fromisoformat(since) if since else datetime.min
-            return iter_human(PROJECTS_DIR, start)
-
-        return read_human, HUMAN_CLASSES
+        return (lambda paths, since: iter_human(paths[0], since)), HUMAN_CLASSES
 
     return (lambda paths, since: iter_selected_errors(*paths, since)), CLASSES
 
