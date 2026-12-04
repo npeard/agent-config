@@ -55,6 +55,22 @@ commented beside the line it explains there.
 A Snakemake-built document also needs the greedy scheduler on Apple
 Silicon; `pixi run preflight` checks for it and prints the fix.
 
+## Attribution block
+
+Every standalone document carries a line saying how to cite it, after
+`\maketitle`:
+
+```latex
+\begin{center}\small
+(c) <year> <author>. If you use or adapt this work, please cite: ...
+\end{center}
+```
+
+A document under someone else's copyright page (a thesis) opts out with
+`% attribution-exempt: <reason>`. Wire `report-check <main>.tex` into
+the project's precommit; it flags a `\documentclass` file lacking
+`please cite`.
+
 ## Worked examples
 
 Read these commits rather than copying config from memory:
