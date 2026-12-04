@@ -142,7 +142,7 @@ def report_dir(root: Path) -> list[str]:
 
 def rho_branch(root: Path) -> list[str]:
     subprocess.run(["git", "checkout", "-q", "-b", RHO], cwd=root, check=True)
-    return ["--no-friction", "--offline"]
+    return ["--offline"]
 
 
 LISTENERS: list[socket.socket] = []

@@ -845,59 +845,6 @@ TEST_RUNNERS = (
 )
 
 
-def check_friction(report: Report, root: Path) -> None:
-    """Surface recurring workflow friction, if the miner is present.
-
-    Silent when friction.py is absent: preflight runs standalone in
-    projects that have no such script, and a missing optional companion is
-    not a finding about the project.
-    """
-    miner = Path(__file__).resolve().parent / "friction.py"
-    if not miner.is_file():
-        return
-    try:
-        out = subprocess.run(
-            [sys.executable, str(miner), "--json"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        data = json.loads(out.stdout)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        report.add(WARN, "friction", "could not run friction.py")
-        return
-
-    if warning := data.get("ledger_warning"):
-        report.add(WARN, "friction", warning)
-    # Surface the denominator. A check that reports only actionable_count
-    # hides its own coverage: while BENIGN_EXIT was mis-anchored, 45 of 61
-    # errors were filed as benign, unclassified read a reassuring 5, and
-    # preflight printed "nothing over the bar" over a classifier that could
-    # not see three quarters of its input.
-    seen = data.get("errors_seen", 0)
-    unclassified = data.get("unclassified", 0)
-    if seen and unclassified * 4 >= seen:
-        report.add(
-            WARN,
-            "friction",
-            f"{unclassified}/{seen} errors match no class; the classifier is "
-            "behind its input (pixi run friction --all)",
-        )
-    n = data.get("actionable_count", 0)
-    if n:
-        classes = ", ".join(data.get("actionable", [])[:3])
-        more = "..." if n > 3 else ""
-        report.add(
-            WARN,
-            "friction",
-            f"{n} class(es) over bar: {classes}{more} (pixi run friction)",
-        )
-    else:
-        report.add(OK, "friction", "nothing over the bar")
-
-
 def check_memories(report: Report, root: Path, home: Path) -> None:
     """Warn about auto-memory files kept only on this machine.
 
@@ -1305,11 +1252,6 @@ def main(argv: list[str] | None = None) -> int:
         "--strict", action="store_true", help="exit nonzero on any warning or failure"
     )
     parser.add_argument(
-        "--no-friction",
-        action="store_true",
-        help="skip the friction report (on by default: local and fast)",
-    )
-    parser.add_argument(
         "--offline",
         action="store_true",
         help="report dependency updates from the cache only",
@@ -1352,8 +1294,6 @@ def main(argv: list[str] | None = None) -> int:
             check_skills(report, root, installed, label=label)
     check_repo_link(report, root, Path.home())
     check_plugins(report, root, Path.home())
-    if not args.no_friction:
-        check_friction(report, root)
     check_audit_owed(report, root)
     check_memories(report, root, Path.home())
 

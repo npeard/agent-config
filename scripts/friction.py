@@ -10,7 +10,7 @@ sessions -- because three failures in one session is one incident, not a
 pattern, and a pattern is the only thing worth changing the workflow for.
 
 Usage:
-    python scripts/friction.py [--all] [--json] [--review] [--project NAME]
+    python scripts/friction.py [--all] [--json] [--review] [--human] [--project NAME]
 
 Default output shows only classes that are over the bar and have no
 recorded decision in the ledger; that is the actionable set. Exit status is
@@ -119,6 +119,39 @@ CLASSES: tuple[tuple[str, str], ...] = (
     ("permission-denied", r"Permission denied|EACCES"),
 )
 
+# What the user typed rather than what a tool printed. The user steers mostly
+# by questions ("why did you skip...?"), so the patterns are phrases quoted
+# from real corrections, not a sentiment guess. Inline (?i) because classify()
+# searches without flags.
+HUMAN_CLASSES: tuple[tuple[str, str], ...] = (
+    (
+        "skipped-review",
+        (
+            r"(?i)why did you skip|(did you|have we) run (code review|simplify)"
+            r"|has simplify been run|run simplify"
+        ),
+    ),
+    (
+        "compute-before-optimize",
+        (
+            r"(?i)optimi[sz]e .* before|stop the .* (run|job)|tiny batches"
+            r"|round ?trips? through (the )?(cpu|host)"
+        ),
+    ),
+    (
+        "premature-result",
+        r"(?i)not converged|does not make sense|unacceptable to present|no sanity",
+    ),
+    (
+        "prose-regression",
+        (
+            r"(?i)we (seem to )?(have )?dropped"
+            r"|I asked you (originally )?to remove"
+        ),
+    ),
+    ("repeated-boilerplate", r"(?i)merge locally|no-ff"),
+)
+
 # A non-zero exit that matched no class above is usually not friction at
 # all: grep with no match, a `||` fallback, `test -e` on a missing path.
 # Counting those inflates every total, so they are bucketed separately
@@ -147,17 +180,6 @@ HARD_FAILURE = re.compile(
 BENIGN = "benign-nonzero-exit"
 
 UNCLASSIFIED = "unclassified"
-
-# How a ledgered decision's friction was found, which determines which of the
-# ledger's rules apply to it. `transcript` is the default and the case this
-# script automates: the class name must be one CLASSES emits, and
-# `count_at_decision` drives the doubling rule that reopens it. `observed`
-# friction was found by doing the work rather than by mining sessions -- the
-# reflect skill's "take the friction from the branch just finished" -- so
-# nothing counts it and the doubling rule cannot apply.
-TRANSCRIPT = "transcript"
-OBSERVED = "observed"
-SOURCES = (TRANSCRIPT, OBSERVED)
 
 
 def ledger_path() -> Path:
@@ -243,6 +265,52 @@ def iter_errors(paths: list[Path], since: str = ""):
                     )
 
 
+def human_text(message: dict) -> str:
+    """The typed text of a user turn, or "" if it was not typed.
+
+    Tool results ride in user turns too, and so do harness injections: slash
+    commands, task notifications, reminders and hook output all arrive as a
+    leading <tag>, and a loaded skill's body arrives as plain text.
+    """
+    content = message.get("content")
+    if isinstance(content, list):
+        if any(isinstance(b, dict) and b.get("type") != "text" for b in content):
+            return ""
+        content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict))
+    if not isinstance(content, str):
+        return ""
+    text = content.strip()
+    if text.startswith(("<", "Base directory for this skill")):
+        return ""
+    return text
+
+
+def iter_human(projects_dir: Path, since: datetime):
+    """Yield (session_id, timestamp, text) for each message the user typed."""
+    cutoff = since.date().isoformat()
+    for path in sorted(projects_dir.glob("*/*.jsonl")):
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if (
+                record.get("type") != "user"
+                or record.get("isSidechain")
+                or record.get("isMeta")
+            ):
+                continue
+            timestamp = record.get("timestamp") or ""
+            if timestamp and timestamp[:10] < cutoff:
+                continue
+            if text := human_text(record.get("message") or {}):
+                yield record.get("sessionId") or path.stem, timestamp, text
+
+
 def iter_codex_errors(paths: list[Path], since: str = ""):
     """Yield failures from documented explicit Codex exec captures."""
     for path in paths:
@@ -287,7 +355,7 @@ def iter_selected_errors(
     )
 
 
-def classify(text: str) -> list[str]:
+def classify(text: str, classes: tuple[tuple[str, str], ...]) -> list[str]:
     """All classes matching this error text.
 
     Falls back to BENIGN for a non-zero exit carrying no recognizable failure,
@@ -296,7 +364,7 @@ def classify(text: str) -> list[str]:
     counts as "no recognizable failure" is HARD_FAILURE above; without it this
     bucket swallowed segfaults and timeouts.
     """
-    matched = [name for name, pattern in CLASSES if re.search(pattern, text)]
+    matched = [name for name, pattern in classes if re.search(pattern, text)]
     if matched:
         return matched
     if BENIGN_EXIT.match(text) and not HARD_FAILURE.search(text):
@@ -324,13 +392,13 @@ class Tally:
 
 
 def tally(paths: list[Path], since: str = "") -> dict[str, Tally]:
-    return tally_errors(iter_errors(paths, since))
+    return tally_errors(iter_errors(paths, since), CLASSES)
 
 
-def tally_errors(errors) -> dict[str, Tally]:
+def tally_errors(errors, classes: tuple[tuple[str, str], ...]):
     tallies: dict[str, Tally] = defaultdict(Tally)
     for session, timestamp, text in errors:
-        for name in classify(text):
+        for name in classify(text, classes):
             tallies[name].record(session, timestamp)
     return dict(tallies)
 
@@ -341,15 +409,6 @@ def read_ledger(path: Path | None = None) -> tuple[dict[str, dict], str | None]:
     The reason is returned rather than swallowed because silently reporting
     zero decisions looks identical to having made none -- the same class of
     bug as a check that cannot run reporting success. Callers surface it.
-
-    Only `source = "transcript"` decisions are returned, because this dict has
-    exactly one consumer -- `is_actionable`, deciding whether to re-propose a
-    mined class. An `observed` decision names friction found by doing the work
-    (a Git warning, a build gotcha) rather than by mining a transcript, so no
-    classifier emits its name and no counter can double it. Including one here
-    would put a key in the suppression dict that can never match a tally: inert
-    today, and a silent suppressor the day someone adds a classifier with the
-    same name, having never supplied the `count_at_decision` that reopens it.
     """
     path = path or ledger_path()
     if not path.is_file():
@@ -358,11 +417,7 @@ def read_ledger(path: Path | None = None) -> tuple[dict[str, dict], str | None]:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (tomllib.TOMLDecodeError, OSError) as exc:
         return {}, f"ledger unreadable ({type(exc).__name__}); decisions ignored"
-    return {
-        d["class"]: d
-        for d in data.get("decision", [])
-        if "class" in d and d.get("source", TRANSCRIPT) == TRANSCRIPT
-    }, None
+    return {d["class"]: d for d in data.get("decision", []) if "class" in d}, None
 
 
 def load_ledger(path: Path | None = None) -> dict[str, dict]:
@@ -448,6 +503,8 @@ def review_bundle(
     paths: list[Path],
     since: str = "",
     error_reader=iter_errors,
+    *,
+    classes: tuple[tuple[str, str], ...],
 ) -> None:
     """Everything a model needs to choose a tier, and nothing else."""
     actionable = [n for n, t in tallies.items() if is_actionable(n, t, ledger)]
@@ -456,7 +513,7 @@ def review_bundle(
         return
     examples: dict[str, str] = {}
     for _, _, text in error_reader(paths, since):
-        for name in classify(text):
+        for name in classify(text, classes):
             if name in actionable and name not in examples:
                 examples[name] = " ".join(text.split())[:400]
     print("Friction over the bar, undecided. For each, choose a tier and")
@@ -486,12 +543,35 @@ def review_bundle(
         print(f"  {json.dumps(examples.get(name, '(none captured)'))}\n")
 
 
+def source_reader(human: bool):
+    """The (reader, classes) pair for the typed-message or tool-error source.
+
+    Both readers take (paths, since) so tally and review_bundle stay agnostic
+    of which one they are fed.
+    """
+    if human:
+
+        def read_human(_paths, since: str):
+            # An empty window means all time; iter_human wants a datetime.
+            start = datetime.fromisoformat(since) if since else datetime.min
+            return iter_human(PROJECTS_DIR, start)
+
+        return read_human, HUMAN_CLASSES
+
+    return (lambda paths, since: iter_selected_errors(*paths, since)), CLASSES
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--all", action="store_true", help="show every class")
     parser.add_argument("--json", action="store_true", help="machine-readable summary")
     parser.add_argument("--review", action="store_true", help="bundle for a model")
     parser.add_argument("--project", help="limit to one project directory")
+    parser.add_argument(
+        "--human",
+        action="store_true",
+        help="mine what the user typed (HUMAN_CLASSES) instead of tool errors",
+    )
     parser.add_argument(
         "--source",
         choices=("claude", "codex", "all"),
@@ -515,7 +595,12 @@ def main(argv: list[str]) -> int:
         transcript_files(args.project) if args.source in ("claude", "all") else []
     )
     codex_paths = codex_capture_files() if args.source in ("codex", "all") else []
-    tallies = tally_errors(iter_selected_errors(claude_paths, codex_paths, since))
+    read, classes = source_reader(args.human)
+    tallies = tally_errors(read((claude_paths, codex_paths), since), classes)
+    if args.human:
+        # Nearly every typed message is ordinary work; "unclassified" here
+        # would not be classifier decay, just the user talking.
+        tallies.pop(UNCLASSIFIED, None)
     ledger, warning = read_ledger()
 
     if args.json:
@@ -533,7 +618,8 @@ def main(argv: list[str]) -> int:
             ledger,
             (claude_paths, codex_paths),
             since,
-            lambda paths, since: iter_selected_errors(*paths, since),
+            read,
+            classes=classes,
         )
     else:
         render(tallies, ledger, args.all, since)
