@@ -37,7 +37,7 @@ def missing(cwd):
     state = gate.branch_state(cwd)
     if not state:
         return []
-    return gate.missing(state, gate.branch_events(state[2], state[0]))
+    return gate.missing(state[3], gate.branch_events(state[2], state[0]))
 
 
 def commit(repo, name):

@@ -81,18 +81,12 @@ SKILL_KINDS = {
     "simplify": "simplify",
 }
 PROSE_REVIEWS = ("narrative-review", "results-review")
-PRODUCED_BY = dict(
-    zip(
-        (*CODE_REVIEWS, *PROSE_REVIEWS),
-        (
-            "code-review skill at high effort",
-            "simplify skill (after code-review)",
-            "narrative reviewer per writing-orchestration",
-            "results reviewer per writing-orchestration",
-        ),
-        strict=True,
-    )
-)
+PRODUCED_BY = {
+    "code-review": "code-review skill at high effort",
+    "simplify": "simplify skill (after code-review)",
+    "narrative-review": "narrative reviewer per writing-orchestration",
+    "results-review": "results reviewer per writing-orchestration",
+}
 BLOCK = (
     "Hand-off with no independent review recorded since the last hand-off. "
     "Missing: {missing}. Run {producers}, then stop again. If this turn is "
@@ -104,13 +98,16 @@ BLOCK = (
 def branch_state(cwd):
     """(branch, head, git_dir, changed paths) for a branch off the default
     branch, or None where the gate has nothing to say."""
-    git_dir = git(cwd, "rev-parse", "--absolute-git-dir", timeout=GIT_SECONDS)
+    ids = git(cwd, "rev-parse", "--absolute-git-dir", "HEAD", timeout=GIT_SECONDS)
     branch = git(cwd, "symbolic-ref", "--short", "HEAD", timeout=GIT_SECONDS)
-    head = git(cwd, "rev-parse", "HEAD", timeout=GIT_SECONDS)
-    # On the default branch the merge base is HEAD, so nothing has changed
-    # and no review is required: no separate default-branch comparison.
+    if not (ids and branch):
+        return None
+    git_dir, _, head = ids.partition("\n")
+    # On the default branch nothing has changed and no review is required.
+    if branch == gitutil.default_branch(cwd, gitutil.LOCAL_DEFAULTS, GIT_SECONDS):
+        return None
     changed = gitutil.branch_changed_files(cwd, (SCRATCH,), GIT_SECONDS)
-    if not (git_dir and branch and head) or changed is None:
+    if not head or changed is None:
         return None
     return branch, head, Path(git_dir), changed
 
@@ -160,9 +157,9 @@ def since_handoff(events):
     return last
 
 
-def missing(state, events):
+def missing(changed, events):
     last = since_handoff(events)
-    gaps = [k for k in required_kinds(state[3]) if k not in last]
+    gaps = [k for k in required_kinds(changed) if k not in last]
     # Simplify rewrites what code-review judged, so it must come after.
     if last.get("simplify", len(events)) < last.get("code-review", -1):
         gaps.append("simplify")
@@ -175,7 +172,7 @@ def stop(data, cwd):
         return
     branch, head, git_dir, changed = state
     events = branch_events(git_dir, branch)
-    gaps = missing(state, events)
+    gaps = missing(changed, events)
     if not gaps:
         # Only a branch with requirements has a review cycle to close; logging
         # a hand-off for every Stop on a docs-only branch would grow the log
