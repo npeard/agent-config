@@ -222,10 +222,11 @@ Order matters here, and the obvious order is wrong. It runs before every
 hand-off, follow-ups included, and only the named skills satisfy it: a
 subagent you improvised as reviewer is not `code-review`. The
 `review-gate` hook blocks the Stop of a branch ahead of the default
-branch until `code-review` and `simplify` are logged since the last
-hand-off (once per review cycle); on Codex, which has no Skill tool, run
-`pixi run review-gate record <kind>` after each. Bounded work runs this
-step too.
+branch until `code-review` and `simplify` are logged -- and, when a
+`.typ` or `.tex` file changed, `narrative-review` and `results-review`
+too -- since the last hand-off (once per review cycle); on Codex, which
+has no Skill tool, run `pixi run review-gate record <kind>` after each.
+Bounded work runs this step too.
 
 1. `code-review` at high effort -- correctness bugs. Do not act on the
    output yet.
@@ -274,15 +275,15 @@ nor as thrash.
 
 ### 7. Integrate -- `superpowers:finishing-a-development-branch`
 
-Default: merge locally with `git merge --no-ff`, push, confirm CI,
-delete the branch locally and remotely; open a PR only when asked, and
-follow any release step the README defines. A fast-forward erases the
-branch from history; the merge commit keeps the change reviewable and
-revertable as one unit. If a PR is opened, run the `/code-review`
-command on it: it is a genuinely different analysis from step 6, reading
-git blame and prior PR comments on the touched files with
-confidence-scored findings, so it catches historical-context problems a
-local diff review structurally cannot.
+Once the user approves the final report: merge locally with
+`git merge --no-ff`, push, confirm CI, delete the branch locally and
+remotely; open a PR only when asked, and follow any release step the
+README defines. A fast-forward erases the branch from history; the merge
+commit keeps the change reviewable and revertable as one unit. If a PR
+is opened, run the `/code-review` command on it: it is a genuinely
+different analysis from step 6, reading git blame and prior PR comments
+on the touched files with confidence-scored findings, so it catches
+historical-context problems a local diff review structurally cannot.
 
 Before the final report, check the README and top-level docs for claims
 the branch made false; the README holds no transient information.

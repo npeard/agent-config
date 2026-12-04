@@ -74,10 +74,10 @@ fixing, not by file extension.
    reviewer too (see the orchestration skills). Loop on correctness
    findings over the fix diff; findings massed in the last fix mean a
    subsystem was added: re-enter at step 4.
-7. **Integrate.** `superpowers:finishing-a-development-branch`. Default:
-   merge locally with --no-ff, push, confirm CI, delete the branch
-   locally and remotely; open a PR only when asked. Where the README
-   defines a release step, follow it.
+7. **Integrate.** `superpowers:finishing-a-development-branch`. Once I
+   approve the final report: merge locally with --no-ff, push, confirm
+   CI, delete local and remote branches; open a PR only when asked.
+   Follow any README release step.
 
 Stop for me at only two points: the finished spec (step 2) and the final
 report (step 7). Between them act autonomously, overriding the
