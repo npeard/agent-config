@@ -21,7 +21,9 @@ taken on a loaded machine are meaningless and the user may want to defer.
 PreToolUse: a detached launch (`nohup`/`setsid`, `run_in_background`, or a
 trailing `&`, before an interpreter or task runner, not pytest) asks unless the
 repo's git dir holds `compute-gate` pointing at a complete review file for the
-current HEAD (see GATE). A `COMPUTE_PILOT=1` prefix exempts the pilot itself. A doqs session launched three batches (~25 h) after only a
+current HEAD (see GATE). A `COMPUTE_PILOT=1` prefix exempts the pilot itself.
+
+A doqs session launched three batches (~25 h) after only a
 per-task diff review and a profile; the whole-branch code-review and simplify,
 run after all compute, found a wrong gain ratio, no stall exit and a redundant
 hot loop, forcing a re-run. The rule was read, but a weaker review stood in for
@@ -285,7 +287,8 @@ REVIEW_LINES = (r"sha: (\S+)", r"pilot_wall_s: [\d.]+", r"projected_wall_s: [\d.
 
 def detached_launches(command, background=False):
     """`background` is the host's run_in_background flag; a trailing lone `&`
-    counts the same, and then no nohup is needed."""
+    counts the same, and then no nohup is needed. It applies to every segment,
+    not just the last: over-inclusive is the safe side for a gate."""
     stripped = command.rstrip()
     background = background or (stripped.endswith("&") and not stripped.endswith("&&"))
     for words in hook_lib.shell_commands(command, hook_lib.tokenize):

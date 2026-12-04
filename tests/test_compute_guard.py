@@ -376,11 +376,6 @@ def test_a_gate_recorded_for_head_lets_the_launch_pass(repo, monkeypatch, capsys
     assert pre(LAUNCH, monkeypatch, capsys) is None
 
 
-def test_gate_file_with_all_fields_passes(repo, monkeypatch, capsys):
-    record_gate(repo)
-    assert pre(LAUNCH, monkeypatch, capsys) is None
-
-
 def test_gate_sha_mismatch_asks(repo, monkeypatch, capsys):
     record_gate(repo, sha_line="0" * 40)
     assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
@@ -416,6 +411,21 @@ def test_trailing_ampersand_detected(repo, monkeypatch, capsys):
 
 def test_compute_pilot_prefix_passes(repo, monkeypatch, capsys):
     assert pre("COMPUTE_PILOT=1 " + LAUNCH, monkeypatch, capsys) is None
+
+
+def test_compute_pilot_passes_in_the_background_forms(repo, monkeypatch, capsys):
+    assert pre("COMPUTE_PILOT=1 python job.py &", monkeypatch, capsys) is None
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+            "command": "COMPUTE_PILOT=1 python job.py",
+            "run_in_background": True,
+        },
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    compute_guard.main()
+    assert capsys.readouterr().out == ""
 
 
 def test_a_commit_after_the_gate_asks_again(repo, monkeypatch, capsys):
