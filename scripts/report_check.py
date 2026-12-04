@@ -30,6 +30,7 @@ from pathlib import Path
 # sys.path[0]) and as an installed py-module; no host hook loads this through
 # importlib.
 from check_forward_refs import strip_typst_comments
+from prose_metrics import LATEX, strip_comments
 
 # A Snakefile is not Python (`rule all:`), so only the literal is parsed.
 REGISTRY = re.compile(r"^FIGURES\s*=\s*(\{[^}]*\})", re.MULTILINE)
@@ -94,6 +95,9 @@ def static_findings(report: Path, registry: str, name: str | None) -> list[str]:
     if not document.is_file():
         return [*findings, f"{document}: missing, so no #fig call can be checked"]
     text = strip_typst_comments(document.read_text(encoding="utf-8"))
+    # Typst checks for the #attribution call because the scaffold's template
+    # defines it; no LaTeX template exists to call, so LaTeX is checked for
+    # the `please cite` text itself.
     if not ATTRIBUTION_CALL.search(text):
         findings.append(f"{document}: no #attribution(...) block")
     placed = set(FIG_CALL.findall(text))
@@ -121,7 +125,7 @@ def attribution_findings(tex: Path) -> list[str]:
     text = tex.read_text(encoding="utf-8")
     if "\\documentclass" not in text or TEX_EXEMPT.search(text):
         return []
-    body = re.sub(r"(?<!\\)%.*", "", text)
+    body = strip_comments(text, LATEX)
     if "please cite" in body.lower():
         return []
     return [f"{tex}: no `please cite` attribution line"]
