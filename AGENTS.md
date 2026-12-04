@@ -94,11 +94,11 @@ question whose "ship as-is" answer is viable: take it, raise it at step
 
 ## Agent evolution
 
-- **Measure friction; do not rely on noticing it.** `pixi run friction`
-  mines session transcripts for recurring failures, and `preflight`
-  flags when a class crosses the bar. When one does, use the `reflect`
-  skill to pick a tier and record the decision in
-  `friction-ledger.toml`.
+- **Measure friction; do not rely on noticing it.** Friction review is
+  on request, when I bring notes. That session mines `pixi run friction`
+  (tool errors) and `pixi run friction --human` (what I typed), decides
+  each class via `reflect`, and commits `friction-ledger.toml` before
+  ending.
 - **Prefer the cheapest durable tier:** nothing, then a hook, then a
   script, then a skill, and only last a rule here. Always-loaded prose
   is the most expensive option because every future session pays for it,

@@ -682,65 +682,13 @@ class TestExitContract:
         assert preflight.main([]) == 0
 
 
-class TestFrictionRow:
-    """The row is built from friction.py's JSON, so the parsing and the
-    reporting are what these cover; the miner has its own tests."""
-
-    def stub(self, monkeypatch: pytest.MonkeyPatch, payload: dict | str):
-        text = payload if isinstance(payload, str) else json.dumps(payload)
-
-        def fake_run(*a, **kw):
-            return subprocess.CompletedProcess(a[0] if a else [], 0, text, "")
-
-        monkeypatch.setattr(preflight.subprocess, "run", fake_run)
-
-    def test_warns_when_classes_are_over_bar(
-        self, git_repo: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        self.stub(
-            monkeypatch,
-            {
-                "actionable_count": 2,
-                "actionable": ["write-before-read", "cmd-not-found"],
-            },
-        )
-        report = preflight.Report()
-        preflight.check_friction(report, git_repo)
-        assert statuses(report, "friction") == [WARN]
-        assert "write-before-read" in details(report, "friction")
-
-    def test_ok_when_nothing_over_bar(
-        self, git_repo: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        self.stub(monkeypatch, {"actionable_count": 0, "actionable": []})
-        report = preflight.Report()
-        preflight.check_friction(report, git_repo)
-        assert statuses(report, "friction") == [OK]
-
-    def test_surfaces_ledger_warning_separately(
-        self, git_repo: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        """A suppression list that could not be read changes what the counts
-        mean, so it cannot be folded into the count row."""
-        self.stub(
-            monkeypatch,
-            {
-                "actionable_count": 0,
-                "actionable": [],
-                "ledger_warning": "ledger unreadable",
-            },
-        )
-        report = preflight.Report()
-        preflight.check_friction(report, git_repo)
-        assert statuses(report, "friction") == [WARN, OK]
-
-    def test_unparseable_output_warns_rather_than_raising(
-        self, git_repo: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        self.stub(monkeypatch, "not json at all")
-        report = preflight.Report()
-        preflight.check_friction(report, git_repo)
-        assert statuses(report, "friction") == [WARN]
+class TestNoFrictionCheck:
+    def test_preflight_has_no_friction_check(self):
+        """Friction review is on request; nothing runs it implicitly."""
+        assert not hasattr(preflight, "check_friction")
+        with pytest.raises(SystemExit) as exit_info:
+            preflight.main(["--no-friction"])
+        assert exit_info.value.code == 2
 
 
 class TestDeclaredFloor:
@@ -1004,7 +952,7 @@ class TestMemories:
         monkeypatch.chdir(git_repo)
         memory = self.memory_dir(home, git_repo)
         (memory / "stray.md").write_text("x", encoding="utf-8")
-        preflight.main(["--no-friction", "--offline"])
+        preflight.main(["--offline"])
         assert "stray.md" in capsys.readouterr().out
 
 
@@ -1314,7 +1262,7 @@ class TestSkillDestinationOrchestration:
         platform_paths.link_dir(root / "skills" / "alpha", claude_skills / "alpha")
         monkeypatch.chdir(git_repo)
         assert isolate_preflight_home(monkeypatch, tmp_path) == home
-        assert preflight.main(["--no-friction"]) == 0
+        assert preflight.main([]) == 0
         output = capsys.readouterr().out
         assert "Claude skills linked" in output
         assert str(claude_skills) in output
