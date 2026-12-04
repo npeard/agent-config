@@ -215,17 +215,16 @@ def high_effort(args):
 
 def main():
     try:
-        load_recorder()
+        try:
+            load_recorder()
+        except Exception:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
+            return
         data = json.load(sys.stdin)
         cwd = data.get("cwd") or str(Path.cwd())
         if data["hook_event_name"] == "PostToolUse":
             tool_input = data["tool_input"]
             kind = SKILL_KINDS.get(tool_input["skill"])
-            # The plugin alias takes no effort argument, so it always counts.
-            if kind and (
-                tool_input["skill"] != "code-review"
-                or high_effort(tool_input.get("args"))
-            ):
+            if kind and (kind != "code-review" or high_effort(tool_input.get("args"))):
                 record(cwd, kind)
         elif data["hook_event_name"] == "Stop" and not data.get("agent_id"):
             stop(data, cwd)

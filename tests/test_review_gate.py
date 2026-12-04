@@ -313,9 +313,19 @@ def test_code_review_refuses_only_low_and_medium_effort(
     assert log.exists() == recorded
 
 
-def test_plugin_code_review_records_whatever_its_args(repo, monkeypatch, capsys):
-    skill_call(repo, monkeypatch, capsys, "code-review:code-review", args="low")
-    assert log_lines(repo)[0].split("\t")[1] == "code-review"
+@pytest.mark.parametrize(("args", "recorded"), [("low", False), ("high", True)])
+def test_plugin_code_review_applies_the_effort_check(
+    repo, monkeypatch, capsys, args, recorded
+):
+    skill_call(repo, monkeypatch, capsys, "code-review:code-review", args=args)
+    assert (repo / ".git" / "review-gate.log").exists() == recorded
+
+
+def test_broken_recorder_script_exits_silently(repo, monkeypatch, capsys):
+    broken = repo / "broken.py"
+    broken.write_text("def (:\n")
+    monkeypatch.setattr(gate, "RECORDER_PATH", broken)
+    assert hook({"hook_event_name": "Stop"}, repo, monkeypatch, capsys) is None
 
 
 def test_dirty_worktree_at_the_handed_off_head_blocks_once(repo, stop):
