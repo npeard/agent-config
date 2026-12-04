@@ -584,3 +584,17 @@ Re-granted 2026-12-01 for the compute-gate check: it compares the git HEAD
 and the `compute-gate` file's contents but puts neither in its reason, which
 is fixed text.
 """
+
+[[decision]]
+asset = "hooks/review-gate.py"
+principle = 5
+date = "2026-12-04"
+cause = "working-as-designed"
+outcome = "tier-0"
+finding_id = "8411aa0c1814"
+note = """
+Reads only git output (branch name, changed paths, HEAD) and its own log.
+Repository text selects which review kinds are required; the Stop reason
+emitted to the agent is built from the fixed KINDS and PRODUCED_BY strings,
+so no repository-authored text reaches agent context.
+"""
