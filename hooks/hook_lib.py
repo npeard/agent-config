@@ -51,13 +51,13 @@ def tokenize(line: str) -> "list[str] | None":
 SEPARATOR_CHARS = frozenset(";&|(){}")
 
 
-def shell_segments(text: str, tokenizer) -> "list[tuple[list[str], str]]":
-    """(words, terminating separator token) per simple command, in order.
+def shell_commands(text: str, tokenizer) -> "list[list[str]]":
+    """Word lists, one per simple command; a newline separates like `;`.
 
-    A newline terminates like `;`, with separator "". `tokenizer` is passed in
-    so a caller can choose how an unreadable line is handled. A line it cannot
-    read is skipped, not the whole text: aborting everything silenced a hook
-    for the entire invocation over one unparsable line.
+    `tokenizer` is passed in so a caller can choose how an unreadable line is
+    handled. A line it cannot read is skipped, not the whole text: aborting
+    everything silenced a hook for the entire invocation over one unparsable
+    line.
     """
     out = []
     for line in text.splitlines():
@@ -65,28 +65,16 @@ def shell_segments(text: str, tokenizer) -> "list[tuple[list[str], str]]":
         if tokens is None:
             continue
         current = []
-        line_start = len(out)
         for token in tokens:
             # `token and` keeps an empty quoted argument a word: set("") is a
             # subset of anything.
             if token and set(token) <= SEPARATOR_CHARS:
-                if not current and len(out) > line_start:
-                    # `) &` or `; }`: fold into the previous separator so the
-                    # `&` that backgrounds a group is not dropped with its
-                    # empty command.
-                    out[-1] = (out[-1][0], out[-1][1] + token)
-                else:
-                    out.append((current, token))
+                out.append(current)
                 current = []
             else:
                 current.append(token)
-        out.append((current, ""))
-    return [(words, sep) for words, sep in out if words]
-
-
-def shell_commands(text: str, tokenizer) -> "list[list[str]]":
-    """Word lists, one per simple command; a newline separates like `;`."""
-    return [words for words, _ in shell_segments(text, tokenizer)]
+        out.append(current)
+    return [words for words in out if words]
 
 
 def stamp_dir(name: str) -> Path:

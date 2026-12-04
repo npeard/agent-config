@@ -440,10 +440,29 @@ def test_trailing_ampersand_detected(repo, monkeypatch, capsys):
         "(python t.py) &",
         "{ python t.py; } &",
         "python t.py && echo done &",
+        "(python t.py; echo) &",
+        "{ python t.py; echo; } &",
+        "time python t.py &",
+        "for f in a b; do python t.py $f; done &",
+        "env X=1 python t.py &",
+        "python a.py; echo x &",  # over-inclusive by design
     ],
 )
-def test_lone_ampersand_backgrounds_its_segment(command, repo, monkeypatch, capsys):
+def test_lone_ampersand_with_a_runner_in_the_command_is_detached(
+    command, repo, monkeypatch, capsys
+):
     assert pre(command, monkeypatch, capsys)["permissionDecision"] == "ask"
+
+
+def test_wrapped_runner_in_background_detected(repo, monkeypatch, capsys):
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "timeout 10h python t.py", "run_in_background": True},
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    compute_guard.main()
+    assert "ask" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -453,7 +472,7 @@ def test_lone_ampersand_backgrounds_its_segment(command, repo, monkeypatch, caps
         "python x > log 2>&1",
         "python a.py 2>&1 | tee l",
         "python t.py |& tee log",
-        "python a.py; echo x &",  # only the echo is backgrounded
+        "a && python t.py",
     ],
 )
 def test_and_and_redirect_are_not_background(command, repo, monkeypatch, capsys):

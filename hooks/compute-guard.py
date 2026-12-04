@@ -286,52 +286,32 @@ PILOT = "COMPUTE_PILOT=1"
 REVIEW_LINES = (r"sha: (\S+)", r"pilot_wall_s: [\d.]+", r"projected_wall_s: [\d.]+")
 
 
-# A lone `&`: not `&&`, and not the `&` of `|&`, `;&` or `;;&`.
-LONE_AMP = re.compile(r"(?<![&|;])&(?!&)")
-
-
-def backgrounded_flags(segments, background):
-    """Per segment: whether it is in a list a lone `&` backgrounds.
-
-    `&` backgrounds the whole list since the previous `;`, newline or lone `&`,
-    so `python t.py | tee log &` and `python t.py && echo done &` detach the
-    runner even though the `&` ends a later segment. `echo x &` after a `;`
-    backgrounds only echo. Over-inclusive for `{ a; b; } &`, where only the
-    last statement is reached: the safe side for a gate.
-    """
-    flags = [background] * len(segments)
-    start = 0
-    for i, (_, separator) in enumerate(segments):
-        if LONE_AMP.search(separator):
-            flags[start : i + 1] = [True] * (i + 1 - start)
-            start = i + 1
-        elif ";" in separator or not separator:
-            start = i + 1
-    return flags
+# A lone `&`: not `&&`, nor the `&` of `|&`, `>&`, `&>`, `;&`.
+LONE_AMP = re.compile(r"(?<![&|;>])&(?![&>])")
+SHELL_KEYWORDS = frozenset({"do", "then", "else", "elif", "!", "(", "{"})
 
 
 def detached_launches(command, background=False):
-    """`background` is the host's run_in_background flag, which applies to
-    every segment: over-inclusive is the safe side for a gate. Otherwise only
-    a list ended by a lone `&` is backgrounded, so no nohup is needed."""
-    segments = hook_lib.shell_segments(command, hook_lib.tokenize)
-    flags = backgrounded_flags(segments, background)
-    for (words, _), backgrounded in zip(segments, flags):
+    """Whether the command launches a long job detached.
+
+    Over-inclusive on purpose: a background flag or lone `&` anywhere makes
+    every runner in the command count, so `(a; b) &` and `x; job &` cannot
+    slip through a parser that is never going to be exact.
+    """
+    detached_form = background or bool(LONE_AMP.search(command))
+    for words in hook_lib.shell_commands(command, hook_lib.tokenize):
+        while words and words[0] in SHELL_KEYWORDS:
+            words = words[1:]
         pilot = False
         while words and ASSIGNMENT.match(words[0]):
             pilot = pilot or words[0] == PILOT
             words = words[1:]
-        if pilot:
+        if pilot or not words:
             continue
-        if not words:
+        inner, _ = unwrap(words)
+        if not (inner and RUNNERS.fullmatch(base(inner[0])) and not is_pytest(inner)):
             continue
-        if base(words[0]) in DETACHERS:
-            inner, _ = unwrap(words)
-        elif backgrounded:
-            inner = words
-        else:
-            continue
-        if inner and RUNNERS.fullmatch(base(inner[0])) and not is_pytest(inner):
+        if detached_form or base(words[0]) in DETACHERS:
             return True
     return False
 
