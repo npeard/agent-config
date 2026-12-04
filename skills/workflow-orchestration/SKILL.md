@@ -200,21 +200,20 @@ confirm the metric is moving the right way; being killed by the timeout
 is expected, not a failure.
 
 **Compute gate: review before any job expected to run over about an
-hour.** Run step 6's `code-review` (filtered through
-`superpowers:receiving-code-review`) and `simplify`, with an efficiency
-emphasis, over every module the job imports, not the task diff; then
-profile one representative unit *at production size* against the
-expected cost; then record it
-(`git rev-parse HEAD > "$(git rev-parse --git-dir)/compute-gate"`) and
-launch. A per-task reviewer told it is "also the gate", or a profile
-alone, is the weaker form this replaces: neither reads the solver for
-wasted work. Each new batch on a changed HEAD is gated again;
-`compute-guard` asks before a detached launch without the record. A
-small-size benchmark can hide the dominant cost. Freeze the imported
-code while the job runs and queue changes for between jobs. After
-compute, step 6 covers only the diff since this review -- plots, prose,
-fixes made during the run. Why: `examples.md` 5. Launch mechanics:
-`compute-job-safety`.
+hour.** Profile one representative unit *at production size* (launched
+with a `COMPUTE_PILOT=1` prefix, which `compute-guard` lets through
+ungated). Then dispatch a fresh subagent, given the imported modules and
+the profile (py-spy or cProfile top-20), whose only job is cheap
+speedups: batching, device placement and CPU round trips, grid size
+against information gained, vectorization, caching. It writes
+`<git-dir>/compute-reviews/<HEAD sha>.md` (`sha:`, `pilot_wall_s:`,
+`projected_wall_s:`, `cheap_wins:` with a `- ` item each, applied or why
+rejected) and you point `<git-dir>/compute-gate` at it; the launching
+agent may not author it. Each new batch on a changed HEAD is gated
+again; `compute-guard` asks before a detached launch without a complete
+review. Freeze the imported code while the job runs. After compute, step
+6 covers only the diff since this review. Why: `examples.md` 5. Launch
+mechanics: `compute-job-safety`.
 
 ### 6. Review
 
