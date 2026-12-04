@@ -174,7 +174,7 @@ CP1252_CASES = {
     "preflight": rho_branch,
     "new-report": lambda root: [
         *(str(root / RHO), "--shared", str(root / "shared")),
-        *("--title", "T"),
+        *("--title", "T", "--author", "A"),
     ],
     "report-check": report_dir,
     "jupyter-mcp": jupyter_listening,

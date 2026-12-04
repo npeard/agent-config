@@ -43,6 +43,13 @@ THEME_TYP = """\
   body
 }
 
+// Under the title, so a copy of the document carries its provenance.
+#let attribution(author, title) = align(center, text(
+  size: 9pt,
+  [(c) #datetime.today().year() #author. If you use or adapt this work, please cite:
+  #author, #emph(title), #datetime.today().year().],
+))
+
 // fig(name) places <dir>/<name>.pdf, so a document names a figure exactly as
 // its Snakefile's FIGURES does. `dir` is relative to this file: a relative
 // image() path resolves against the file the call textually lives in.
@@ -142,9 +149,10 @@ REPORT_TYP = Template("""\
 //
 // Build from this directory: snakemake --cores all
 
-#import "$theme": figures-in, report-theme
+#import "$theme": attribution, figures-in, report-theme
 
 #show: report-theme.with(title: "$typst_title")
+#attribution("$typst_author", "$typst_title")
 
 #let fig = figures-in("$figures")
 
@@ -286,6 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("report_dir", type=Path, metavar="REPORT_DIR")
     parser.add_argument("--shared", required=True, type=Path, metavar="SHARED_DIR")
     parser.add_argument("--title", required=True)
+    parser.add_argument("--author", required=True)
     args = parser.parse_args(argv)
     report, shared = args.report_dir.resolve(), args.shared.resolve()
 
@@ -326,12 +335,16 @@ def main(argv: list[str] | None = None) -> int:
             title=args.title, include=relative(shared / "report.smk", report)
         ),
     )
-    typst_title = args.title.replace("\\", "\\\\").replace('"', '\\"')
+
+    def typst_string(text: str) -> str:
+        return text.replace("\\", "\\\\").replace('"', '\\"')
+
     write(
         report / "report.typ",
         REPORT_TYP.substitute(
             title=args.title,
-            typst_title=typst_title,
+            typst_title=typst_string(args.title),
+            typst_author=typst_string(args.author),
             theme=relative(shared / "theme.typ", report),
             figures=relative(report / "build/figures", shared),
         ),

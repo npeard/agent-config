@@ -35,6 +35,48 @@ def test_clean_scaffold_passes(report, capsys):
     assert check(capsys, str(report)) == (0, "")
 
 
+def test_static_findings_flags_missing_attribution(report, capsys):
+    edit(report / "report.typ", "#attribution(", "#other(")
+    code, out = check(capsys, str(report))
+    assert code == 1
+    assert "report.typ: no #attribution(...) block" in out
+
+
+def test_commented_attribution_still_flagged(report, capsys):
+    edit(report / "report.typ", "#attribution(", "// #attribution(")
+    code, out = check(capsys, str(report))
+    assert code == 1
+    assert "no #attribution(...) block" in out
+
+
+CITED = "\\documentclass{article}\n\\begin{document}\nplease cite us\n\\end{document}\n"
+
+
+def tex(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "main.tex"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_tex_without_cite_flagged(tmp_path, capsys):
+    path = tex(tmp_path, CITED.replace("please cite us", "% please cite"))
+    code, out = check(capsys, str(path))
+    assert code == 1
+    assert "main.tex: " in out and "please cite" in out
+    assert check(capsys, str(tex(tmp_path, CITED.replace("please", "Please"))))[0] == 0
+
+
+def test_tex_exempt_comment_passes(tmp_path, capsys):
+    text = "% attribution-exempt: university copyright page\n" + CITED.replace(
+        "please cite us", ""
+    )
+    assert check(capsys, str(tex(tmp_path, text))) == (0, "")
+
+
+def test_tex_fragment_without_documentclass_ignored(tmp_path, capsys):
+    assert check(capsys, str(tex(tmp_path, "just a chapter\n"))) == (0, "")
+
+
 def test_unregistered_fig_call_fails(report, capsys):
     edit(report / "report.typ", "#bibliography", '#fig("ghost")\n\n#bibliography')
     code, out = check(capsys, str(report))
