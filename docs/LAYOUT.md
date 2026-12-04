@@ -488,6 +488,10 @@ Codex usage carries no prices, so it never estimates a cost.
 - `scripts/report_check.py` -- `report-check`, the scaffold's gate for
   the figure registry, the `#fig` calls and (with `--compile`) the Typst
   build; see its module docstring.
+- `scripts/review_gate_record.py` -- `review-gate-record`, which logs a
+  review or hand-off for the review-gate hook, from any project, where
+  the host (Codex) has no Skill tool to log it; the hook imports it so
+  the log has one writer.
 - `.mdformat.toml` -- Markdown formatter settings. The plugin list is
   duplicated in `.pre-commit-config.yaml` because pre-commit builds the
   hook its own environment; both are required, and dropping either

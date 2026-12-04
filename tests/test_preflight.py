@@ -844,6 +844,7 @@ class TestAuditOwed:
         status, label, detail, _ = rows[0]
         assert status == preflight.WARN and label == "audit"
         assert "2 config asset(s)" in detail and "pixi run audit" in detail
+        assert "config-audit" not in detail  # on request only
 
     def test_non_config_changes_are_silent(self, git_repo):
         run_git(git_repo, "checkout", "-q", "-b", "feat/x")
