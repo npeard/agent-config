@@ -68,7 +68,7 @@ so, re-classify. Nothing downgrades mid-task.
 | 3 Isolate    | Feature branch; worktree when phases parallelise | Unchanged                                                                                                                                                                                                                                                                                  |
 | 4 Implement  | A subagent per phase, a fresh reviewer per phase | A draft per section; every brief names `scientific-writing` and the genre. The drafter reports artifact changes made or needed (`scientific-writing` section 2); the reviewer reads that section and the ledger                                                                            |
 | 5 Verify     | Run the command, read the output                 | Builds clean, every reference and citation resolves, inside the page budget -- see below for Typst; report the delta between the hook's first and latest reports                                                                                                                           |
-| 6 Review     | code-review, then standards-and-spec-review      | The post-cut critique, then the four axes below, then `humanizer` last as a lint, then re-verify the build                                                                                                                                                                                 |
+| 6 Review     | code-review, then standards-and-spec-review      | The post-cut critique, then the four axes below, the narrative reviewer when a user-read report was touched, then `humanizer` last as a lint, then re-verify the build                                                                                                                     |
 | 7 Integrate  | PR or merge, then reflect                        | Unchanged                                                                                                                                                                                                                                                                                  |
 
 **A revision replaces the claim it revises.** When a phase overturns an
@@ -135,6 +135,15 @@ things:
 5. nothing was added that was not asked for.
 
 Adapted from round 1 of TeXRA's polish workflow.
+
+## The narrative reviewer
+
+Whenever a user-read report is touched, a fresh subagent reads the whole
+compiled document, not the diff. It checks the arc from question to
+conclusion and lists anything the edit removed that a later section
+relies on; section edits otherwise break the narrative silently. Then
+`pixi run review-gate record narrative-review`. For results in a report,
+the results reviewer in `workflow-orchestration` step 6 also applies.
 
 ## The four review axes
 
