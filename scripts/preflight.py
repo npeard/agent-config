@@ -98,6 +98,7 @@ def _load_sibling(name: str):
 
 platform_paths = _load_sibling("platform_paths")
 installation_contract = _load_sibling("installation_contract")
+gitutil = _load_sibling("gitutil")
 # Both load platform_paths themselves, so they are only usable beside it.
 dep_updates = _load_sibling("dep_updates") if platform_paths else None
 vscode_extensions = _load_sibling("vscode_extensions") if platform_paths else None
@@ -110,7 +111,7 @@ EXTENSION_STANDARD = (
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 # Every git call preflight makes; the SessionStart hook allows far less.
-GIT_SECONDS = 20
+GIT_SECONDS = gitutil.GIT_SECONDS if gitutil else 20
 
 
 class Report:
@@ -136,27 +137,8 @@ class Report:
 
 
 def git(*args: str) -> str | None:
-    """Run a git command, returning None rather than raising on failure."""
-    try:
-        out = subprocess.run(
-            ["git", *args],
-            capture_output=True,
-            # git emits UTF-8; the locale codepage (cp1252) cannot decode a
-            # branch name like that and leaves stdout None.
-            encoding="utf-8",
-            errors="replace",
-            check=True,
-            timeout=GIT_SECONDS,
-        )
-    except (
-        subprocess.CalledProcessError,
-        subprocess.TimeoutExpired,
-        FileNotFoundError,
-    ):
-        # A deadline matters because --check-updates runs one ls-remote per
-        # configured repo, and on a captive portal those block indefinitely.
-        return None
-    return out.stdout.strip()
+    """gitutil.git in the process cwd; None too when gitutil was not copied along."""
+    return gitutil.git(None, *args) if gitutil else None
 
 
 def check_repo(report: Report) -> bool:
@@ -167,25 +149,13 @@ def check_repo(report: Report) -> bool:
     return True
 
 
-def default_branch(root: Path | None = None) -> str:
-    """Best-effort default-branch name, without assuming a remote exists.
-
-    `root` scopes the lookup to a specific checkout. check_audit_needed needs
-    that: resolved from the process cwd instead, it answered about whichever
-    repo preflight was invoked from.
-    """
-    at = ("-C", str(root)) if root else ()
-    head = git(*at, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    if head:
-        return head.split("/", 1)[-1]
-    for candidate in ("main", "master"):
-        if git(*at, "rev-parse", "--verify", "--quiet", f"refs/heads/{candidate}"):
-            return candidate
-    return "main"
-
-
 def check_branch(report: Report) -> None:
-    current, target = git("rev-parse", "--abbrev-ref", "HEAD"), default_branch()
+    current = git("rev-parse", "--abbrev-ref", "HEAD")
+    # "main" when no remote or local branch names the default: the report
+    # then warns rather than going silent.
+    target = (
+        gitutil.default_branch(None, gitutil.LOCAL_DEFAULTS) if gitutil else None
+    ) or "main"
     if current == target:
         report.add(OK, "on default branch", current)
     else:
@@ -886,14 +856,10 @@ def check_audit_needed(report: Report, root: Path) -> None:
     """
     if not (Path(__file__).resolve().parent / "audit_assets.py").is_file():
         return
-    at = ("-C", str(root))
-    base = git(*at, "merge-base", default_branch(root), "HEAD")
-    if not base:
-        return
-    changed = git(*at, "diff", "--name-only", f"{base}..HEAD") or ""
+    changed = gitutil.branch_changed_files(root, ()) if gitutil else None
     assets = [
         line
-        for line in changed.splitlines()
+        for line in changed or ()
         if line.startswith(AUDIT_PREFIXES)  # AGENTS.md matches exactly
     ]
     if not assets:

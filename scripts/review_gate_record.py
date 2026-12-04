@@ -10,28 +10,13 @@ shares this module, so the log format has one writer.
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 from pathlib import Path
 
+from gitutil import git
+
 KINDS = ("code-review", "simplify", "narrative-review", "results-review", "handoff")
 LOG_NAME = "review-gate.log"
-
-
-def git(cwd, *args):
-    """Stripped stdout of a git command, or None on any failure."""
-    try:
-        result = subprocess.run(
-            ["git", *args],
-            cwd=cwd,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return result.stdout.strip()
 
 
 def append(git_dir, branch, kind, head):

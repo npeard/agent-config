@@ -33,23 +33,30 @@ from pathlib import Path
 
 import hook_lib
 
-RECORDER_PATH = (
-    Path(__file__).resolve().parent.parent / "scripts" / "review_gate_record.py"
-)
+SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+
+
+def load_script(name):
+    """The script `name` from ../scripts, registered in sys.modules.
+
+    By path, not import: these are exported scripts and only the hook's own
+    directory is on sys.path. Registered so the recorder's `import gitutil`
+    finds the copy loaded here. Called from main's fail-open try, so a
+    missing script declines silently instead of tracebacking.
+    """
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def load_recorder():
-    """Bind git/append/record from the recorder script.
-
-    By path, not import: the recorder is an exported script in ../scripts, and
-    only the hook's own directory is on sys.path. Called from main's fail-open
-    try, so a missing script declines silently instead of tracebacking.
-    """
-    global recorder, git, append, record
-    spec = importlib.util.spec_from_file_location("review_gate_record", RECORDER_PATH)
-    recorder = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(recorder)
-    git, append, record = recorder.git, recorder.append, recorder.record
+    """Bind git/append/record from the recorder script."""
+    global gitutil, git, append, record
+    gitutil = load_script("gitutil")
+    recorder = load_script("review_gate_record")
+    git, append, record = gitutil.git, recorder.append, recorder.record
 
 
 CODE_SUFFIXES = (
@@ -57,7 +64,7 @@ CODE_SUFFIXES = (
 )  # fmt: skip
 PROSE_SUFFIXES = (".typ", ".tex")
 LOW_EFFORT = ("low", "medium")
-SCRATCH = "docs/superpowers/"
+SCRATCH = ":(top,exclude)docs/superpowers/"
 SKILL_KINDS = {
     "code-review": "code-review",
     "code-review:code-review": "code-review",
@@ -77,37 +84,26 @@ BLOCK = (
 )
 
 
-def default_branch(cwd):
-    remote = git(cwd, "symbolic-ref", "refs/remotes/origin/HEAD")
-    if remote:
-        return remote.removeprefix("refs/remotes/origin/")
-    for name in ("main", "master"):
-        if git(cwd, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}"):
-            return name
-    return None
-
-
 def branch_state(cwd):
     """(branch, head, git_dir, changed paths) for a branch off the default
     branch, or None where the gate has nothing to say."""
     git_dir = git(cwd, "rev-parse", "--absolute-git-dir")
     branch = git(cwd, "symbolic-ref", "--short", "HEAD")
-    default = default_branch(cwd)
-    if not (git_dir and branch and default) or branch == default:
-        return None
-    base = git(cwd, "merge-base", default, "HEAD")
     head = git(cwd, "rev-parse", "HEAD")
-    if not (base and head):
+    changed = gitutil.branch_changed_files(cwd, (SCRATCH,))
+    if not (git_dir and branch and head) or branch == gitutil.default_branch(
+        cwd, gitutil.LOCAL_DEFAULTS
+    ):
         return None
-    names = git(cwd, "diff", "--name-only", f"{base}..HEAD") or ""
-    changed = [n for n in names.splitlines() if not n.startswith(SCRATCH)]
+    if changed is None:
+        return None
     return branch, head, Path(git_dir), changed
 
 
 def fingerprint(cwd):
     """Hash of the tracked changes against HEAD. Untracked files are not seen:
     a new file alone does not re-demand the reviews."""
-    diff = git(cwd, "diff", "HEAD", "--binary", "--", ".", f":!{SCRATCH}") or ""
+    diff = git(cwd, "diff", "HEAD", "--binary", "--", ":/", SCRATCH) or ""
     return hashlib.sha256(diff.encode()).hexdigest()
 
 

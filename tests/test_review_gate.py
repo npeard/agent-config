@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import shutil
 import subprocess
 import sys
 import uuid
@@ -23,7 +24,7 @@ _spec = importlib.util.spec_from_file_location("review_gate", HOOK)
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
 gate.load_recorder()
-recorder = gate.recorder
+recorder = gate.load_script("review_gate_record")
 
 
 @pytest.fixture
@@ -322,9 +323,11 @@ def test_plugin_code_review_applies_the_effort_check(
 
 
 def test_broken_recorder_script_exits_silently(repo, monkeypatch, capsys):
-    broken = repo / "broken.py"
-    broken.write_text("def (:\n")
-    monkeypatch.setattr(gate, "RECORDER_PATH", broken)
+    scripts = repo / "scripts"
+    scripts.mkdir()
+    shutil.copy(gate.SCRIPTS / "gitutil.py", scripts)
+    (scripts / "review_gate_record.py").write_text("def (:\n")
+    monkeypatch.setattr(gate, "SCRIPTS", scripts)
     assert hook({"hook_event_name": "Stop"}, repo, monkeypatch, capsys) is None
 
 
@@ -358,7 +361,10 @@ def test_untracked_file_does_not_block_after_handoff(repo, stop):
 
 
 def test_missing_recorder_script_exits_silently(repo, monkeypatch, capsys):
-    monkeypatch.setattr(gate, "RECORDER_PATH", repo / "absent.py")
+    scripts = repo / "scripts"
+    scripts.mkdir()
+    shutil.copy(gate.SCRIPTS / "gitutil.py", scripts)
+    monkeypatch.setattr(gate, "SCRIPTS", scripts)
     assert hook({"hook_event_name": "Stop"}, repo, monkeypatch, capsys) is None
 
 

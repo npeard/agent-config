@@ -24,8 +24,9 @@ from __future__ import annotations
 
 import argparse
 import re
-import subprocess
 import sys
+
+import gitutil
 
 # Scientific notation matters: without it `abs=1e-9 -> abs=1e-3` parses as
 # 9 -> 3 and reads as a tightening, silently missing a tolerance relaxed
@@ -182,17 +183,6 @@ def findings(diff: str) -> list[str]:
     return out
 
 
-def git(*args: str) -> str | None:
-    """Trimmed stdout, or None when git failed."""
-    try:
-        out = subprocess.run(
-            ["git", *args], capture_output=True, text=True, check=True, timeout=10
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out.stdout.strip()
-
-
 def default_branch() -> str:
     """Best-effort default-branch name, without assuming a remote exists.
 
@@ -201,13 +191,7 @@ def default_branch() -> str:
     silently forever -- itself the "gate nobody can see fail" failure it
     exists to report.
     """
-    head = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    if head:
-        return head.split("/", 1)[-1]
-    for candidate in ("main", "master", "trunk"):
-        if git("rev-parse", "--verify", "--quiet", f"refs/heads/{candidate}"):
-            return candidate
-    return "main"
+    return gitutil.default_branch(None, (*gitutil.LOCAL_DEFAULTS, "trunk")) or "main"
 
 
 def main(argv: list[str]) -> int:
@@ -223,7 +207,7 @@ def main(argv: list[str]) -> int:
         diff = sys.stdin.read()
     else:
         base = args.base or default_branch()
-        diff = git("diff", f"{base}...HEAD")
+        diff = gitutil.git(None, "diff", f"{base}...HEAD")
         if diff is None:
             # stderr, and a failure under --strict: a caller that asked for a
             # gate got no answer, and reporting "no loosenings" would be a

@@ -41,4 +41,5 @@ py-modules = [
     "report_check",
     "jupyter_mcp",
     "review_gate_record",
+    "gitutil",
 ]
