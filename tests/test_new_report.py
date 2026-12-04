@@ -299,6 +299,22 @@ def test_a_commented_or_lookalike_definition_does_not_count(repo, stale):
     assert re.search(r"^#let attribution\(", theme.read_text(), re.MULTILINE)
 
 
+@pytest.mark.parametrize(
+    "present",
+    [
+        "#let attribution = (a, t) => a\n",
+        "  #let attribution(a, t) = a\n",
+        "#let attribution= (a, t) => a\n",
+    ],
+)
+def test_a_closure_or_indented_definition_counts(repo, present):
+    theme = repo / "reports/_shared/theme.typ"
+    theme.parent.mkdir(parents=True)
+    theme.write_text(present + "#let report-theme(title: none, body) = body\n")
+    scaffold(repo, "reports/demo")
+    assert theme.read_text().count("#let attribution") == 1
+
+
 def test_an_existing_theme_without_attribution_gains_it(repo, capsys):
     theme = repo / "reports/_shared/theme.typ"
     theme.parent.mkdir(parents=True)

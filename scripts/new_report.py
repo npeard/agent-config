@@ -337,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
     # A theme from before reports carried an attribution has no definition
     # for the report.typ written below to import, so it would not compile.
     if not re.search(
-        r"^#let attribution\(", theme.read_text(encoding="utf-8"), re.MULTILINE
+        r"^\s*#let attribution\s*[(=]", theme.read_text(encoding="utf-8"), re.MULTILINE
     ):
         with theme.open("a", encoding="utf-8", newline="") as handle:
             handle.write("\n" + ATTRIBUTION.rstrip("\n") + "\n")
