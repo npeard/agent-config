@@ -584,3 +584,17 @@ Re-granted 2026-12-01 for the compute-gate check: it compares the git HEAD
 and the `compute-gate` file's contents but puts neither in its reason, which
 is fixed text.
 """
+
+[[decision]]
+asset = "scripts/gitutil.py"
+principle = 4
+date = "2026-12-04"
+cause = "rule-not-enforced"
+outcome = "tier-0"
+finding_id = "3999a9cd67dc"
+note = """
+Import-only library module, the same false positive as platform_paths.py: it
+is imported by preflight, thresholds, review_gate_record and loaded by path
+by hooks/review-gate.py, never invoked, so a decorative ArgumentParser would
+advertise an entry point that does not exist.
+"""

@@ -492,6 +492,10 @@ Codex usage carries no prices, so it never estimates a cost.
   review or hand-off for the review-gate hook, from any project, where
   the host (Codex) has no Skill tool to log it; the hook imports it so
   the log has one writer.
+- `scripts/gitutil.py` -- `git`, `default_branch` and
+  `branch_changed_files`, the one place preflight, thresholds and the
+  review gate ask a repo about its branch; each returns None on failure
+  rather than raising.
 - `.mdformat.toml` -- Markdown formatter settings. The plugin list is
   duplicated in `.pre-commit-config.yaml` because pre-commit builds the
   hook its own environment; both are required, and dropping either
