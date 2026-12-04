@@ -19,7 +19,7 @@ half the cores asks the user, showing the busiest processes, because timings
 taken on a loaded machine are meaningless and the user may want to defer.
 
 PreToolUse: a detached launch (`nohup`/`setsid`, `run_in_background`, or a
-trailing `&`, before an interpreter or task runner, not pytest) asks unless the
+lone `&`, before an interpreter or task runner, not pytest) asks unless the
 repo's git dir holds `compute-gate` pointing at a complete review file for the
 current HEAD (see GATE). A `COMPUTE_PILOT=1` prefix exempts the pilot itself.
 
@@ -286,12 +286,12 @@ REVIEW_LINES = (r"sha: (\S+)", r"pilot_wall_s: [\d.]+", r"projected_wall_s: [\d.
 
 
 def detached_launches(command, background=False):
-    """`background` is the host's run_in_background flag; a trailing lone `&`
-    counts the same, and then no nohup is needed. It applies to every segment,
-    not just the last: over-inclusive is the safe side for a gate."""
-    stripped = command.rstrip()
-    background = background or (stripped.endswith("&") and not stripped.endswith("&&"))
-    for words in hook_lib.shell_commands(command, hook_lib.tokenize):
+    """`background` is the host's run_in_background flag, which applies to
+    every segment: over-inclusive is the safe side for a gate. Otherwise only
+    a segment ended by a lone `&` is backgrounded, so no nohup is needed."""
+    for words, separator in hook_lib.shell_segments(command, hook_lib.tokenize):
+        # A lone `&`, glued to a closer or not (`&)`), but not `&&`.
+        backgrounded = background or "&" in separator.replace("&&", "")
         pilot = False
         while words and ASSIGNMENT.match(words[0]):
             pilot = pilot or words[0] == PILOT
@@ -302,7 +302,7 @@ def detached_launches(command, background=False):
             continue
         if base(words[0]) in DETACHERS:
             inner, _ = unwrap(words)
-        elif background:
+        elif backgrounded:
             inner = words
         else:
             continue

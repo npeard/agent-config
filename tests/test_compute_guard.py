@@ -409,6 +409,27 @@ def test_trailing_ampersand_detected(repo, monkeypatch, capsys):
     assert block["permissionDecision"] == "ask"
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python a.py & python b.py",
+        "python x > log 2>&1 &\necho started",
+        "(python a.py &)",
+        "echo hi; python a.py &",
+    ],
+)
+def test_lone_ampersand_backgrounds_its_segment(command, repo, monkeypatch, capsys):
+    assert pre(command, monkeypatch, capsys)["permissionDecision"] == "ask"
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["python a.py && python b.py", "python x > log 2>&1", "python a.py 2>&1 | tee l"],
+)
+def test_and_and_redirect_are_not_background(command, repo, monkeypatch, capsys):
+    assert pre(command, monkeypatch, capsys) is None
+
+
 def test_compute_pilot_prefix_passes(repo, monkeypatch, capsys):
     assert pre("COMPUTE_PILOT=1 " + LAUNCH, monkeypatch, capsys) is None
 
