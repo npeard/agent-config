@@ -126,13 +126,82 @@ def test_docs_superpowers_only_branch_requires_nothing(repo):
     assert gate.missing(repo) == []
 
 
-def test_detached_head_and_no_default_pass(repo):
+def test_no_default_branch_passes(repo):
     commit(repo, "a.py")
     run_git(repo, "branch", "-m", "main", "trunk")
     assert gate.missing(repo) == []
-    run_git(repo, "branch", "-m", "trunk", "main")
+
+
+def test_detached_head_passes(repo):
+    commit(repo, "a.py")
     run_git(repo, "checkout", "-q", "--detach")
     assert gate.missing(repo) == []
+
+
+def test_records_are_scoped_per_branch(repo):
+    commit(repo, "a.py")
+    gate.record(repo, "code-review")
+    gate.record(repo, "simplify")
+    run_git(repo, "checkout", "-qb", "other", "main")
+    commit(repo, "b.py")
+    assert gate.missing(repo) == ["code-review", "simplify"]
+    gate.record(repo, "handoff")
+    run_git(repo, "checkout", "-q", "feature")
+    assert gate.missing(repo) == []
+
+
+def test_bare_code_review_alias_records(repo, monkeypatch, capsys):
+    hook(
+        {
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Skill",
+            "tool_input": {"skill": "code-review"},
+        },
+        repo,
+        monkeypatch,
+        capsys,
+    )
+    assert log_lines(repo)[0].split("\t")[1] == "code-review"
+
+
+def test_block_reason_has_escape_clause(repo, stop):
+    commit(repo, "a.py")
+    reason = stop()["reason"]
+    assert "say so in one line and stop" in reason
+
+
+def test_stop_active_with_complete_records_records_handoff(repo, stop):
+    commit(repo, "a.py")
+    assert stop()["decision"] == "block"
+    gate.record(repo, "code-review")
+    gate.record(repo, "simplify")
+    assert stop(stop_hook_active=True) is None
+    assert log_lines(repo)[-1].split("\t")[1] == "handoff"
+
+
+def test_new_commits_do_not_reblock_within_a_cycle(repo, stop):
+    commit(repo, "a.py")
+    assert stop()["decision"] == "block"
+    commit(repo, "b.py")
+    assert stop() is None
+
+
+def test_next_cycle_blocks_once_after_handoff(repo, stop):
+    commit(repo, "a.py")
+    assert stop()["decision"] == "block"
+    gate.record(repo, "code-review")
+    gate.record(repo, "simplify")
+    assert stop() is None
+    commit(repo, "b.py")
+    assert stop()["decision"] == "block"
+    commit(repo, "c.py")
+    assert stop() is None
+
+
+def test_no_handoff_appended_when_nothing_required(repo, stop):
+    commit(repo, "notes.md")
+    assert stop() is None
+    assert not (repo / ".git" / "review-gate.log").exists()
 
 
 def test_unknown_kind_exits_2(repo, monkeypatch):

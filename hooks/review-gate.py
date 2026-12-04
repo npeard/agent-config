@@ -15,7 +15,7 @@ hand-off rule rather than sha arithmetic is what makes that sufficient.
 Codex has no Skill tool, so there records come from `review-gate record <kind>`.
 
 Stop (main session only): when the branch is ahead of the default branch and
-records are missing, block once per (session, HEAD) and never when
+records are missing, block once per (session, branch, review cycle) and never when
 `stop_hook_active`, so a user who says "stop" is not trapped. Detached HEAD, no
 default branch, not a repo, or a diff of only docs/superpowers/ all pass.
 """
@@ -117,16 +117,18 @@ def record(cwd, kind):
         append(Path(git_dir), branch, kind, head)
 
 
-def since_handoff(git_dir, branch):
+def branch_kinds(git_dir, branch):
     try:
         lines = (git_dir / "review-gate.log").read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
+    parts = [line.split("\t") for line in lines]
+    return [kind for line_branch, kind, _ in parts if line_branch == branch]
+
+
+def since_handoff(kinds):
     after = []
-    for line in lines:
-        line_branch, kind, _ = line.split("\t")
-        if line_branch != branch:
-            continue
+    for kind in kinds:
         after = [] if kind == "handoff" else after + [kind]
     return after
 
@@ -136,7 +138,7 @@ def missing(cwd):
     if not state:
         return []
     branch, _, git_dir, changed = state
-    seen = since_handoff(git_dir, branch)
+    seen = since_handoff(branch_kinds(git_dir, branch))
     gaps = [k for k in required_kinds(changed) if k not in seen]
     # Simplify rewrites what code-review judged, so it must come after.
     reviews = [i for i, k in enumerate(seen) if k == "code-review"]
@@ -148,15 +150,23 @@ def missing(cwd):
 
 def stop(data, cwd):
     gaps = missing(cwd)
+    state = branch_state(cwd)
+    if not state:
+        return
+    branch, head, git_dir, changed = state
     if not gaps:
-        state = branch_state(cwd)
-        if state:
-            append(state[2], state[0], "handoff", state[1])
+        # Only a branch with requirements has a review cycle to close; logging
+        # a hand-off for every Stop on a docs-only branch would grow the log
+        # without bound.
+        if required_kinds(changed):
+            append(git_dir, branch, "handoff", head)
         return
     if data.get("stop_hook_active"):
         return
-    head = git(cwd, "rev-parse", "HEAD")
-    if hook_lib.claim_for("review-gate", data.get("session_id"), None, head):
+    # Keyed on the review cycle, not HEAD: each progress commit is a new HEAD,
+    # and blocking on every one trapped the orchestrator in a live session.
+    cycle = f"{branch}\0{branch_kinds(git_dir, branch).count('handoff')}"
+    if hook_lib.claim_for("review-gate", data.get("session_id"), None, cycle):
         print(
             json.dumps(
                 {
