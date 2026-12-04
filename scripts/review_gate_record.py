@@ -26,9 +26,10 @@ def append(git_dir, branch, kind, head):
 
 def record(cwd, kind):
     branch = git(cwd, "symbolic-ref", "--short", "HEAD")
-    git_dir = git(cwd, "rev-parse", "--absolute-git-dir")
-    head = git(cwd, "rev-parse", "HEAD")
-    if branch and git_dir and head:
+    # One call for both: it prints the git dir, then HEAD's sha.
+    dirs = git(cwd, "rev-parse", "--absolute-git-dir", "HEAD")
+    if branch and dirs:
+        git_dir, head = dirs.splitlines()
         append(Path(git_dir), branch, kind, head)
         return branch
     return None
