@@ -278,20 +278,45 @@ GATE = (
     "<git-dir>/compute-reviews/<HEAD sha>.md with lines `sha: <HEAD>`, "
     "`pilot_wall_s: <n>`, `projected_wall_s: <n>`, and `cheap_wins:` followed by "
     "`- ` items (applied, or why rejected). Point <git-dir>/compute-gate at that "
-    "file. Launch the pilot itself with a COMPUTE_PILOT=1 prefix. Skip only for "
+    "file (a relative path there resolves against <git-dir>, not the cwd; "
+    "an absolute path is safest). Launch the pilot itself with a COMPUTE_PILOT=1 prefix. Skip only for "
     "a job under about an hour."
 )
 PILOT = "COMPUTE_PILOT=1"
 REVIEW_LINES = (r"sha: (\S+)", r"pilot_wall_s: [\d.]+", r"projected_wall_s: [\d.]+")
 
 
+# A lone `&`: not `&&`, and not the `&` of `|&`, `;&` or `;;&`.
+LONE_AMP = re.compile(r"(?<![&|;])&(?!&)")
+
+
+def backgrounded_flags(segments, background):
+    """Per segment: whether it is in a list a lone `&` backgrounds.
+
+    `&` backgrounds the whole list since the previous `;`, newline or lone `&`,
+    so `python t.py | tee log &` and `python t.py && echo done &` detach the
+    runner even though the `&` ends a later segment. `echo x &` after a `;`
+    backgrounds only echo. Over-inclusive for `{ a; b; } &`, where only the
+    last statement is reached: the safe side for a gate.
+    """
+    flags = [background] * len(segments)
+    start = 0
+    for i, (_, separator) in enumerate(segments):
+        if LONE_AMP.search(separator):
+            flags[start : i + 1] = [True] * (i + 1 - start)
+            start = i + 1
+        elif ";" in separator or not separator:
+            start = i + 1
+    return flags
+
+
 def detached_launches(command, background=False):
     """`background` is the host's run_in_background flag, which applies to
     every segment: over-inclusive is the safe side for a gate. Otherwise only
-    a segment ended by a lone `&` is backgrounded, so no nohup is needed."""
-    for words, separator in hook_lib.shell_segments(command, hook_lib.tokenize):
-        # A lone `&`, glued to a closer or not (`&)`), but not `&&`.
-        backgrounded = background or "&" in separator.replace("&&", "")
+    a list ended by a lone `&` is backgrounded, so no nohup is needed."""
+    segments = hook_lib.shell_segments(command, hook_lib.tokenize)
+    flags = backgrounded_flags(segments, background)
+    for (words, _), backgrounded in zip(segments, flags):
         pilot = False
         while words and ASSIGNMENT.match(words[0]):
             pilot = pilot or words[0] == PILOT

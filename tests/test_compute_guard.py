@@ -435,6 +435,11 @@ def test_trailing_ampersand_detected(repo, monkeypatch, capsys):
         "python x > log 2>&1 &\necho started",
         "(python a.py &)",
         "echo hi; python a.py &",
+        "python t.py | tee log &",
+        "python t.py 2>&1 | tee log &",
+        "(python t.py) &",
+        "{ python t.py; } &",
+        "python t.py && echo done &",
     ],
 )
 def test_lone_ampersand_backgrounds_its_segment(command, repo, monkeypatch, capsys):
@@ -443,10 +448,21 @@ def test_lone_ampersand_backgrounds_its_segment(command, repo, monkeypatch, caps
 
 @pytest.mark.parametrize(
     "command",
-    ["python a.py && python b.py", "python x > log 2>&1", "python a.py 2>&1 | tee l"],
+    [
+        "python a.py && python b.py",
+        "python x > log 2>&1",
+        "python a.py 2>&1 | tee l",
+        "python t.py |& tee log",
+        "python a.py; echo x &",  # only the echo is backgrounded
+    ],
 )
 def test_and_and_redirect_are_not_background(command, repo, monkeypatch, capsys):
     assert pre(command, monkeypatch, capsys) is None
+
+
+def test_gate_message_says_where_a_relative_path_resolves(repo, monkeypatch, capsys):
+    reason = pre(LAUNCH, monkeypatch, capsys)["permissionDecisionReason"]
+    assert "resolves against <git-dir>" in reason
 
 
 def test_compute_pilot_prefix_passes(repo, monkeypatch, capsys):

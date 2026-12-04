@@ -65,11 +65,18 @@ def shell_segments(text: str, tokenizer) -> "list[tuple[list[str], str]]":
         if tokens is None:
             continue
         current = []
+        line_start = len(out)
         for token in tokens:
             # `token and` keeps an empty quoted argument a word: set("") is a
             # subset of anything.
             if token and set(token) <= SEPARATOR_CHARS:
-                out.append((current, token))
+                if not current and len(out) > line_start:
+                    # `) &` or `; }`: fold into the previous separator so the
+                    # `&` that backgrounds a group is not dropped with its
+                    # empty command.
+                    out[-1] = (out[-1][0], out[-1][1] + token)
+                else:
+                    out.append((current, token))
                 current = []
             else:
                 current.append(token)
