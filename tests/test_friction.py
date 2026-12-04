@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import ClassVar
 
@@ -929,3 +930,86 @@ class TestClassesCompletedFromTheUnclassifiedBucket:
             "Exit code 1 sed: x.py: No such file or directory",
         ):
             assert friction.BENIGN not in friction.classify(text), text
+
+
+def user_record(content: object, **extra: object) -> dict:
+    return {
+        "type": "user",
+        "sessionId": "s1",
+        "timestamp": "2026-12-01T10:00:00Z",
+        "message": {"role": "user", "content": content},
+        **extra,
+    }
+
+
+def write_session(root: Path, *records: dict) -> None:
+    project = root / "proj"
+    project.mkdir(exist_ok=True)
+    (project / "s1.jsonl").write_text("\n".join(json.dumps(r) for r in records))
+
+
+SINCE = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+class TestIterHuman:
+    def test_iter_human_excludes_tool_results_and_reminders(self, tmp_path: Path):
+        write_session(
+            tmp_path,
+            user_record("Why did you skip simplify?"),
+            user_record([{"type": "text", "text": "block text kept"}]),
+            user_record([{"type": "tool_result", "content": "stdout"}]),
+            user_record("<command-name>/clear</command-name>"),
+            user_record("<task-notification>done</task-notification>"),
+            user_record("<system-reminder>be nice</system-reminder>"),
+            user_record("sidechain turn", isSidechain=True),
+            user_record("meta turn", isMeta=True),
+            {"type": "assistant", "message": {"content": "assistant text"}},
+        )
+        assert [t for _, _, t in friction.iter_human(tmp_path, SINCE)] == [
+            "Why did you skip simplify?",
+            "block text kept",
+        ]
+
+    def test_iter_human_excludes_skill_bodies(self, tmp_path: Path):
+        write_session(
+            tmp_path,
+            user_record("Base directory for this skill: /x\n\nrun simplify"),
+            user_record("typed"),
+        )
+        assert [t for _, _, t in friction.iter_human(tmp_path, SINCE)] == ["typed"]
+
+    def test_iter_human_respects_window(self, tmp_path: Path):
+        write_session(tmp_path, user_record("old"))
+        late = datetime(2026, 12, 2, tzinfo=UTC)
+        assert list(friction.iter_human(tmp_path, late)) == []
+
+
+class TestHumanClasses:
+    # Quoted from the user's own corrections, one per class.
+    PHRASES: ClassVar[dict[str, str]] = {
+        "skipped-review": "Why did you skip code review and simplify?",
+        "compute-before-optimize": "Why did you choose such tiny batches?",
+        "premature-result": "unacceptable to present results that are not converged",
+        "prose-regression": "We seem to have dropped the RWA Hamiltonian intro",
+        "repeated-boilerplate": "go ahead and merge locally with no-ff",
+    }
+
+    def test_human_classes_match_observed_phrases(self):
+        for name, phrase in self.PHRASES.items():
+            assert name in friction.classify(phrase, friction.HUMAN_CLASSES)
+
+    def test_have_we_run_review_counts_as_skipped_review(self):
+        text = "Have we run code review and simplify on both open branches?"
+        assert "skipped-review" in friction.classify(text, friction.HUMAN_CLASSES)
+
+    def test_code_talk_about_round_trips_is_not_friction(self):
+        text = "avoid the round trip through the sparse matrix conversion?"
+        assert friction.classify(text, friction.HUMAN_CLASSES) == [
+            friction.UNCLASSIFIED
+        ]
+
+    def test_ordinary_request_matches_nothing(self):
+        text = "Please run the tests and summarize the failures"
+        assert friction.classify(text, friction.HUMAN_CLASSES) == [
+            friction.UNCLASSIFIED
+        ]
