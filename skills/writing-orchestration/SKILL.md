@@ -142,8 +142,8 @@ Whenever a user-read report is touched, a fresh subagent reads the whole
 compiled document, not the diff. It checks the arc from question to
 conclusion and lists anything the edit removed that a later section
 relies on; section edits otherwise break the narrative silently. Then
-`pixi run review-gate record narrative-review`. For results in a report,
-the results reviewer in `workflow-orchestration` step 6 also applies.
+`review-gate-record narrative-review`. For results in a report, the
+results reviewer in `workflow-orchestration` step 6 also applies.
 
 ## The four review axes
 

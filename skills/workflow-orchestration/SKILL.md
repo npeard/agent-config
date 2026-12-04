@@ -225,8 +225,8 @@ subagent you improvised as reviewer is not `code-review`. The
 branch until `code-review` and `simplify` are logged -- and, when a
 `.typ` or `.tex` file changed, `narrative-review` and `results-review`
 too -- since the last hand-off (once per review cycle); on Codex, which
-has no Skill tool, run `pixi run review-gate record <kind>` after each.
-Bounded work runs this step too.
+has no Skill tool, run `review-gate-record <kind>` after each. Bounded
+work runs this step too.
 
 1. `code-review` at high effort -- correctness bugs. Do not act on the
    output yet.
@@ -254,7 +254,7 @@ fresh subagent given only the results, the question and the run config
 -- not your analysis reasoning. It checks convergence, conservation and
 units, whether rankings are plausible against baselines, and which
 toggles were on. Fix its findings before presenting, then
-`pixi run review-gate record results-review`.
+`review-gate-record results-review`.
 
 **A fix that adds a subsystem re-enters at step 4, not step 6.** Read
 *where* the findings are: spread across the branch, the review is

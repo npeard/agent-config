@@ -22,6 +22,7 @@ HOOK = Path(__file__).resolve().parent.parent / "hooks" / "review-gate.py"
 _spec = importlib.util.spec_from_file_location("review_gate", HOOK)
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
+recorder = gate.recorder
 
 
 @pytest.fixture
@@ -204,11 +205,16 @@ def test_no_handoff_appended_when_nothing_required(repo, stop):
     assert not (repo / ".git" / "review-gate.log").exists()
 
 
-def test_unknown_kind_exits_2(repo, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["review-gate.py", "record", "bogus"])
+def test_unknown_kind_exits_2(repo):
     with pytest.raises(SystemExit) as exc:
-        gate.main()
+        recorder.main(["-C", str(repo), "bogus"])
     assert exc.value.code == 2
+
+
+def test_recorder_records_in_the_dir_given_by_C(repo, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # not a repo: only -C can find one
+    assert recorder.main(["-C", str(repo), "simplify"]) == 0
+    assert log_lines(repo)[0].split("\t")[:2] == ["feature", "simplify"]
 
 
 def test_stop_blocks_once_when_missing(repo, stop):

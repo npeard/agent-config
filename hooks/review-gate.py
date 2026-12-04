@@ -16,7 +16,7 @@ are required; the block reason printed to stdout is built from the fixed KINDS
 names, never from repository text. The log
 stores no sha comparison: the Skill call marks a review *starting*, and the
 hand-off rule rather than sha arithmetic is what makes that sufficient.
-Codex has no Skill tool, so there records come from `review-gate record <kind>`.
+Codex has no Skill tool, so there records come from `review-gate-record <kind>`.
 
 Stop (main session only): when the branch is ahead of the default branch and
 records are missing, block once per (session, branch, review cycle) and never when
@@ -24,14 +24,23 @@ records are missing, block once per (session, branch, review cycle) and never wh
 default branch, not a repo, or a diff of only docs/superpowers/ all pass.
 """
 
+import importlib.util
 import json
-import subprocess
 import sys
 from pathlib import Path
 
 import hook_lib
 
-KINDS = ("code-review", "simplify", "narrative-review", "results-review", "handoff")
+# By path, not import: the recorder is an exported script in ../scripts, and
+# only the hook's own directory is on sys.path.
+_spec = importlib.util.spec_from_file_location(
+    "review_gate_record",
+    Path(__file__).resolve().parent.parent / "scripts" / "review_gate_record.py",
+)
+recorder = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(recorder)
+git, append, record = recorder.git, recorder.append, recorder.record
+
 CODE_SUFFIXES = (
     ".py", ".jl", ".sh", ".js", ".ts", ".rs", ".c", ".cpp", ".toml", ".yaml", ".yml",
 )  # fmt: skip
@@ -54,22 +63,6 @@ BLOCK = (
     "not a hand-off for review (the user asked to pause, or you are asking a "
     "blocking question), say so in one line and stop."
 )
-
-
-def git(cwd, *args):
-    """Stripped stdout of a git command, or None on any failure."""
-    try:
-        result = subprocess.run(
-            ["git", *args],
-            cwd=cwd,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return result.stdout.strip()
 
 
 def default_branch(cwd):
@@ -106,19 +99,6 @@ def required_kinds(changed):
     if any(p.endswith(PROSE_SUFFIXES) for p in changed):
         kinds += ("narrative-review", "results-review")
     return kinds
-
-
-def append(git_dir, branch, kind, head):
-    with (git_dir / "review-gate.log").open("a", encoding="utf-8") as log:
-        log.write(f"{branch}\t{kind}\t{head}\n")
-
-
-def record(cwd, kind):
-    branch = git(cwd, "symbolic-ref", "--short", "HEAD")
-    git_dir = git(cwd, "rev-parse", "--absolute-git-dir")
-    head = git(cwd, "rev-parse", "HEAD")
-    if branch and git_dir and head:
-        append(Path(git_dir), branch, kind, head)
 
 
 def branch_kinds(git_dir, branch):
@@ -185,11 +165,6 @@ def stop(data, cwd):
 
 
 def main():
-    if len(sys.argv) > 1:
-        if len(sys.argv) != 3 or sys.argv[1] != "record" or sys.argv[2] not in KINDS:
-            sys.exit(2)
-        record(Path.cwd(), sys.argv[2])
-        return
     try:
         data = json.load(sys.stdin)
         cwd = data.get("cwd") or str(Path.cwd())

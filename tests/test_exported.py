@@ -148,6 +148,11 @@ def rho_branch(root: Path) -> list[str]:
 LISTENERS: list[socket.socket] = []
 
 
+def record_on_rho(root: Path) -> list[str]:
+    rho_branch(root)
+    return ["handoff"]
+
+
 def jupyter_listening(root: Path) -> list[str]:
     """A held-open local port, so the run reports it and launches no Lab."""
     sock = socket.socket()
@@ -178,6 +183,7 @@ CP1252_CASES = {
     ],
     "report-check": report_dir,
     "jupyter-mcp": jupyter_listening,
+    "review-gate-record": record_on_rho,
 }
 
 

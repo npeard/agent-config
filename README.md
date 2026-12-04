@@ -199,6 +199,8 @@ That installs the five gates above as commands, plus
 - `jupyter-mcp --port PORT --token TOKEN --timeout SECONDS --root DIR`
   -- starts JupyterLab and prints the `claude mcp add` command that
   connects Claude Code to it.
+- `review-gate-record [-C DIR] KIND` -- logs a review (or a hand-off)
+  for the review-gate hook where the host has no Skill tool to log it.
 
 Every command takes `--help`. Its name and options are the compatibility
 promise; anything else in `scripts/` may change between versions. To
