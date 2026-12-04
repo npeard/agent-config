@@ -245,6 +245,11 @@ class TestCodexSourceSelection:
         assert friction.main(["--source", "codex", "--all-time"]) == 0
         assert seen == ["codex"]
 
+    def test_human_with_codex_source_is_an_error(self):
+        with pytest.raises(SystemExit) as exit_info:
+            friction.main(["--human", "--source", "codex"])
+        assert exit_info.value.code == 2
+
     def test_cli_all_combines_sources(self, monkeypatch: pytest.MonkeyPatch):
         seen: list[str] = []
         monkeypatch.setattr(

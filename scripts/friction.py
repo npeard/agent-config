@@ -577,6 +577,9 @@ def main(argv: list[str]) -> int:
         "--all-time", action="store_true", help="ignore the recency window"
     )
     args = parser.parse_args(argv)
+    if args.human and args.source == "codex":
+        # Codex captures hold no typed messages, so this would silently read none.
+        parser.error("--human reads Claude transcripts; use --source claude or all")
     since = cutoff_date(None if args.all_time else args.since)
 
     claude_paths = (
