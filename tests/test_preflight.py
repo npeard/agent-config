@@ -819,7 +819,7 @@ class TestInterpreter:
         assert "clean working tree" not in capsys.readouterr().out
 
 
-class TestAuditOwed:
+class TestAuditNeeded:
     """Owed is computed from what the branch changed, so no state file exists
     to go stale or be forgotten."""
 
