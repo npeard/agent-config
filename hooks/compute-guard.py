@@ -325,7 +325,10 @@ def review_complete(path, head):
         return False
     for i, line in enumerate(lines):
         if line.strip() == "cheap_wins:":
-            return any(item.startswith("- ") for item in lines[i + 1 :])
+            # Only the list directly under the key: a `- ` bullet in a later
+            # section is not a cheap-win item.
+            first = next((x.strip() for x in lines[i + 1 :] if x.strip()), "")
+            return first.startswith("- ")
     return False
 
 
@@ -347,10 +350,11 @@ def gate_recorded(cwd):
         return True
     git_dir, head = out
     try:
-        path = (Path(git_dir) / "compute-gate").read_text(encoding="utf-8").strip()
+        named = (Path(git_dir) / "compute-gate").read_text(encoding="utf-8").strip()
     except OSError:
         return False
-    return review_complete(path, head)
+    # Relative to the git dir, not the hook's cwd; an absolute path wins.
+    return review_complete(Path(git_dir) / named, head)
 
 
 def pre(command, in_subagent, cwd, background=False):

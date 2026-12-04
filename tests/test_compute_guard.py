@@ -386,6 +386,25 @@ def test_gate_without_cheap_wins_items_asks(repo, monkeypatch, capsys):
     assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
 
 
+def test_gate_path_relative_to_the_git_dir_passes(repo, monkeypatch, capsys):
+    record_gate(repo)
+    gate = repo / ".git" / "compute-gate"
+    gate.write_text("compute-reviews/" + Path(gate.read_text().strip()).name)
+    monkeypatch.chdir(repo / ".git" / "compute-reviews")  # not where it resolves
+    assert pre(LAUNCH, monkeypatch, capsys) is None
+
+
+def test_indented_cheap_wins_items_count(repo, monkeypatch, capsys):
+    record_gate(repo, body=REVIEW_BODY.replace("\n- ", "\n\n  - "))
+    assert pre(LAUNCH, monkeypatch, capsys) is None
+
+
+def test_bullet_in_a_later_section_is_not_a_cheap_win(repo, monkeypatch, capsys):
+    body = "pilot_wall_s: 1\nprojected_wall_s: 2\ncheap_wins:\nnone\n\n- a note\n"
+    record_gate(repo, body=body)
+    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
+
+
 def test_bare_sha_gate_file_asks(repo, monkeypatch, capsys):
     (repo / ".git" / "compute-gate").write_text(
         git_out(repo, "rev-parse", "HEAD"), encoding="utf-8"
