@@ -328,14 +328,22 @@ def test_dirty_worktree_at_the_handed_off_head_blocks_once(repo, stop):
     assert stop() is None
 
 
-def test_untracked_scratch_does_not_dirty_the_worktree(repo, stop):
+def test_dirty_but_unchanged_since_handoff_passes(repo, stop):
+    commit(repo, "a.py")
+    (repo / "a.py").write_text("edited before review")
+    gate.record(repo, "code-review")
+    gate.record(repo, "simplify")
+    assert stop() is None  # hand-off logged with the dirty state
+    # The cycle now has no reviews, so only the fingerprint match passes.
+    assert stop() is None
+
+
+def test_untracked_file_does_not_block_after_handoff(repo, stop):
     commit(repo, "a.py")
     gate.record(repo, "code-review")
     gate.record(repo, "simplify")
     assert stop() is None
-    scratch = repo / "docs" / "superpowers"
-    scratch.mkdir(parents=True)
-    (scratch / "plan.md").write_text("x")
+    (repo / "notes.txt").write_text("x")
     assert stop() is None
 
 

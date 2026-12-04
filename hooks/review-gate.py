@@ -8,8 +8,9 @@ before code-review and simplify ran, drawing four user complaints. The rule was 
 workflow-orchestration and was skipped or replaced by a weaker review.
 
 `<git-dir>/review-gate.log` is append-only, one `<branch>\\t<kind>\\t<sha>` line
-per event. `missing()` reads only the lines after the branch's last `handoff`,
-so a review before an earlier hand-off never covers later commits.
+per event; a `handoff` line carries `<sha>:<tracked-diff fingerprint>`.
+`missing()` reads only the lines after the branch's last `handoff`, so a
+review before an earlier hand-off never covers later commits.
 
 Trust boundary: git output (branch names, paths) only selects which kinds
 are required; the block reason printed to stdout is built from the fixed KINDS
@@ -24,6 +25,7 @@ records are missing, block once per (session, branch, review cycle) and never wh
 default branch, not a repo, or a diff of only docs/superpowers/ all pass.
 """
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -102,12 +104,11 @@ def branch_state(cwd):
     return branch, head, Path(git_dir), changed
 
 
-def clean_worktree(cwd):
-    """No tracked changes and no untracked files outside the scratch dir."""
-    status = git(cwd, "status", "--porcelain", "--untracked-files=all") or ""
-    return not [
-        line for line in status.splitlines() if not line.startswith(f"?? {SCRATCH}")
-    ]
+def fingerprint(cwd):
+    """Hash of the tracked changes against HEAD. Untracked files are not seen:
+    a new file alone does not re-demand the reviews."""
+    diff = git(cwd, "diff", "HEAD", "--binary", "--", ".", f":!{SCRATCH}") or ""
+    return hashlib.sha256(diff.encode()).hexdigest()
 
 
 def required_kinds(changed):
@@ -171,17 +172,17 @@ def stop(data, cwd):
         # a hand-off for every Stop on a docs-only branch would grow the log
         # without bound.
         if required_kinds(changed):
-            append(git_dir, branch, "handoff", head)
+            append(git_dir, branch, "handoff", f"{head}:{fingerprint(cwd)}")
         return
     if data.get("stop_hook_active"):
         return
     handoffs = [
         sha for kind, sha in branch_events(git_dir, branch) if kind == "handoff"
     ]
-    if handoffs and handoffs[-1] == head and clean_worktree(cwd):
-        # Nothing changed since the hand-off, so there is nothing new to
-        # review: a follow-up Stop must not demand the reviews again. Edits
-        # since the hand-off, though uncommitted, are new work.
+    if handoffs and handoffs[-1] == f"{head}:{fingerprint(cwd)}":
+        # Same commit and same tracked diff as at the hand-off: nothing new to
+        # review, so a follow-up Stop must not demand the reviews again. An
+        # uncommitted edit since then changes the fingerprint and is new work.
         return
     # Keyed on the review cycle, not HEAD: each progress commit is a new HEAD,
     # and blocking on every one trapped the orchestrator in a live session.
