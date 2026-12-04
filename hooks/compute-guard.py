@@ -18,15 +18,16 @@ PreToolUse: a benchmark/timing command while the 1-minute load average exceeds
 half the cores asks the user, showing the busiest processes, because timings
 taken on a loaded machine are meaningless and the user may want to defer.
 
-PreToolUse: a detached launch (`nohup`/`setsid` before an interpreter or task
-runner, not pytest) asks unless the repo's git dir holds `compute-gate` naming
-the current HEAD. A doqs session launched three batches (~25 h) after only a
+PreToolUse: a detached launch (`nohup`/`setsid`, `run_in_background`, or a
+trailing `&`, before an interpreter or task runner, not pytest) asks unless the
+repo's git dir holds `compute-gate` pointing at a complete review file for the
+current HEAD (see GATE). A `COMPUTE_PILOT=1` prefix exempts the pilot itself. A doqs session launched three batches (~25 h) after only a
 per-task diff review and a profile; the whole-branch code-review and simplify,
 run after all compute, found a wrong gain ratio, no stall exit and a redundant
 hot loop, forcing a re-run. The rule was read, but a weaker review stood in for
 it, and nothing tied a launch to the gate. Keying on HEAD re-gates a new batch
-after any commit. Known false negatives: `run_in_background` and `&` without
-nohup, a launcher script, and a marker written without doing the review.
+after any commit. Known false negatives: a launcher script, and a review file
+written without doing the review.
 
 PostToolUse: a test run that took over SLOW_TEST_SECONDS gets a note, using the
 `duration_ms` the host supplies (so no start time is stored).
@@ -268,32 +269,66 @@ def load_report():
 
 DETACHERS = frozenset({"nohup", "setsid"})
 GATE = (
-    "Detached long-job launch with no compute gate recorded for this HEAD. "
-    "workflow-orchestration step 5: run code-review at high effort (filtered "
-    "through superpowers:receiving-code-review) and simplify, with an "
-    "efficiency emphasis, over every module the job imports -- a per-task diff "
-    "review or a profile does not substitute -- then profile one unit at "
-    "production size, then record it: "
-    'git rev-parse HEAD > "$(git rev-parse --git-dir)/compute-gate". '
-    "Skip only for a job under about an hour."
+    "Detached long-job launch with no compute review recorded for this HEAD. "
+    "workflow-orchestration step 5: profile one unit at production size, have a "
+    "fresh subagent (not you) review the imported modules plus that profile for "
+    "cheap speedups, and write its review to "
+    "<git-dir>/compute-reviews/<HEAD sha>.md with lines `sha: <HEAD>`, "
+    "`pilot_wall_s: <n>`, `projected_wall_s: <n>`, and `cheap_wins:` followed by "
+    "`- ` items (applied, or why rejected). Point <git-dir>/compute-gate at that "
+    "file. Launch the pilot itself with a COMPUTE_PILOT=1 prefix. Skip only for "
+    "a job under about an hour."
 )
+PILOT = "COMPUTE_PILOT=1"
+REVIEW_LINES = (r"sha: (\S+)", r"pilot_wall_s: [\d.]+", r"projected_wall_s: [\d.]+")
 
 
-def detached_launches(command):
+def detached_launches(command, background=False):
+    """`background` is the host's run_in_background flag; a trailing lone `&`
+    counts the same, and then no nohup is needed."""
+    stripped = command.rstrip()
+    background = background or (stripped.endswith("&") and not stripped.endswith("&&"))
     for words in hook_lib.shell_commands(command, hook_lib.tokenize):
+        pilot = False
         while words and ASSIGNMENT.match(words[0]):
+            pilot = pilot or words[0] == PILOT
             words = words[1:]
-        if not words or base(words[0]) not in DETACHERS:
+        if pilot:
             continue
-        inner, _ = unwrap(words)
+        if not words:
+            continue
+        if base(words[0]) in DETACHERS:
+            inner, _ = unwrap(words)
+        elif background:
+            inner = words
+        else:
+            continue
         if inner and RUNNERS.fullmatch(base(inner[0])) and not is_pytest(inner):
             return True
     return False
 
 
+def review_complete(path, head):
+    """Whether the review file carries every required line for HEAD."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    found = [
+        next((m for line in lines if (m := re.fullmatch(pat, line.strip()))), None)
+        for pat in REVIEW_LINES
+    ]
+    if not all(found) or found[0].group(1) != head:
+        return False
+    for i, line in enumerate(lines):
+        if line.strip() == "cheap_wins:":
+            return any(item.startswith("- ") for item in lines[i + 1 :])
+    return False
+
+
 def gate_recorded(cwd):
-    """Whether `compute-gate` in cwd's git dir names the current HEAD; True
-    outside a repo, where there is nothing to key on."""
+    """Whether `compute-gate` in cwd's git dir names a complete review of the
+    current HEAD; True outside a repo, where there is nothing to key on."""
     import subprocess
 
     try:
@@ -309,15 +344,14 @@ def gate_recorded(cwd):
         return True
     git_dir, head = out
     try:
-        return (Path(git_dir) / "compute-gate").read_text(
-            encoding="utf-8"
-        ).strip() == head
+        path = (Path(git_dir) / "compute-gate").read_text(encoding="utf-8").strip()
     except OSError:
         return False
+    return review_complete(path, head)
 
 
-def pre(command, in_subagent, cwd):
-    if detached_launches(command) and not gate_recorded(cwd):
+def pre(command, in_subagent, cwd, background=False):
+    if detached_launches(command, background) and not gate_recorded(cwd):
         if in_subagent:
             hook_lib.deny(GATE + " Report back to the orchestrator.")
         else:
@@ -379,7 +413,12 @@ def main():
             return
         command = data["tool_input"]["command"]
         if data["hook_event_name"] == "PreToolUse":
-            pre(command, bool(data.get("agent_id")), data.get("cwd") or os.getcwd())
+            pre(
+                command,
+                bool(data.get("agent_id")),
+                data.get("cwd") or os.getcwd(),
+                data["tool_input"].get("run_in_background") is True,
+            )
         elif data["hook_event_name"] == "PostToolUse":
             post(command, data["duration_ms"])
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):

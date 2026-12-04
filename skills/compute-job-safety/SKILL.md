@@ -27,8 +27,9 @@ until that is resolved.
   truncates, appends, checkpoints, or writes a temporary file before
   publishing a result.
 - For a job expected to run over about an hour, pass the compute gate in
-  `workflow-orchestration` step 5 first (review, simplify, profile at
-  production size), and do not edit the code it imports while it runs.
+  `workflow-orchestration` step 5 first (profile at production size,
+  then a fresh-subagent review file), and do not edit the code it
+  imports while it runs.
 
 ## Long jobs: launch detached and return
 
