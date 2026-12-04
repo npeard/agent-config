@@ -33,6 +33,13 @@ def repo(git_repo):
     return git_repo
 
 
+def missing(cwd):
+    state = gate.branch_state(cwd)
+    if not state:
+        return []
+    return gate.missing(state, gate.branch_events(state[2], state[0]))
+
+
 def commit(repo, name):
     (repo / name).parent.mkdir(parents=True, exist_ok=True)
     (repo / name).write_text(name)
@@ -87,14 +94,14 @@ def test_missing_none_when_both_recorded_in_order(repo):
     commit(repo, "a.py")
     gate.record(repo, "code-review")
     gate.record(repo, "simplify")
-    assert gate.missing(repo) == []
+    assert missing(repo) == []
 
 
 def test_missing_simplify_before_code_review_counts_as_missing(repo):
     commit(repo, "a.py")
     gate.record(repo, "simplify")
     gate.record(repo, "code-review")
-    assert gate.missing(repo) == ["simplify"]
+    assert missing(repo) == ["simplify"]
 
 
 def test_records_before_last_handoff_do_not_count(repo):
@@ -102,7 +109,7 @@ def test_records_before_last_handoff_do_not_count(repo):
     gate.record(repo, "code-review")
     gate.record(repo, "simplify")
     gate.record(repo, "handoff")
-    assert gate.missing(repo) == ["code-review", "simplify"]
+    assert missing(repo) == ["code-review", "simplify"]
 
 
 def test_skill_post_hook_records_code_review(repo, monkeypatch, capsys):
@@ -121,24 +128,24 @@ def test_skill_post_hook_records_code_review(repo, monkeypatch, capsys):
 
 
 def test_not_a_repo_missing_empty(tmp_path):
-    assert gate.missing(tmp_path) == []
+    assert missing(tmp_path) == []
 
 
 def test_docs_superpowers_only_branch_requires_nothing(repo):
     commit(repo, "docs/superpowers/plan.py")
-    assert gate.missing(repo) == []
+    assert missing(repo) == []
 
 
 def test_no_default_branch_passes(repo):
     commit(repo, "a.py")
     run_git(repo, "branch", "-m", "main", "trunk")
-    assert gate.missing(repo) == []
+    assert missing(repo) == []
 
 
 def test_detached_head_passes(repo):
     commit(repo, "a.py")
     run_git(repo, "checkout", "-q", "--detach")
-    assert gate.missing(repo) == []
+    assert missing(repo) == []
 
 
 def test_records_are_scoped_per_branch(repo):
@@ -147,10 +154,10 @@ def test_records_are_scoped_per_branch(repo):
     gate.record(repo, "simplify")
     run_git(repo, "checkout", "-qb", "other", "main")
     commit(repo, "b.py")
-    assert gate.missing(repo) == ["code-review", "simplify"]
+    assert missing(repo) == ["code-review", "simplify"]
     gate.record(repo, "handoff")
     run_git(repo, "checkout", "-q", "feature")
-    assert gate.missing(repo) == []
+    assert missing(repo) == []
 
 
 def test_bare_code_review_alias_records(repo, monkeypatch, capsys):
@@ -273,7 +280,7 @@ def test_malformed_log_line_does_not_disable_the_gate(repo):
     commit(repo, "a.py")
     log = repo / ".git" / "review-gate.log"
     log.write_text("garbage\nfeature\tcode-review\n")
-    assert gate.missing(repo) == ["code-review", "simplify"]
+    assert missing(repo) == ["code-review", "simplify"]
 
 
 def skill_call(repo, monkeypatch, capsys, skill, **tool_input):

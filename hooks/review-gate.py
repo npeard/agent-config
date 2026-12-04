@@ -65,17 +65,20 @@ CODE_SUFFIXES = (
 PROSE_SUFFIXES = (".typ", ".tex")
 LOW_EFFORT = ("low", "medium")
 SCRATCH = ":(top,exclude)docs/superpowers/"
-SKILL_KINDS = {
-    "code-review": "code-review",
-    "code-review:code-review": "code-review",
-    "simplify": "simplify",
-}
-PRODUCED_BY = {
-    "code-review": "code-review skill at high effort",
-    "simplify": "simplify skill (after code-review)",
-    "narrative-review": "narrative reviewer per writing-orchestration",
-    "results-review": "results reviewer per writing-orchestration",
-}
+CODE_REVIEWS = ("code-review", "simplify")
+PROSE_REVIEWS = ("narrative-review", "results-review")
+PRODUCED_BY = dict(
+    zip(
+        (*CODE_REVIEWS, *PROSE_REVIEWS),
+        (
+            "code-review skill at high effort",
+            "simplify skill (after code-review)",
+            "narrative reviewer per writing-orchestration",
+            "results reviewer per writing-orchestration",
+        ),
+        strict=True,
+    )
+)
 BLOCK = (
     "Hand-off with no independent review recorded since the last hand-off. "
     "Missing: {missing}. Run {producers}, then stop again. If this turn is "
@@ -90,12 +93,10 @@ def branch_state(cwd):
     git_dir = git(cwd, "rev-parse", "--absolute-git-dir")
     branch = git(cwd, "symbolic-ref", "--short", "HEAD")
     head = git(cwd, "rev-parse", "HEAD")
+    # On the default branch the merge base is HEAD, so nothing has changed
+    # and no review is required: no separate default-branch comparison.
     changed = gitutil.branch_changed_files(cwd, (SCRATCH,))
-    if not (git_dir and branch and head) or branch == gitutil.default_branch(
-        cwd, gitutil.LOCAL_DEFAULTS
-    ):
-        return None
-    if changed is None:
+    if not (git_dir and branch and head) or changed is None:
         return None
     return branch, head, Path(git_dir), changed
 
@@ -110,9 +111,9 @@ def fingerprint(cwd):
 def required_kinds(changed):
     kinds = ()
     if any(p.endswith(CODE_SUFFIXES) for p in changed):
-        kinds += ("code-review", "simplify")
+        kinds += CODE_REVIEWS
     if any(p.endswith(PROSE_SUFFIXES) for p in changed):
-        kinds += ("narrative-review", "results-review")
+        kinds += PROSE_REVIEWS
     return kinds
 
 
@@ -131,38 +132,33 @@ def branch_events(git_dir, branch):
     ]
 
 
-def branch_kinds(git_dir, branch):
-    return [kind for kind, _ in branch_events(git_dir, branch)]
+def since_handoff(events):
+    """{kind: position of its last record} after the branch's last hand-off."""
+    last = {}
+    for position, (kind, _) in enumerate(events):
+        if kind == "handoff":
+            last = {}
+        else:
+            last[kind] = position
+    return last
 
 
-def since_handoff(kinds):
-    after = []
-    for kind in kinds:
-        after = [] if kind == "handoff" else after + [kind]
-    return after
-
-
-def missing(cwd):
-    state = branch_state(cwd)
-    if not state:
-        return []
-    branch, _, git_dir, changed = state
-    seen = since_handoff(branch_kinds(git_dir, branch))
-    gaps = [k for k in required_kinds(changed) if k not in seen]
+def missing(state, events):
+    last = since_handoff(events)
+    gaps = [k for k in required_kinds(state[3]) if k not in last]
     # Simplify rewrites what code-review judged, so it must come after.
-    reviews = [i for i, k in enumerate(seen) if k == "code-review"]
-    simplifies = [i for i, k in enumerate(seen) if k == "simplify"]
-    if reviews and simplifies and simplifies[-1] < reviews[-1]:
+    if last.get("simplify", len(events)) < last.get("code-review", -1):
         gaps.append("simplify")
     return gaps
 
 
 def stop(data, cwd):
-    gaps = missing(cwd)
     state = branch_state(cwd)
     if not state:
         return
     branch, head, git_dir, changed = state
+    events = branch_events(git_dir, branch)
+    gaps = missing(state, events)
     if not gaps:
         # Only a branch with requirements has a review cycle to close; logging
         # a hand-off for every Stop on a docs-only branch would grow the log
@@ -172,9 +168,7 @@ def stop(data, cwd):
         return
     if data.get("stop_hook_active"):
         return
-    handoffs = [
-        sha for kind, sha in branch_events(git_dir, branch) if kind == "handoff"
-    ]
+    handoffs = [sha for kind, sha in events if kind == "handoff"]
     if handoffs and handoffs[-1] == f"{head}:{fingerprint(cwd)}":
         # Same commit and same tracked diff as at the hand-off: nothing new to
         # review, so a follow-up Stop must not demand the reviews again. An
@@ -182,7 +176,7 @@ def stop(data, cwd):
         return
     # Keyed on the review cycle, not HEAD: each progress commit is a new HEAD,
     # and blocking on every one trapped the orchestrator in a live session.
-    cycle = f"{branch}\0{branch_kinds(git_dir, branch).count('handoff')}"
+    cycle = f"{branch}\0{len(handoffs)}"
     if hook_lib.claim_for("review-gate", data.get("session_id"), None, cycle):
         print(
             json.dumps(
@@ -211,18 +205,27 @@ def high_effort(args):
 
 def main():
     try:
+        data = json.load(sys.stdin)
+        cwd = data.get("cwd") or str(Path.cwd())
+        event = data["hook_event_name"]
+        if event == "PostToolUse":
+            tool_input = data["tool_input"]
+            kind = tool_input["skill"].removeprefix("code-review:")
+            if kind not in CODE_REVIEWS or (
+                kind == "code-review" and not high_effort(tool_input.get("args"))
+            ):
+                return
+        elif event != "Stop" or data.get("agent_id"):
+            return
+        # After the cheap filters: most Skill calls are not reviews, and
+        # loading execs two scripts.
         try:
             load_recorder()
         except Exception:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
             return
-        data = json.load(sys.stdin)
-        cwd = data.get("cwd") or str(Path.cwd())
-        if data["hook_event_name"] == "PostToolUse":
-            tool_input = data["tool_input"]
-            kind = SKILL_KINDS.get(tool_input["skill"])
-            if kind and (kind != "code-review" or high_effort(tool_input.get("args"))):
-                record(cwd, kind)
-        elif data["hook_event_name"] == "Stop" and not data.get("agent_id"):
+        if event == "PostToolUse":
+            record(cwd, kind)
+        else:
             stop(data, cwd)
     except (ValueError, KeyError, TypeError, AttributeError, OSError):
         # Fail open: a hook that tracebacks is noisier than one that declines.
