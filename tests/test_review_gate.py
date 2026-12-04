@@ -255,3 +255,59 @@ def test_follow_up_after_handoff_blocks_again(repo, stop):
 def test_subagent_stop_passes(repo, stop):
     commit(repo, "a.py")
     assert stop(agent_id="a1") is None
+
+
+def test_stop_after_handoff_at_same_head_passes(repo, stop):
+    commit(repo, "a.py")
+    gate.record(repo, "code-review")
+    gate.record(repo, "simplify")
+    assert stop() is None
+    assert stop() is None  # nothing changed since the hand-off
+    commit(repo, "b.py")
+    assert stop()["decision"] == "block"
+
+
+def test_malformed_log_line_does_not_disable_the_gate(repo):
+    commit(repo, "a.py")
+    log = repo / ".git" / "review-gate.log"
+    log.write_text("garbage\nfeature\tcode-review\n")
+    assert gate.missing(repo) == ["code-review", "simplify"]
+
+
+def skill_call(repo, monkeypatch, capsys, skill, **tool_input):
+    hook(
+        {
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Skill",
+            "tool_input": {"skill": skill, **tool_input},
+        },
+        repo,
+        monkeypatch,
+        capsys,
+    )
+
+
+@pytest.mark.parametrize(
+    ("tool_input", "recorded"),
+    [
+        ({"args": "low"}, False),
+        ({"args": "medium src/"}, False),
+        ({"args": "high"}, True),
+        ({"args": "xhigh 12"}, True),
+        ({"args": "max"}, True),
+        ({"args": "ultra"}, True),
+        ({"args": ""}, True),
+        ({}, True),
+    ],
+)
+def test_code_review_records_only_at_high_effort(
+    repo, monkeypatch, capsys, tool_input, recorded
+):
+    skill_call(repo, monkeypatch, capsys, "code-review:code-review", **tool_input)
+    log = repo / ".git" / "review-gate.log"
+    assert log.exists() == recorded
+
+
+def test_simplify_records_whatever_its_args(repo, monkeypatch, capsys):
+    skill_call(repo, monkeypatch, capsys, "simplify", args="low")
+    assert log_lines(repo)[0].split("\t")[1] == "simplify"

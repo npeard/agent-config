@@ -45,6 +45,7 @@ CODE_SUFFIXES = (
     ".py", ".jl", ".sh", ".js", ".ts", ".rs", ".c", ".cpp", ".toml", ".yaml", ".yml",
 )  # fmt: skip
 PROSE_SUFFIXES = (".typ", ".tex")
+HIGH_EFFORT = ("high", "xhigh", "max", "ultra")
 SCRATCH = "docs/superpowers/"
 SKILL_KINDS = {
     "code-review": "code-review",
@@ -101,13 +102,23 @@ def required_kinds(changed):
     return kinds
 
 
-def branch_kinds(git_dir, branch):
+def branch_events(git_dir, branch):
+    """(kind, sha) per log line of `branch`; a malformed line is skipped, since
+    one bad line must not hide every record after it."""
     try:
         lines = (git_dir / "review-gate.log").read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
     parts = [line.split("\t") for line in lines]
-    return [kind for line_branch, kind, _ in parts if line_branch == branch]
+    return [
+        (kind, sha)
+        for line_branch, kind, sha in (p for p in parts if len(p) == 3)
+        if line_branch == branch
+    ]
+
+
+def branch_kinds(git_dir, branch):
+    return [kind for kind, _ in branch_events(git_dir, branch)]
 
 
 def since_handoff(kinds):
@@ -147,6 +158,13 @@ def stop(data, cwd):
         return
     if data.get("stop_hook_active"):
         return
+    handoffs = [
+        sha for kind, sha in branch_events(git_dir, branch) if kind == "handoff"
+    ]
+    if handoffs and handoffs[-1] == head:
+        # Nothing changed since the hand-off, so there is nothing new to
+        # review: a follow-up Stop must not demand the reviews again.
+        return
     # Keyed on the review cycle, not HEAD: each progress commit is a new HEAD,
     # and blocking on every one trapped the orchestrator in a live session.
     cycle = f"{branch}\0{branch_kinds(git_dir, branch).count('handoff')}"
@@ -164,13 +182,26 @@ def stop(data, cwd):
         )
 
 
+def high_effort(args):
+    """Whether a code-review call's args put it at high effort or above.
+
+    The effort level is the first word of args. Empty or absent args mean the
+    level is unknown (the skill reuses the user's last one), so they count:
+    the hook cannot see that level, and refusing them would block every
+    default invocation.
+    """
+    words = (args or "").split()
+    return not words or words[0].lower() in HIGH_EFFORT
+
+
 def main():
     try:
         data = json.load(sys.stdin)
         cwd = data.get("cwd") or str(Path.cwd())
         if data["hook_event_name"] == "PostToolUse":
-            kind = SKILL_KINDS.get(data["tool_input"]["skill"])
-            if kind:
+            tool_input = data["tool_input"]
+            kind = SKILL_KINDS.get(tool_input["skill"])
+            if kind and (kind != "code-review" or high_effort(tool_input.get("args"))):
                 record(cwd, kind)
         elif data["hook_event_name"] == "Stop" and not data.get("agent_id"):
             stop(data, cwd)
