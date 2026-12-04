@@ -28,6 +28,9 @@ import sys
 
 import gitutil
 
+# A report script run by hand: allow a slow remote but not a hung one.
+GIT_SECONDS = 20
+
 # Scientific notation matters: without it `abs=1e-9 -> abs=1e-3` parses as
 # 9 -> 3 and reads as a tightening, silently missing a tolerance relaxed
 # by six orders of magnitude.
@@ -191,7 +194,10 @@ def default_branch() -> str:
     silently forever -- itself the "gate nobody can see fail" failure it
     exists to report.
     """
-    return gitutil.default_branch(None, (*gitutil.LOCAL_DEFAULTS, "trunk")) or "main"
+    return (
+        gitutil.default_branch(None, (*gitutil.LOCAL_DEFAULTS, "trunk"), GIT_SECONDS)
+        or "main"
+    )
 
 
 def main(argv: list[str]) -> int:
@@ -207,7 +213,7 @@ def main(argv: list[str]) -> int:
         diff = sys.stdin.read()
     else:
         base = args.base or default_branch()
-        diff = gitutil.git(None, "diff", f"{base}...HEAD")
+        diff = gitutil.git(None, "diff", f"{base}...HEAD", timeout=GIT_SECONDS)
         if diff is None:
             # stderr, and a failure under --strict: a caller that asked for a
             # gate got no answer, and reporting "no loosenings" would be a

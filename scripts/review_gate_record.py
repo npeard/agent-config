@@ -17,6 +17,8 @@ from gitutil import git
 
 KINDS = ("code-review", "simplify", "narrative-review", "results-review", "handoff")
 LOG_NAME = "review-gate.log"
+# A hook runs on every Stop, so a hung git must not stall it.
+GIT_SECONDS = 5
 
 
 def append(git_dir, branch, kind, head):
@@ -25,9 +27,9 @@ def append(git_dir, branch, kind, head):
 
 
 def record(cwd, kind):
-    branch = git(cwd, "symbolic-ref", "--short", "HEAD")
+    branch = git(cwd, "symbolic-ref", "--short", "HEAD", timeout=GIT_SECONDS)
     # One call for both: it prints the git dir, then HEAD's sha.
-    dirs = git(cwd, "rev-parse", "--absolute-git-dir", "HEAD")
+    dirs = git(cwd, "rev-parse", "--absolute-git-dir", "HEAD", timeout=GIT_SECONDS)
     if branch and dirs:
         git_dir, head = dirs.splitlines()
         append(Path(git_dir), branch, kind, head)

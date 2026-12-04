@@ -1273,7 +1273,9 @@ class TestRunsAloneWithoutItsSiblings:
         assert "FileNotFoundError" not in result.stderr
         assert result.returncode == 0
         # It ran the checks that do not need the sibling.
-        assert "git repository" in result.stdout
+        assert "[ok" in next(
+            line for line in result.stdout.splitlines() if "git repository" in line
+        )
 
     def test_the_checks_that_need_the_sibling_skip_silently(self, tmp_path: Path):
         """The idiom this file already uses for every other optional sibling:

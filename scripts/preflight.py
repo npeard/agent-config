@@ -110,8 +110,10 @@ EXTENSION_STANDARD = (
 )
 
 OK, WARN, FAIL = "ok", "warn", "fail"
-# Every git call preflight makes; the SessionStart hook allows far less.
-GIT_SECONDS = gitutil.GIT_SECONDS if gitutil else 20
+# Every git call preflight makes, on both paths; the SessionStart hook allows
+# far less. --check-updates runs one ls-remote per configured repo, and on a
+# captive portal those block indefinitely, so every call carries a deadline.
+GIT_SECONDS = 20
 
 
 class Report:
@@ -137,8 +139,26 @@ class Report:
 
 
 def git(*args: str) -> str | None:
-    """gitutil.git in the process cwd; None too when gitutil was not copied along."""
-    return gitutil.git(None, *args) if gitutil else None
+    """Stripped stdout of git in the process cwd, or None on any failure.
+
+    gitutil.git when it was copied along. Otherwise the same call inlined,
+    since this file must run alone and every check below is a git check.
+    """
+    if gitutil:
+        return gitutil.git(None, *args, timeout=GIT_SECONDS)
+    try:
+        out = subprocess.run(
+            ["git", *args],
+            capture_output=True,
+            # git emits UTF-8; the locale codepage cannot decode a branch name.
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+            timeout=GIT_SECONDS,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return None
+    return out.stdout.strip()
 
 
 def check_repo(report: Report) -> bool:
@@ -154,7 +174,9 @@ def check_branch(report: Report) -> None:
     # "main" when no remote or local branch names the default: the report
     # then warns rather than going silent.
     target = (
-        gitutil.default_branch(None, gitutil.LOCAL_DEFAULTS) if gitutil else None
+        gitutil.default_branch(None, gitutil.LOCAL_DEFAULTS, GIT_SECONDS)
+        if gitutil
+        else None
     ) or "main"
     if current == target:
         report.add(OK, "on default branch", current)
@@ -856,7 +878,7 @@ def check_audit_needed(report: Report, root: Path) -> None:
     """
     if not (Path(__file__).resolve().parent / "audit_assets.py").is_file():
         return
-    changed = gitutil.branch_changed_files(root, ()) if gitutil else None
+    changed = gitutil.branch_changed_files(root, (), GIT_SECONDS) if gitutil else None
     assets = [
         line
         for line in changed or ()
