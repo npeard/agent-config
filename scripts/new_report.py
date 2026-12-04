@@ -336,7 +336,9 @@ def main(argv: list[str] | None = None) -> int:
     theme = shared / "theme.typ"
     # A theme from before reports carried an attribution has no definition
     # for the report.typ written below to import, so it would not compile.
-    if "#let attribution" not in theme.read_text(encoding="utf-8"):
+    if not re.search(
+        r"^#let attribution\(", theme.read_text(encoding="utf-8"), re.MULTILINE
+    ):
         with theme.open("a", encoding="utf-8", newline="") as handle:
             handle.write("\n" + ATTRIBUTION.rstrip("\n") + "\n")
         print(f"Added the attribution definition to the existing {theme}.")

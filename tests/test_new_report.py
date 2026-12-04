@@ -4,6 +4,7 @@ that the result builds."""
 from __future__ import annotations
 
 import ast
+import re
 import shutil
 import subprocess
 import sys
@@ -281,6 +282,21 @@ def test_report_has_attribution(repo):
     typ = (repo / "reports/demo/report.typ").read_text(encoding="utf-8")
     assert f'#attribution("{AUTHOR}", "{TITLE}")' in typ
     assert "please cite" in (repo / "reports/_shared/theme.typ").read_text()
+
+
+@pytest.mark.parametrize(
+    "stale",
+    [
+        "// #let attribution(a, t) = a\n",
+        "#let attribution-old(a, t) = a\n",
+    ],
+)
+def test_a_commented_or_lookalike_definition_does_not_count(repo, stale):
+    theme = repo / "reports/_shared/theme.typ"
+    theme.parent.mkdir(parents=True)
+    theme.write_text(stale + "#let report-theme(title: none, body) = body\n")
+    scaffold(repo, "reports/demo")
+    assert re.search(r"^#let attribution\(", theme.read_text(), re.MULTILINE)
 
 
 def test_an_existing_theme_without_attribution_gains_it(repo, capsys):
