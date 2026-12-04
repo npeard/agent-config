@@ -113,7 +113,7 @@ def test_records_before_last_handoff_do_not_count(repo):
 
 
 def test_skill_post_hook_records_code_review(repo, monkeypatch, capsys):
-    for skill in ("code-review:code-review", "simplify", "other"):
+    for skill in ("code-review:code-review", "code-review", "simplify", "other"):
         hook(
             {
                 "hook_event_name": "PostToolUse",
@@ -124,7 +124,11 @@ def test_skill_post_hook_records_code_review(repo, monkeypatch, capsys):
             monkeypatch,
             capsys,
         )
-    assert [ln.split("\t")[1] for ln in log_lines(repo)] == ["code-review", "simplify"]
+    assert [ln.split("\t")[1] for ln in log_lines(repo)] == [
+        "code-review",
+        "code-review",
+        "simplify",
+    ]
 
 
 def test_not_a_repo_missing_empty(tmp_path):
@@ -158,35 +162,6 @@ def test_records_are_scoped_per_branch(repo):
     gate.record(repo, "handoff")
     run_git(repo, "checkout", "-q", "feature")
     assert missing(repo) == []
-
-
-def test_bare_code_review_alias_records(repo, monkeypatch, capsys):
-    hook(
-        {
-            "hook_event_name": "PostToolUse",
-            "tool_name": "Skill",
-            "tool_input": {"skill": "code-review"},
-        },
-        repo,
-        monkeypatch,
-        capsys,
-    )
-    assert log_lines(repo)[0].split("\t")[1] == "code-review"
-
-
-def test_block_reason_has_escape_clause(repo, stop):
-    commit(repo, "a.py")
-    reason = stop()["reason"]
-    assert "say so in one line and stop" in reason
-
-
-def test_stop_active_with_complete_records_records_handoff(repo, stop):
-    commit(repo, "a.py")
-    assert stop()["decision"] == "block"
-    gate.record(repo, "code-review")
-    gate.record(repo, "simplify")
-    assert stop(stop_hook_active=True) is None
-    assert log_lines(repo)[-1].split("\t")[1] == "handoff"
 
 
 def test_new_commits_do_not_reblock_within_a_cycle(repo, stop):
@@ -231,12 +206,8 @@ def test_stop_blocks_once_when_missing(repo, stop):
     reply = stop()
     assert reply["decision"] == "block"
     assert "code-review" in reply["reason"] and "simplify" in reply["reason"]
+    assert "say so in one line and stop" in reply["reason"]
     assert stop() is None
-
-
-def test_stop_active_passes(repo, stop):
-    commit(repo, "a.py")
-    assert stop(stop_hook_active=True) is None
 
 
 def test_stop_on_default_branch_passes(git_repo, monkeypatch, capsys):
@@ -244,21 +215,20 @@ def test_stop_on_default_branch_passes(git_repo, monkeypatch, capsys):
     assert hook({"hook_event_name": "Stop"}, git_repo, monkeypatch, capsys) is None
 
 
-def test_stop_records_handoff_when_complete(repo, stop):
+@pytest.mark.parametrize(
+    ("reviewed", "active"), [(False, True), (True, True), (True, False)]
+)
+def test_stop_passes_when_active_or_complete(repo, stop, reviewed, active):
     commit(repo, "a.py")
-    gate.record(repo, "code-review")
-    gate.record(repo, "simplify")
-    assert stop() is None
-    assert log_lines(repo)[-1].split("\t")[1] == "handoff"
-
-
-def test_follow_up_after_handoff_blocks_again(repo, stop):
-    commit(repo, "a.py")
-    gate.record(repo, "code-review")
-    gate.record(repo, "simplify")
-    stop()
-    commit(repo, "b.py")
-    assert stop()["decision"] == "block"
+    if reviewed:
+        gate.record(repo, "code-review")
+        gate.record(repo, "simplify")
+    assert stop(stop_hook_active=active) is None
+    # A complete cycle logs its hand-off even under stop_hook_active.
+    log = repo / ".git" / "review-gate.log"
+    assert log.exists() == reviewed
+    if reviewed:
+        assert log_lines(repo)[-1].split("\t")[1] == "handoff"
 
 
 def test_subagent_stop_passes(repo, stop):
@@ -266,8 +236,11 @@ def test_subagent_stop_passes(repo, stop):
     assert stop(agent_id="a1") is None
 
 
-def test_stop_after_handoff_at_same_head_passes(repo, stop):
+@pytest.mark.parametrize("dirty", [False, True])
+def test_stop_after_handoff_at_same_head_passes(repo, stop, dirty):
     commit(repo, "a.py")
+    if dirty:  # the hand-off fingerprint then includes the uncommitted edit
+        (repo / "a.py").write_text("edited before review")
     gate.record(repo, "code-review")
     gate.record(repo, "simplify")
     assert stop() is None
@@ -329,15 +302,6 @@ def test_plugin_code_review_applies_the_effort_check(
     assert (repo / ".git" / "review-gate.log").exists() == recorded
 
 
-def test_broken_recorder_script_exits_silently(repo, monkeypatch, capsys):
-    scripts = repo / "scripts"
-    scripts.mkdir()
-    shutil.copy(gate.SCRIPTS / "gitutil.py", scripts)
-    (scripts / "review_gate_record.py").write_text("def (:\n")
-    monkeypatch.setattr(gate, "SCRIPTS", scripts)
-    assert hook({"hook_event_name": "Stop"}, repo, monkeypatch, capsys) is None
-
-
 def test_dirty_worktree_at_the_handed_off_head_blocks_once(repo, stop):
     commit(repo, "a.py")
     gate.record(repo, "code-review")
@@ -345,16 +309,6 @@ def test_dirty_worktree_at_the_handed_off_head_blocks_once(repo, stop):
     assert stop() is None  # hand-off logged
     (repo / "a.py").write_text("edited")
     assert stop()["decision"] == "block"
-    assert stop() is None
-
-
-def test_dirty_but_unchanged_since_handoff_passes(repo, stop):
-    commit(repo, "a.py")
-    (repo / "a.py").write_text("edited before review")
-    gate.record(repo, "code-review")
-    gate.record(repo, "simplify")
-    assert stop() is None  # hand-off logged with the dirty state
-    # The cycle now has no reviews, so only the fingerprint match passes.
     assert stop() is None
 
 
@@ -367,10 +321,17 @@ def test_untracked_file_does_not_block_after_handoff(repo, stop):
     assert stop() is None
 
 
-def test_missing_recorder_script_exits_silently(repo, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "recorder_source", ["def (:\n", None], ids=["broken", "missing"]
+)
+def test_unloadable_recorder_script_exits_silently(
+    repo, monkeypatch, capsys, recorder_source
+):
     scripts = repo / "scripts"
     scripts.mkdir()
     shutil.copy(gate.SCRIPTS / "gitutil.py", scripts)
+    if recorder_source:
+        (scripts / "review_gate_record.py").write_text(recorder_source)
     monkeypatch.setattr(gate, "SCRIPTS", scripts)
     assert hook({"hook_event_name": "Stop"}, repo, monkeypatch, capsys) is None
 
