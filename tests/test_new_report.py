@@ -281,3 +281,14 @@ def test_report_has_attribution(repo):
     typ = (repo / "reports/demo/report.typ").read_text(encoding="utf-8")
     assert f'#attribution("{AUTHOR}", "{TITLE}")' in typ
     assert "please cite" in (repo / "reports/_shared/theme.typ").read_text()
+
+
+def test_an_existing_theme_without_attribution_gains_it(repo, capsys):
+    theme = repo / "reports/_shared/theme.typ"
+    theme.parent.mkdir(parents=True)
+    theme.write_text("#let report-theme(title: none, body) = body\n")
+    scaffold(repo, "reports/demo")
+    text = theme.read_text()
+    assert text.startswith("#let report-theme")
+    assert text.count("#let attribution") == 1
+    assert "attribution" in capsys.readouterr().out
