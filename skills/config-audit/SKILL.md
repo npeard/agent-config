@@ -32,8 +32,8 @@ the mechanical pass is the cheap half by construction.
 
 For the branch's scope use `git diff --name-only main...HEAD`.
 
-`--help` for the rest. `--sha <asset>` gives the hash a ledger entry
-needs, so writing one never requires opening the script.
+`--help` for the rest. `--finding-id` gives the id a ledger entry needs,
+so writing one never requires opening the script.
 
 ## What the script cannot see
 
@@ -86,26 +86,16 @@ number of assets rather than multiplying.
 Every finding ends as one of two things, and never as a note in chat:
 
 - **A fix.** The asset changes.
-- **A ledger entry** in `audit-ledger.toml`, keyed asset + principle,
-  with a `cause` from `reflect`'s taxonomy and the asset's `asset_sha`.
+- **A ledger entry** in `audit-ledger.toml`, keyed asset + principle +
+  finding id, with a `cause` from `reflect`'s taxonomy and the finding's
+  `finding_id`.
 
-The hash is the convergence mechanism. `friction-ledger.toml` reopens a
-class when its count doubles, because a friction is an event stream; an
-audit finding is a statement about a file, so the exception expires when
-the file changes. Write the note that states *that asset's* actual trust
-boundary or rationale. A formula copied across five entries records
-nothing, and is worse than an empty ledger because it looks decided.
-
-**Re-grant once, at branch end, against the asset's final state.** An
-exception whose asset the branch has edited reports as *awaiting
-re-grant* rather than as a failure -- `pixi run audit` names those
-assets and exits 0, and the same finding fails on the default branch,
-where the work has landed. So there is nothing to fix mid-branch and
-nothing to keep green. Re-granting per commit re-judges an asset that is
-about to change again, and the note pays for it: the entry on
-`hooks/notify.py` reached 55 lines across four re-grants in one branch,
-about 20 of them describing what earlier drafts of those same lines had
-got wrong.
+The finding id is the convergence mechanism: the exception holds while
+the same finding text recurs and lapses when the message changes, so an
+unrelated edit to the asset never forces a re-grant. Write the note that
+states *that asset's* actual trust boundary or rationale. A formula
+copied across five entries records nothing, and is worse than an empty
+ledger because it looks decided.
 
 **The note states the boundary as it now stands, not how it got there.**
 Git holds the drafts; a reader wants what the code enforces today. Write
@@ -121,17 +111,16 @@ A pass that changes nothing is a successful pass. Say so and stop.
 
 ## Red flags
 
-| Thought                                               | Reality                                                                                                                                                                                                                      |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "The audit found nothing, so it was wasted"           | Tier 0 is the expected outcome. Report it and stop.                                                                                                                                                                          |
-| "This asset needs a new skill"                        | Not yours to propose. Hand it to `reflect`.                                                                                                                                                                                  |
-| "I'll read each skill and judge it myself"            | The script already did the mechanical pass. Read its JSON.                                                                                                                                                                   |
-| "The report is noisy, I'll loosen the check"          | Only if the check misjudged a compliant asset. Otherwise ledger the exception with a cause, so it expires when the asset changes.                                                                                            |
-| "I'll ledger this false positive to quiet it"         | A ledger entry claims the finding is real and accepted. Fix the check instead, and add a regression test.                                                                                                                    |
-| "Every P5 candidate gets the same note"               | Then the notes record nothing. State each asset's actual boundary.                                                                                                                                                           |
-| "This note states a real boundary, so it is settled"  | Re-test the boundary, do not re-read the note. `task-list.py`'s said the payload was capped at 60 characters; the cap was on the definition, never the name, and `asset_sha` could not expire a premise that was never true. |
-| "This asset is under its ceiling, so it is fine"      | A ceiling bounds growth. It does not make content worth reading.                                                                                                                                                             |
-| "These two skills feel similar, I'll merge them"      | State the boundary first. If you can state it, they are distinct.                                                                                                                                                            |
-| "I'll skip the ledger and mention it in the report"   | The report is gone next session. The ledger is what stops re-litigation.                                                                                                                                                     |
-| "The audit is red, I'll re-grant now to get it green" | Read it again. An exception on an asset this branch changed is *awaiting*, exits 0, and is due once at branch end. Re-granting to clear a warning that is not there is the churn this section exists to stop.                |
-| "I should record how the previous note was wrong"     | No. Git holds the drafts. State the boundary the code enforces now; keep a past mistake only as a constraint on the code, never as a correction to a note.                                                                   |
+| Thought                                              | Reality                                                                                                                                                                                                              |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "The audit found nothing, so it was wasted"          | Tier 0 is the expected outcome. Report it and stop.                                                                                                                                                                  |
+| "This asset needs a new skill"                       | Not yours to propose. Hand it to `reflect`.                                                                                                                                                                          |
+| "I'll read each skill and judge it myself"           | The script already did the mechanical pass. Read its JSON.                                                                                                                                                           |
+| "The report is noisy, I'll loosen the check"         | Only if the check misjudged a compliant asset. Otherwise ledger the exception with a cause, so it expires when the asset changes.                                                                                    |
+| "I'll ledger this false positive to quiet it"        | A ledger entry claims the finding is real and accepted. Fix the check instead, and add a regression test.                                                                                                            |
+| "Every P5 candidate gets the same note"              | Then the notes record nothing. State each asset's actual boundary.                                                                                                                                                   |
+| "This note states a real boundary, so it is settled" | Re-test the boundary, do not re-read the note. `task-list.py`'s said the payload was capped at 60 characters; the cap was on the definition, never the name, and no hash could expire a premise that was never true. |
+| "This asset is under its ceiling, so it is fine"     | A ceiling bounds growth. It does not make content worth reading.                                                                                                                                                     |
+| "These two skills feel similar, I'll merge them"     | State the boundary first. If you can state it, they are distinct.                                                                                                                                                    |
+| "I'll skip the ledger and mention it in the report"  | The report is gone next session. The ledger is what stops re-litigation.                                                                                                                                             |
+| "I should record how the previous note was wrong"    | No. Git holds the drafts. State the boundary the code enforces now; keep a past mistake only as a constraint on the code, never as a correction to a note.                                                           |

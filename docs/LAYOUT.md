@@ -268,19 +268,13 @@ Codex usage carries no prices, so it never estimates a cost.
   warnings to failures, for an unsupervised run that has no human to
   ask.
 - `audit-ledger.toml` -- accepted exceptions to the five agent-asset
-  principles, keyed on asset *and* principle. Where `friction-ledger`
-  reopens a class when its count doubles, an entry here carries the
-  audited file's `asset_sha` and expires when that file changes: a
-  friction is an event stream, but an audit finding is a statement about
-  a file, so a decision about a file is only valid for the file it was
-  made about. `pixi run audit --sha <asset>` gives the value, so writing
-  an entry never means opening the script. An exception whose asset the
-  current branch has edited reports as *awaiting re-grant* rather than
-  as a failure, so the re-grant is due once, at branch end, against the
-  asset's final state -- charging one per commit re-judged an asset
-  about to change again, and left the note narrating its own drafts. The
-  grace needs a prior accepted exception, so a new violation still
-  fails, and it evaporates on the default branch.
+  principles, keyed on asset, principle *and* `finding_id` (a hash of
+  the finding's message). An exception holds while the same finding text
+  recurs, however the asset is edited, and lapses when the message
+  changes: an audit finding is a statement about what the check said, so
+  editing unrelated lines of the asset no longer forces a re-grant.
+  `pixi run audit --finding-id` prints the ids, so writing an entry
+  never means opening the script.
 - `skills/reflect/` -- diagnoses *why* a friction recurs before deciding
   what to change, and prefers a hook over a script over a skill over
   prose, because a hook does not gate on context.

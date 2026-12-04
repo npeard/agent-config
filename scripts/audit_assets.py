@@ -24,7 +24,6 @@ import argparse
 import hashlib
 import json
 import re
-import subprocess
 import sys
 import tomllib
 from dataclasses import asdict, dataclass
@@ -110,18 +109,27 @@ class Finding:
     # construction stays a failure -- a check that became advisory by
     # accident is worse than no check.
     #
-    # Deliberately not ledgered. The ledger suppresses a finding until the
-    # asset changes, which is right for a judgement that was made once; a
+    # Deliberately not ledgered. The ledger suppresses a finding while its
+    # text recurs, which is right for a judgement that was made once; a
     # warning is re-asked every run on purpose, because the question it puts
     # ("is this duplicated, does it earn its cost, should it be a new asset")
     # has a different answer as the asset grows.
     warning: bool = False
 
     @property
+    def finding_id(self) -> str:
+        """Identity of the finding's text, not of the asset's bytes.
+
+        An exception therefore holds while the same finding recurs, however
+        the asset is edited, and lapses the moment the message changes.
+        """
+        return hashlib.sha256(self.detail.encode()).hexdigest()[:12]
+
+    @property
     def key(self) -> str:
-        """Ledger identity. An exception is granted to an asset for one
-        principle, not to an asset wholesale."""
-        return f"{self.asset}::P{self.principle}"
+        """Ledger identity. An exception is granted to one finding of one
+        asset under one principle, not to an asset wholesale."""
+        return f"{self.asset}::P{self.principle}::{self.finding_id}"
 
 
 def words(text: str) -> int:
@@ -287,11 +295,9 @@ def check_overlap(root: Path = REPO_ROOT) -> list[Finding]:
     overlapping skills should narrow its trigger, or whether they should
     merge, is the judgement `reflect`'s boundary-sentence test exists for.
 
-    Keyed on BOTH assets, joined by PAIR_SEP. Keying it on one would break
-    the ledger two ways: A-overlaps-B and A-overlaps-C would collide on one
-    key, so reviewing one silently suppresses the other, and `asset_sha`
-    would cover only one side -- rewriting the *other* skill's description to
-    be near-identical would leave the exception in force.
+    Keyed on BOTH assets, joined by PAIR_SEP. Keying it on one would make
+    A-overlaps-B and A-overlaps-C collide on one key, so reviewing one
+    silently suppresses the other.
     """
     return [
         Finding(
@@ -478,7 +484,7 @@ def check_evidence(root: Path = REPO_ROOT) -> list[Finding]:
     """
     out = []
     for path in skill_files(root):
-        # rglob, not glob: the finding text and sha() both say "anywhere in the
+        # rglob, not glob: the finding text says "anywhere in the
         # skill directory", and references/<file>.md is the layout
         # superpowers:writing-skills prescribes -- reporting such a skill as
         # evidence-free is the punishing-compliance failure binding rule 2 names.
@@ -488,9 +494,8 @@ def check_evidence(root: Path = REPO_ROOT) -> list[Finding]:
             if f.is_file() and "__pycache__" not in f.parts
         ]
         # A non-markdown file in a skill directory is a worked artifact -- a
-        # code sample or a fixture -- and counts on its own. sha() already
-        # hashes every file for this asset and says so; scanning only markdown
-        # here meant the two disagreed about what "the skill directory" holds,
+        # code sample or a fixture -- and counts on its own. Scanning only
+        # markdown here disagreed with what "the skill directory" holds,
         # so a skill whose evidence is examples/demo.py was a false P2.
         # A named set, not "any non-markdown file": the latter meant a single
         # .DS_Store -- which macOS supplies for free on a Finder visit --
@@ -557,7 +562,7 @@ def prose_files(root: Path = REPO_ROOT) -> list[Path]:
     """Everything that can name a script and so can name one that is gone.
 
     The ledgers are included, and not as an afterthought: audit-ledger.toml's
-    own header named `python scripts/audit_assets.py --sha` -- the exact P4
+    own header named `python scripts/audit_assets.py --finding-id` -- the exact P4
     anti-pattern this check exists to find -- in the one file the check could
     not see.
     """
@@ -860,205 +865,39 @@ def render_warnings(findings: list[Finding]) -> None:
         print(f"        {f.detail}")
 
 
-# `note` is required for the same reason as `asset_sha`: an entry that
-# suppresses a finding forever with no recorded reason is worse than no entry,
-# because it reads as decided.
+# `note` is required because an entry that suppresses a finding forever with
+# no recorded reason is worse than no entry: it reads as decided.
 REQUIRED_LEDGER_FIELDS = frozenset(
-    {"asset", "principle", "date", "cause", "outcome", "asset_sha", "note"}
+    {"asset", "principle", "date", "cause", "outcome", "finding_id", "note"}
 )
 
 
-def sha(path: Path) -> str | None:
-    """Content hash of a file, or of a directory's files.
+def load_ledger(path: Path = LEDGER) -> set[str]:
+    """`asset::P<n>::<finding_id>` for every accepted exception.
 
-    Directories are handled because P2 findings name one. Every regular file
-    counts, not just `*.md`: a skill's evidence can be a code sample or a
-    fixture, and hashing only markdown left the ledger's "expires when the
-    file changes" promise false for those. Relative paths go into the digest
-    alongside contents, so renaming or deleting a file expires the exception
-    too. __pycache__ is excluded because it is a build artifact, not content.
-    """
-    if path.is_file():
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    if path.is_dir():
-        h = hashlib.sha256()
-        for child in sorted(path.rglob("*")):
-            # Dotfiles and caches are excluded, not just __pycache__: a
-            # .DS_Store appearing changed the digest, expired a ledgered
-            # exception with no content change, and -- since `audit` is a
-            # dependency of `pixi run all` -- turned the build red until
-            # someone re-ran --sha.
-            if not child.is_file() or "__pycache__" in child.parts:
-                continue
-            if any(part.startswith(".") for part in child.relative_to(path).parts):
-                continue
-            h.update(child.relative_to(path).as_posix().encode())
-            h.update(child.read_bytes())
-        return h.hexdigest()
-    return None
-
-
-def asset_sha(root: Path, asset: str) -> str | None:
-    """Hash of an asset, including a pairwise one.
-
-    A pair hashes both halves in order, so editing either side expires the
-    exception -- which is the whole point of keying the finding on the pair.
-    """
-    digests = []
-    for part in asset.split(PAIR_SEP):
-        digest = sha(root / part)
-        if digest is None:
-            return None
-        digests.append(digest)
-    if len(digests) == 1:
-        return digests[0]
-    return hashlib.sha256("".join(digests).encode()).hexdigest()
-
-
-def load_ledger(path: Path = LEDGER) -> dict[str, str]:
-    """`asset::P<n>` -> the asset's sha when the exception was granted.
-
-    A missing field exits rather than warning: an entry without `asset_sha`
-    would suppress its finding forever, which is exactly how
-    friction-ledger.toml's `count_at_decision` rule fails when omitted.
+    A missing field exits rather than warning: an entry without `finding_id`
+    could not say which finding it suppresses.
     """
     if not path.exists():
-        return {}
-    out = {}
+        return set()
+    out = set()
     for d in tomllib.loads(path.read_text(encoding="utf-8")).get("decision", []):
         missing = REQUIRED_LEDGER_FIELDS - {k for k, v in d.items() if str(v).strip()}
         if missing:
             raise SystemExit(
                 f"{path.name}: entry for {d.get('asset', '?')} is missing "
-                f"{sorted(missing)}. Every field is required; asset_sha most "
-                "of all, since without it the exception never expires."
+                f"{sorted(missing)}. Every field is required."
             )
-        out[f"{d['asset']}::P{d['principle']}"] = d["asset_sha"]
+        out.add(f"{d['asset']}::P{d['principle']}::{d['finding_id']}")
     return out
 
 
-def changed_assets(root: Path) -> set[str]:
-    """Paths this branch has changed relative to the default branch.
-
-    Empty on the default branch itself -- `main...main` is no diff -- which is
-    what makes the re-grant grace below expire automatically once the work
-    lands, with no branch name special-cased anywhere.
-    """
-    try:
-        base = subprocess.run(
-            ["git", "-C", str(root), "merge-base", default_branch(root), "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=10,
-        ).stdout.strip()
-        # Diffed against the merge base rather than `base...HEAD`, so work that
-        # is edited but not yet committed counts. The audit runs inside
-        # `pixi run all`, which is what you run *before* committing, so a
-        # commit-only view would have left the build red for exactly the window
-        # the grace exists to cover.
-        out = subprocess.run(
-            ["git", "-C", str(root), "diff", "--name-only", base],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        # Cannot tell what the branch touched, so grant no grace. Failing
-        # closed keeps the gate honest when git is unavailable.
-        return set()
-    return {line.strip() for line in out.stdout.splitlines() if line.strip()}
-
-
-def touched(asset: str, changed: set[str]) -> bool:
-    """Whether `asset` -- a path, a directory, or a `+`-joined pair -- is in
-    the changed set. Either half of a pair counts, matching how asset_sha
-    expires a pairwise exception when either side moves."""
-    for part in asset.split(PAIR_SEP):
-        if any(c == part or c.startswith(f"{part}/") for c in changed):
-            return True
-    return False
-
-
 def triage(
-    findings: list[Finding],
-    ledger: dict[str, str],
-    root: Path = REPO_ROOT,
-) -> tuple[list[Finding], list[Finding], list[Finding]]:
-    """(live, awaiting re-grant, suppressed).
-
-    `awaiting` is the middle state this repo previously had no name for: an
-    exception that *was* granted, on an asset the current branch is editing.
-    The old two-way split made it live, so `pixi run audit` -- and through it
-    `pixi run all` -- went red the moment a ledgered asset was touched, and
-    stayed red until the note was rewritten. That is what turned one re-grant
-    per branch into one per commit, and the note into a running commentary on
-    its own drafts.
-
-    The grace is deliberately narrow. It needs a prior accepted exception for
-    that exact key, so a genuinely new violation still fails; and it needs the
-    asset to be changed relative to the default branch, so it evaporates when
-    the work merges. On the default branch `changed` is empty and this
-    collapses back to the old two-way split.
-    """
-    changed = changed_assets(root)
-    live: list[Finding] = []
-    awaiting: list[Finding] = []
-    suppressed: list[Finding] = []
-    for f in findings:
-        recorded = ledger.get(f.key)
-        current = asset_sha(root, f.asset)
-        if recorded and current and recorded == current:
-            suppressed.append(f)
-        elif recorded and touched(f.asset, changed):
-            awaiting.append(f)
-        else:
-            live.append(f)
-    return live, awaiting, suppressed
-
-
-def default_branch(root: Path) -> str:
-    """Best-effort default-branch name. Mirrors preflight's resolver."""
-    try:
-        out = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(root),
-                "symbolic-ref",
-                "--short",
-                "refs/remotes/origin/HEAD",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=10,
-        )
-        if out.stdout.strip():
-            return out.stdout.strip().split("/", 1)[-1]
-    except (OSError, subprocess.SubprocessError):
-        pass
-    for candidate in ("main", "master"):
-        try:
-            subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(root),
-                    "rev-parse",
-                    "--verify",
-                    "--quiet",
-                    f"refs/heads/{candidate}",
-                ],
-                capture_output=True,
-                check=True,
-                timeout=10,
-            )
-            return candidate
-        except (OSError, subprocess.SubprocessError):
-            continue
-    return "main"
+    findings: list[Finding], ledger: set[str]
+) -> tuple[list[Finding], list[Finding]]:
+    """(live, suppressed)."""
+    live = [f for f in findings if f.key not in ledger]
+    return live, [f for f in findings if f.key in ledger]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1076,9 +915,9 @@ def main(argv: list[str] | None = None) -> int:
         help="report accepted exceptions as findings too",
     )
     parser.add_argument(
-        "--sha",
-        metavar="ASSET",
-        help="print an asset's content hash, for writing a ledger entry",
+        "--finding-id",
+        action="store_true",
+        help="print current findings' ids, for writing a ledger entry",
     )
     parser.add_argument(
         "--strict",
@@ -1087,32 +926,27 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if args.sha:
-        digest = asset_sha(REPO_ROOT, args.sha)
-        if digest is None:
-            print(f"no such asset: {args.sha}", file=sys.stderr)
-            return 2
-        print(digest)
+    if args.finding_id:
+        for f in audit():
+            print(f"{f.finding_id}  P{f.principle}  {f.asset}")
         return 0
 
     findings = audit()
-    # Warnings never reach triage: they are not ledgerable (see Finding), and
-    # asset_sha lookups for them would be work with nothing to decide.
+    # Warnings never reach triage: they are not ledgerable (see Finding).
     # --strict promotes them instead, which is how the nightly reflect loop
     # keeps the old hard behaviour: a soft band is a prompt to a human in the
     # room, and an unsupervised agent does not have one.
     failures, warnings = partition(findings, strict=args.strict)
     if args.no_ledger:
-        live, awaiting, suppressed = failures, [], []
+        live, suppressed = failures, []
     else:
-        live, awaiting, suppressed = triage(failures, load_ledger())
+        live, suppressed = triage(failures, load_ledger())
     if args.json:
         print(
             json.dumps(
                 {
                     "findings": [asdict(f) for f in live],
                     "warnings": [asdict(f) for f in warnings],
-                    "awaiting_regrant": [asdict(f) for f in awaiting],
                     "suppressed": [asdict(f) for f in suppressed],
                 },
                 indent=2,
@@ -1121,18 +955,6 @@ def main(argv: list[str] | None = None) -> int:
     else:
         render(live)
         render_warnings(warnings)
-        if awaiting:
-            print(
-                f"\n{len(awaiting)} ledgered exception(s) awaiting re-grant, on "
-                "assets this branch changed:"
-            )
-            for f in awaiting:
-                print(f"  P{f.principle}  {f.asset}")
-            print(
-                "Re-grant once, at branch end, against the asset's final state "
-                "-- `pixi run audit --sha <asset>`. This is a failure on the "
-                "default branch."
-            )
         if suppressed:
             print(f"\n{len(suppressed)} ledgered exception(s); --no-ledger to show.")
     return 1 if live else 0

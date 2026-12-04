@@ -1,27 +1,18 @@
 # Accepted exceptions to the five agent-asset principles, found by
 # `pixi run audit` and decided by the config-audit skill.
 #
-# Keyed on asset + principle: an exception is granted to one asset for one
-# principle, never to an asset wholesale.
+# Keyed on asset + principle + finding_id, where finding_id is the first 12
+# hex digits of sha256 of the finding's message. An exception is granted to one
+# finding of one asset for one principle, never to an asset wholesale, and it
+# holds while that same finding text recurs, however the asset is edited. When
+# the message changes the exception lapses and the finding must be judged
+# again. Get the ids with `pixi run audit --finding-id`.
 #
-# `asset_sha` is what makes this converge instead of going blind.
-# friction-ledger.toml reopens a class when its count doubles, because a
-# friction is an event stream. An audit finding is a statement about a file,
-# so the analogous rule is that the exception expires when the file changes:
-# a decision about a file is only valid for the file it was made about. Get
-# the value with `pixi run audit --sha <asset>`.
-#
-# Every field is required, `note` included. An entry missing `asset_sha` or
-# a reason would suppress its
-# finding forever, so loading one is a hard error rather than a warning.
+# Every field is required, `note` included: an entry with no reason would
+# suppress its finding forever, so loading one is a hard error.
 #
 # `cause` comes from the reflect skill's taxonomy; `outcome` from its tier
 # ladder. `tier-0` -- no artifact created -- is the expected outcome.
-#
-# The claude-config -> agent-config rename (2026-09-15) expired three P5
-# entries by changing their bytes, which is the rule working as intended.
-# Each was re-granted after diffing the asset: friction.py and
-# prose-writing.py changed only the repo name.
 
 [[decision]]
 asset = "scripts/friction.py"
@@ -29,7 +20,7 @@ principle = 5
 date = "2026-08-27"
 cause = "rule-not-enforced"
 outcome = "tier-0"
-asset_sha = "dbcab70ceadf213d766bfd28d9cca2c0519939e264665a56301f87c351b2d828"
+finding_id = "1c02543172da"
 note = """
 The one genuine untrusted-content path in the repo: 400 characters of raw
 session transcript printed into agent context. Fixed rather than accepted --
@@ -100,7 +91,7 @@ principle = 5
 date = "2026-08-27"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "d6ea08d656372db6fd812df09e44014d8002301149be5c6529afba273f7226a8"
+finding_id = "ef8056c0398c"
 note = """
 One path is in scope: text that reaches a shell interpreter. The second,
 `session_id` reaching a watchdog marker filename, was removed with the
@@ -141,7 +132,7 @@ principle = 5
 date = "2026-08-27"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "c3f76f48103582880b5bf49b8bbc525cb22422869da6906696fa883cc043374d"
+finding_id = "b35d4f409c85"
 note = """
 Re-decided 2026-08-21 after the previous note turned out to be wrong, and the
 way it was wrong is the lesson. It read: "whose payload is capped at 60
@@ -153,8 +144,8 @@ injected free-standing prose into SessionStart context -- the highest-trust
 position in the window -- in every project this hook fires in. Confirmed by
 running the hook against a hostile manifest, not by reading it.
 
-So the exception was granted on a premise that was never true, and asset_sha
-could not expire it because nothing about the file had changed. That is a
+So the exception was granted on a premise that was never true, and no
+hash of the file could expire it because nothing about it had changed. That is a
 failure mode neither the check nor the skill anticipated: a *specific, wrong*
 note is more durable than a vague one, because it looks like it was thought
 about. The skill's red-flag table warns against notes that all say the same
@@ -208,7 +199,7 @@ principle = 5
 date = "2026-10-21"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "3324669c11ca3b8cd8422f1292c044ff9445f1df6b98d99b0f7d870757675fd1"
+finding_id = "b35d4f409c85"
 note = """
 Exactly one read value reaches agent context: `tool_input.file_path` from a
 Write or Edit payload, interpolated into the fixed MESSAGE -- the path the
@@ -236,7 +227,7 @@ principle = 4
 date = "2026-08-27"
 cause = "rule-not-enforced"
 outcome = "tier-0"
-asset_sha = "93e04dcdee8b6ff2a30d3ec285b17c0910c66e37c3cd67097380fbb71455860e"
+finding_id = "3999a9cd67dc"
 note = """
 check_script_help's own rationale is "a script an agent must read to use has
 failed principle 3 while pretending to serve it" -- but this file is never
@@ -289,7 +280,7 @@ principle = 5
 date = "2026-09-03"
 cause = "rule-not-enforced"
 outcome = "tier-0"
-asset_sha = "e32e3f095803d629b5f15d2b056ae8dbc1bd2c779e7bd57d88dd0990b0f989af"
+finding_id = "827449aad3d1"
 note = """
 Reads every session transcript and prints a report a model will read, so it
 hits the same read/emit conjunction as friction.py. Fixed rather than
@@ -397,7 +388,7 @@ principle = 4
 date = "2026-09-08"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "dec0f88eda19466c4642caad97b961f373851eb8adb15b7661f8863de6298488"
+finding_id = "3999a9cd67dc"
 note = """
 This module is an import-only contract shared by install.py and preflight.py:
 it defines canonical guidance, generated adapter formats and destination
@@ -416,7 +407,7 @@ principle = 5
 date = "2026-09-11"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "a307c767a4e837a55c4ddf0c1f1732b574e80cc883d51a39d8678db6db81bf4a"
+finding_id = "e6c0f44d41cc"
 note = """
 The check fires on a real conjunction -- this script reads a subprocess's
 output and writes to stdout -- but the two do not meet. Accepted because the
@@ -453,50 +444,12 @@ its caller, and an integer carries nothing.
 """
 
 [[decision]]
-asset = "skills/workflow-orchestration/SKILL.md"
-principle = 3
-date = "2026-11-18"
-cause = "working-as-designed"
-outcome = "tier-0"
-asset_sha = "0306ac710b2c098c92a095e038b3ddc571afef9d5a6c4d7b97e4e7230c2773b9"
-note = """
-2237 words against the 2000 warn threshold; 4800 is the failure line, so this
-is an advisory to review before adding, not a breach.
-
-The body is the orchestrator's contract, read once per task, and each section
-serves a different step of the spine: the ceremony table sizes the process,
-the gate policy overrides two other skills' checkpoints, the brief list and
-reviewer table fix who does what at which model tier, and the red-flag table
-is the rationalization catalog. Moving any of them to a reference file means
-the orchestrator must be told to open it, which for a contract read once per
-task costs more than the words. The cases behind the brief lines already live
-in examples.md, which is where the evidence goes.
-
-The ceiling is doing its job: this branch added the brief instructions and the
-fix-round paragraph and paid for them by tightening the surrounding prose,
-landing 7 words under the previous grant. A later
-bump added the no-ff merge default to step 7 for about 30 words. Re-granted
-2026-12-01 for the brief's report cap and the delegate-reading paragraph,
-about 90 words, with their evidence placed in examples.md (example 6) as
-above, and the same day for the Codex role-to-tier paragraph, about 45 words.
-Re-granted 2026-12-02 for the compute-gate record and re-gate rule in step 5
-(about 60 words; evidence in examples.md 5), now at 2446 words.
-Revisit if it approaches 4800, or if
-a new section is proposed -- then the question is what comes out.
-
-Re-granted 2026-11-12 at 2209 words for the step 5 compute gate (one
-paragraph, its evidence in examples.md 5). It sits in the spine because it
-reorders review against compute, which a reference file opened later would
-not do.
-"""
-
-[[decision]]
 asset = "scripts/dep_updates.py"
 principle = 5
 date = "2026-10-21"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "ba0973ad86d13be03abf276e4e09d9c6228fd30820f9588afb5b2a4fe5135b38"
+finding_id = "20861d474c8a"
 note = """
 Reads PyPI JSON, `pixi search`, `pixi list` and the solver's stderr. It prints
 a summary that the SessionStart hook will carry into agent context in every
@@ -526,7 +479,7 @@ principle = 5
 date = "2026-10-21"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "4b4f076790655f33a4a87ee7f42bd8a75d84b2d8e5944b6c78e6e5a6db0add6b"
+finding_id = "8411aa0c1814"
 note = """
 Emits into SessionStart context, on the `startup` source only, in every
 project, so the check is right to flag it. The only subprocess it starts
@@ -551,7 +504,7 @@ principle = 5
 date = "2026-10-31"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "ea27a652883d30b1f9e5ef4070201d52e3799377c6d724dc4a78306d722fe17a"
+finding_id = "8411aa0c1814"
 note = """
 The hook runs check_forward_refs.py, prose_metrics.py and prose_density.py as
 subprocesses, with an argument list and no shell, and emits what they report
@@ -577,7 +530,7 @@ principle = 5
 date = "2026-10-21"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "1de764b287b5d8e821e4ce60a50c12fe67cef86014de6976612d23b8c3f0ea3a"
+finding_id = "7b7ee13d580d"
 note = """
 The hook reads a subagent transcript and prints a deny reason. Nothing read
 reaches the output: the reason is a fixed template filled with two integers,
@@ -597,7 +550,7 @@ principle = 5
 date = "2026-10-20"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "f8ea1f25cd32743376877530de6cca325305a1bec6f3456f9e8eea4329a2356b"
+finding_id = "383cddc4793d"
 note = """
 The script reads nothing foreign into its output. The one network read is a
 GET of localhost's /api/status, whose body is discarded (only the 200 status
@@ -613,7 +566,7 @@ principle = 5
 date = "2026-10-30"
 cause = "working-as-designed"
 outcome = "tier-0"
-asset_sha = "0b761ba7d868c5c3d7e1502eba2c55f579acb94f2493b7bee1d3dd83b293633f"
+finding_id = "8411aa0c1814"
 note = """
 The only text read from outside the command is `ps` output, whose process
 command lines are written by whoever started each process; the busy-machine
