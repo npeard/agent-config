@@ -587,7 +587,12 @@ def main(argv: list[str]) -> int:
     )
     codex_paths = codex_capture_files() if args.source in ("codex", "all") else []
     read, classes = source_reader(args.human)
-    tallies = tally_errors(read((claude_paths, codex_paths), since), classes)
+    records = read((claude_paths, codex_paths), since)
+    if args.review:
+        # Both the tally and the bundle's example search consume the stream;
+        # a generator would force a second pass over every transcript.
+        records = list(records)
+    tallies = tally_errors(records, classes)
     if args.human:
         # Nearly every typed message is ordinary work; "unclassified" here
         # would not be classifier decay, just the user talking.
@@ -609,7 +614,7 @@ def main(argv: list[str]) -> int:
             ledger,
             (claude_paths, codex_paths),
             since,
-            read,
+            lambda paths, since: records,
             classes=classes,
         )
     else:
