@@ -825,7 +825,7 @@ class TestAuditOwed:
 
     def report_for(self, root):
         report = preflight.Report()
-        preflight.check_audit_owed(report, root)
+        preflight.check_audit_needed(report, root)
         return report.rows
 
     def commit_file(self, repo, rel):

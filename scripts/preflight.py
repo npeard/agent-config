@@ -170,7 +170,7 @@ def check_repo(report: Report) -> bool:
 def default_branch(root: Path | None = None) -> str:
     """Best-effort default-branch name, without assuming a remote exists.
 
-    `root` scopes the lookup to a specific checkout. check_audit_owed needs
+    `root` scopes the lookup to a specific checkout. check_audit_needed needs
     that: resolved from the process cwd instead, it answered about whichever
     repo preflight was invoked from.
     """
@@ -876,7 +876,7 @@ def check_memories(report: Report, root: Path, home: Path) -> None:
 AUDIT_PREFIXES = ("skills/", "scripts/", "hooks/", "AGENTS.md")
 
 
-def check_audit_owed(report: Report, root: Path) -> None:
+def check_audit_needed(report: Report, root: Path) -> None:
     """Warn when this branch changed agent-config's own assets.
 
     Computed from the branch diff rather than a marker file: the diff cannot
@@ -1272,7 +1272,7 @@ def main(argv: list[str] | None = None) -> int:
             check_skills(report, root, installed, label=label)
     check_repo_link(report, root, Path.home())
     check_plugins(report, root, Path.home())
-    check_audit_owed(report, root)
+    check_audit_needed(report, root)
     check_memories(report, root, Path.home())
 
     problems = report.render()
