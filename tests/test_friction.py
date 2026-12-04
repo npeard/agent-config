@@ -727,8 +727,9 @@ class TestExcerptIsQuotedAsData:
             for i in range(4)
         ]
         transcript(f, records)
-        tallies = friction.tally([f], "")
-        friction.review_bundle(tallies, {}, [f], "", classes=friction.CLASSES)
+        records = list(friction.iter_errors([f]))
+        tallies = friction.tally_errors(records, friction.CLASSES)
+        friction.review_bundle(tallies, {}, records, classes=friction.CLASSES)
         return capsys.readouterr().out
 
     def test_the_excerpt_is_labelled_as_untrusted(self, tmp_path: Path, capsys):

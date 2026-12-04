@@ -494,9 +494,7 @@ def summary(tallies: dict[str, Tally], ledger: dict[str, dict]) -> dict:
 def review_bundle(
     tallies: dict[str, Tally],
     ledger: dict[str, dict],
-    paths: list[Path],
-    since: str = "",
-    error_reader=iter_errors,
+    records,
     *,
     classes: tuple[tuple[str, str], ...],
 ) -> None:
@@ -506,7 +504,7 @@ def review_bundle(
         print("Nothing over the bar and undecided. No review needed.")
         return
     examples: dict[str, str] = {}
-    for _, _, text in error_reader(paths, since):
+    for _, _, text in records:
         for name in classify(text, classes):
             if name in actionable and name not in examples:
                 examples[name] = " ".join(text.split())[:400]
@@ -540,8 +538,7 @@ def review_bundle(
 def source_reader(human: bool):
     """The (reader, classes) pair for the typed-message or tool-error source.
 
-    Both readers take (paths, since) so tally and review_bundle stay agnostic
-    of which one they are fed.
+    Both readers take (paths, since) so main stays agnostic of which one it feeds.
     """
     if human:
         return (lambda paths, since: iter_human(paths[0], since)), HUMAN_CLASSES
@@ -609,14 +606,7 @@ def main(argv: list[str]) -> int:
     if warning:
         print(f"warning: {warning}\n")
     if args.review:
-        review_bundle(
-            tallies,
-            ledger,
-            (claude_paths, codex_paths),
-            since,
-            lambda paths, since: records,
-            classes=classes,
-        )
+        review_bundle(tallies, ledger, records, classes=classes)
     else:
         render(tallies, ledger, args.all, since)
     return 0
