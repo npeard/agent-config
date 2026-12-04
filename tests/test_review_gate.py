@@ -1,0 +1,182 @@
+"""Tests for hooks/review-gate.py.
+
+The silent cases carry the weight: a Stop gate that blocked on the default
+branch, a detached HEAD or a pause request would trap the user.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+import pytest
+from conftest import run_git
+
+HOOK = Path(__file__).resolve().parent.parent / "hooks" / "review-gate.py"
+
+_spec = importlib.util.spec_from_file_location("review_gate", HOOK)
+gate = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gate)
+
+
+@pytest.fixture
+def repo(git_repo):
+    run_git(git_repo, "checkout", "-qb", "feature")
+    return git_repo
+
+
+def commit(repo, name):
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+    (repo / name).write_text(name)
+    run_git(repo, "add", "-f", name)
+    run_git(repo, "commit", "-qm", name)
+
+
+def log_lines(repo):
+    return (repo / ".git" / "review-gate.log").read_text().splitlines()
+
+
+def hook(payload, repo, monkeypatch, capsys) -> dict | None:
+    payload = {"cwd": str(repo), "session_id": "s", **payload}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    monkeypatch.setattr(sys, "argv", ["review-gate.py"])
+    gate.main()
+    text = capsys.readouterr().out.strip()
+    return json.loads(text) if text else None
+
+
+@pytest.fixture
+def stop(repo, monkeypatch, capsys):
+    session = uuid.uuid4().hex  # claim markers live in the shared temp dir
+
+    def call(**extra):
+        return hook(
+            {"hook_event_name": "Stop", "session_id": session, **extra},
+            repo,
+            monkeypatch,
+            capsys,
+        )
+
+    return call
+
+
+def test_record_appends_branch_kind_sha(repo):
+    gate.record(repo, "simplify")
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
+    assert log_lines(repo) == [f"feature\tsimplify\t{head.strip()}"]
+
+
+def test_required_kinds_code_and_prose():
+    assert gate.required_kinds(["a.py"]) == ("code-review", "simplify")
+    assert gate.required_kinds(["p.tex", "README.md"]) == (
+        "narrative-review",
+        "results-review",
+    )
+    assert gate.required_kinds(["README.md"]) == ()
+
+
+def test_missing_none_when_both_recorded_in_order(repo):
+    commit(repo, "a.py")
+    gate.record(repo, "code-review")
+    gate.record(repo, "simplify")
+    assert gate.missing(repo) == []
+
+
+def test_missing_simplify_before_code_review_counts_as_missing(repo):
+    commit(repo, "a.py")
+    gate.record(repo, "simplify")
+    gate.record(repo, "code-review")
+    assert gate.missing(repo) == ["simplify"]
+
+
+def test_records_before_last_handoff_do_not_count(repo):
+    commit(repo, "a.py")
+    gate.record(repo, "code-review")
+    gate.record(repo, "simplify")
+    gate.record(repo, "handoff")
+    assert gate.missing(repo) == ["code-review", "simplify"]
+
+
+def test_skill_post_hook_records_code_review(repo, monkeypatch, capsys):
+    for skill in ("code-review:code-review", "simplify", "other"):
+        hook(
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Skill",
+                "tool_input": {"skill": skill},
+            },
+            repo,
+            monkeypatch,
+            capsys,
+        )
+    assert [ln.split("\t")[1] for ln in log_lines(repo)] == ["code-review", "simplify"]
+
+
+def test_not_a_repo_missing_empty(tmp_path):
+    assert gate.missing(tmp_path) == []
+
+
+def test_docs_superpowers_only_branch_requires_nothing(repo):
+    commit(repo, "docs/superpowers/plan.py")
+    assert gate.missing(repo) == []
+
+
+def test_detached_head_and_no_default_pass(repo):
+    commit(repo, "a.py")
+    run_git(repo, "branch", "-m", "main", "trunk")
+    assert gate.missing(repo) == []
+    run_git(repo, "branch", "-m", "trunk", "main")
+    run_git(repo, "checkout", "-q", "--detach")
+    assert gate.missing(repo) == []
+
+
+def test_unknown_kind_exits_2(repo, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["review-gate.py", "record", "bogus"])
+    with pytest.raises(SystemExit) as exc:
+        gate.main()
+    assert exc.value.code == 2
+
+
+def test_stop_blocks_once_when_missing(repo, stop):
+    commit(repo, "a.py")
+    reply = stop()
+    assert reply["decision"] == "block"
+    assert "code-review" in reply["reason"] and "simplify" in reply["reason"]
+    assert stop() is None
+
+
+def test_stop_active_passes(repo, stop):
+    commit(repo, "a.py")
+    assert stop(stop_hook_active=True) is None
+
+
+def test_stop_on_default_branch_passes(git_repo, monkeypatch, capsys):
+    commit(git_repo, "a.py")
+    assert hook({"hook_event_name": "Stop"}, git_repo, monkeypatch, capsys) is None
+
+
+def test_stop_records_handoff_when_complete(repo, stop):
+    commit(repo, "a.py")
+    gate.record(repo, "code-review")
+    gate.record(repo, "simplify")
+    assert stop() is None
+    assert log_lines(repo)[-1].split("\t")[1] == "handoff"
+
+
+def test_follow_up_after_handoff_blocks_again(repo, stop):
+    commit(repo, "a.py")
+    gate.record(repo, "code-review")
+    gate.record(repo, "simplify")
+    stop()
+    commit(repo, "b.py")
+    assert stop()["decision"] == "block"
+
+
+def test_subagent_stop_passes(repo, stop):
+    commit(repo, "a.py")
+    assert stop(agent_id="a1") is None
