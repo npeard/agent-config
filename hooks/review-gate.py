@@ -47,16 +47,23 @@ def load_script(name):
     spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        # A half-initialised module left registered would satisfy the next
+        # `import` with a broken copy.
+        sys.modules.pop(name, None)
+        raise
     return module
 
 
 def load_recorder():
     """Bind git/append/record from the recorder script."""
-    global gitutil, git, append, record
+    global gitutil, git, append, record, GIT_SECONDS
     gitutil = load_script("gitutil")
     recorder = load_script("review_gate_record")
     git, append, record = gitutil.git, recorder.append, recorder.record
+    GIT_SECONDS = recorder.GIT_SECONDS
 
 
 CODE_SUFFIXES = (
@@ -66,6 +73,13 @@ PROSE_SUFFIXES = (".typ", ".tex")
 LOW_EFFORT = ("low", "medium")
 SCRATCH = ":(top,exclude)docs/superpowers/"
 CODE_REVIEWS = ("code-review", "simplify")
+# Exact skill names only: a prefix strip would also record a skill such as
+# "code-review:simplify" that is not the review it names.
+SKILL_KINDS = {
+    "code-review": "code-review",
+    "code-review:code-review": "code-review",
+    "simplify": "simplify",
+}
 PROSE_REVIEWS = ("narrative-review", "results-review")
 PRODUCED_BY = dict(
     zip(
@@ -90,12 +104,12 @@ BLOCK = (
 def branch_state(cwd):
     """(branch, head, git_dir, changed paths) for a branch off the default
     branch, or None where the gate has nothing to say."""
-    git_dir = git(cwd, "rev-parse", "--absolute-git-dir")
-    branch = git(cwd, "symbolic-ref", "--short", "HEAD")
-    head = git(cwd, "rev-parse", "HEAD")
+    git_dir = git(cwd, "rev-parse", "--absolute-git-dir", timeout=GIT_SECONDS)
+    branch = git(cwd, "symbolic-ref", "--short", "HEAD", timeout=GIT_SECONDS)
+    head = git(cwd, "rev-parse", "HEAD", timeout=GIT_SECONDS)
     # On the default branch the merge base is HEAD, so nothing has changed
     # and no review is required: no separate default-branch comparison.
-    changed = gitutil.branch_changed_files(cwd, (SCRATCH,))
+    changed = gitutil.branch_changed_files(cwd, (SCRATCH,), GIT_SECONDS)
     if not (git_dir and branch and head) or changed is None:
         return None
     return branch, head, Path(git_dir), changed
@@ -104,7 +118,10 @@ def branch_state(cwd):
 def fingerprint(cwd):
     """Hash of the tracked changes against HEAD. Untracked files are not seen:
     a new file alone does not re-demand the reviews."""
-    diff = git(cwd, "diff", "HEAD", "--binary", "--", ":/", SCRATCH) or ""
+    diff = (
+        git(cwd, "diff", "HEAD", "--binary", "--", ":/", SCRATCH, timeout=GIT_SECONDS)
+        or ""
+    )
     return hashlib.sha256(diff.encode()).hexdigest()
 
 
@@ -210,8 +227,8 @@ def main():
         event = data["hook_event_name"]
         if event == "PostToolUse":
             tool_input = data["tool_input"]
-            kind = tool_input["skill"].removeprefix("code-review:")
-            if kind not in CODE_REVIEWS or (
+            kind = SKILL_KINDS.get(tool_input["skill"])
+            if kind is None or (
                 kind == "code-review" and not high_effort(tool_input.get("args"))
             ):
                 return

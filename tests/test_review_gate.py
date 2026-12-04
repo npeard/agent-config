@@ -339,3 +339,36 @@ def test_unloadable_recorder_script_exits_silently(
 def test_simplify_records_whatever_its_args(repo, monkeypatch, capsys):
     skill_call(repo, monkeypatch, capsys, "simplify", args="low")
     assert log_lines(repo)[0].split("\t")[1] == "simplify"
+
+
+def test_failed_script_load_leaves_nothing_registered(tmp_path, monkeypatch):
+    (tmp_path / "broken_script.py").write_text("def (:\n")
+    monkeypatch.setattr(gate, "SCRIPTS", tmp_path)
+    with pytest.raises(SyntaxError):
+        gate.load_script("broken_script")
+    assert "broken_script" not in sys.modules
+
+
+def test_prefixed_non_review_skill_records_nothing(repo, monkeypatch, capsys):
+    commit(repo, "a.py")
+    skill_call(repo, monkeypatch, capsys, "code-review:simplify")
+    assert not (repo / ".git" / "review-gate.log").exists()
+
+
+def test_branch_changed_files_falls_back_to_remote_default(repo, tmp_path, monkeypatch):
+    commit(repo, "a.py")
+    remote = tmp_path / "remote.git"
+    run_git(tmp_path, "init", "-q", "--bare", str(remote))
+    run_git(repo, "remote", "add", "origin", str(remote))
+    run_git(repo, "push", "-q", "origin", "main")
+    run_git(repo, "remote", "set-head", "origin", "main")
+    # origin/HEAD names main, but no local main exists to merge-base against.
+    run_git(repo, "branch", "-m", "main", "renamed")
+    run_git(repo, "checkout", "-qb", "feature2", "renamed")
+    run_git(repo, "branch", "-D", "renamed")
+    commit(repo, "b.py")
+    assert gitutil_changed(repo) == ["b.py"]
+
+
+def gitutil_changed(repo):
+    return gate.gitutil.branch_changed_files(repo, (), 5)
