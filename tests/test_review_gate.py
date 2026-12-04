@@ -22,6 +22,7 @@ HOOK = Path(__file__).resolve().parent.parent / "hooks" / "review-gate.py"
 _spec = importlib.util.spec_from_file_location("review_gate", HOOK)
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
+gate.load_recorder()
 recorder = gate.recorder
 
 
@@ -297,15 +298,50 @@ def skill_call(repo, monkeypatch, capsys, skill, **tool_input):
         ({"args": "max"}, True),
         ({"args": "ultra"}, True),
         ({"args": ""}, True),
+        ({"args": "123"}, True),
+        ({"args": "--comment"}, True),
+        ({"args": "src/"}, True),
+        ({"args": "medium"}, False),
         ({}, True),
     ],
 )
-def test_code_review_records_only_at_high_effort(
+def test_code_review_refuses_only_low_and_medium_effort(
     repo, monkeypatch, capsys, tool_input, recorded
 ):
-    skill_call(repo, monkeypatch, capsys, "code-review:code-review", **tool_input)
+    skill_call(repo, monkeypatch, capsys, "code-review", **tool_input)
     log = repo / ".git" / "review-gate.log"
     assert log.exists() == recorded
+
+
+def test_plugin_code_review_records_whatever_its_args(repo, monkeypatch, capsys):
+    skill_call(repo, monkeypatch, capsys, "code-review:code-review", args="low")
+    assert log_lines(repo)[0].split("\t")[1] == "code-review"
+
+
+def test_dirty_worktree_at_the_handed_off_head_blocks_once(repo, stop):
+    commit(repo, "a.py")
+    gate.record(repo, "code-review")
+    gate.record(repo, "simplify")
+    assert stop() is None  # hand-off logged
+    (repo / "a.py").write_text("edited")
+    assert stop()["decision"] == "block"
+    assert stop() is None
+
+
+def test_untracked_scratch_does_not_dirty_the_worktree(repo, stop):
+    commit(repo, "a.py")
+    gate.record(repo, "code-review")
+    gate.record(repo, "simplify")
+    assert stop() is None
+    scratch = repo / "docs" / "superpowers"
+    scratch.mkdir(parents=True)
+    (scratch / "plan.md").write_text("x")
+    assert stop() is None
+
+
+def test_missing_recorder_script_exits_silently(repo, monkeypatch, capsys):
+    monkeypatch.setattr(gate, "RECORDER_PATH", repo / "absent.py")
+    assert hook({"hook_event_name": "Stop"}, repo, monkeypatch, capsys) is None
 
 
 def test_simplify_records_whatever_its_args(repo, monkeypatch, capsys):

@@ -31,21 +31,30 @@ from pathlib import Path
 
 import hook_lib
 
-# By path, not import: the recorder is an exported script in ../scripts, and
-# only the hook's own directory is on sys.path.
-_spec = importlib.util.spec_from_file_location(
-    "review_gate_record",
-    Path(__file__).resolve().parent.parent / "scripts" / "review_gate_record.py",
+RECORDER_PATH = (
+    Path(__file__).resolve().parent.parent / "scripts" / "review_gate_record.py"
 )
-recorder = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(recorder)
-git, append, record = recorder.git, recorder.append, recorder.record
+
+
+def load_recorder():
+    """Bind git/append/record from the recorder script.
+
+    By path, not import: the recorder is an exported script in ../scripts, and
+    only the hook's own directory is on sys.path. Called from main's fail-open
+    try, so a missing script declines silently instead of tracebacking.
+    """
+    global recorder, git, append, record
+    spec = importlib.util.spec_from_file_location("review_gate_record", RECORDER_PATH)
+    recorder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(recorder)
+    git, append, record = recorder.git, recorder.append, recorder.record
+
 
 CODE_SUFFIXES = (
     ".py", ".jl", ".sh", ".js", ".ts", ".rs", ".c", ".cpp", ".toml", ".yaml", ".yml",
 )  # fmt: skip
 PROSE_SUFFIXES = (".typ", ".tex")
-HIGH_EFFORT = ("high", "xhigh", "max", "ultra")
+LOW_EFFORT = ("low", "medium")
 SCRATCH = "docs/superpowers/"
 SKILL_KINDS = {
     "code-review": "code-review",
@@ -91,6 +100,14 @@ def branch_state(cwd):
     names = git(cwd, "diff", "--name-only", f"{base}..HEAD") or ""
     changed = [n for n in names.splitlines() if not n.startswith(SCRATCH)]
     return branch, head, Path(git_dir), changed
+
+
+def clean_worktree(cwd):
+    """No tracked changes and no untracked files outside the scratch dir."""
+    status = git(cwd, "status", "--porcelain", "--untracked-files=all") or ""
+    return not [
+        line for line in status.splitlines() if not line.startswith(f"?? {SCRATCH}")
+    ]
 
 
 def required_kinds(changed):
@@ -161,9 +178,10 @@ def stop(data, cwd):
     handoffs = [
         sha for kind, sha in branch_events(git_dir, branch) if kind == "handoff"
     ]
-    if handoffs and handoffs[-1] == head:
+    if handoffs and handoffs[-1] == head and clean_worktree(cwd):
         # Nothing changed since the hand-off, so there is nothing new to
-        # review: a follow-up Stop must not demand the reviews again.
+        # review: a follow-up Stop must not demand the reviews again. Edits
+        # since the hand-off, though uncommitted, are new work.
         return
     # Keyed on the review cycle, not HEAD: each progress commit is a new HEAD,
     # and blocking on every one trapped the orchestrator in a live session.
@@ -183,25 +201,30 @@ def stop(data, cwd):
 
 
 def high_effort(args):
-    """Whether a code-review call's args put it at high effort or above.
+    """Whether a code-review call's args leave it at high effort or above.
 
-    The effort level is the first word of args. Empty or absent args mean the
-    level is unknown (the skill reuses the user's last one), so they count:
-    the hook cannot see that level, and refusing them would block every
-    default invocation.
+    The effort level is the first word of args, and only `low` and `medium`
+    are refused. Anything else (a PR number, a flag, a path, nothing) leaves
+    the level high or unknown, since the skill reuses the user's last one and
+    the hook cannot see it; refusing those would block every default call.
     """
     words = (args or "").split()
-    return not words or words[0].lower() in HIGH_EFFORT
+    return not words or words[0].lower() not in LOW_EFFORT
 
 
 def main():
     try:
+        load_recorder()
         data = json.load(sys.stdin)
         cwd = data.get("cwd") or str(Path.cwd())
         if data["hook_event_name"] == "PostToolUse":
             tool_input = data["tool_input"]
             kind = SKILL_KINDS.get(tool_input["skill"])
-            if kind and (kind != "code-review" or high_effort(tool_input.get("args"))):
+            # The plugin alias takes no effort argument, so it always counts.
+            if kind and (
+                tool_input["skill"] != "code-review"
+                or high_effort(tool_input.get("args"))
+            ):
                 record(cwd, kind)
         elif data["hook_event_name"] == "Stop" and not data.get("agent_id"):
             stop(data, cwd)
