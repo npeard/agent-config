@@ -24,7 +24,6 @@ def repo(tmp_path: Path) -> Path:
         "spawn-agent-model.py",
         "promotion-check.py",
         "prose-feedback.py",
-        "audit-owed.py",
         "notify.py",
         "review-gate.py",
     ):
@@ -44,7 +43,6 @@ def test_declared_hooks_are_the_supported_static_mapping(registrar, repo: Path):
         ("spawn-agent-model.py", "PreToolUse", ".*spawn_agent"),
         ("promotion-check.py", "PostToolUse", "apply_patch|Bash"),
         ("prose-feedback.py", "PostToolUse", "apply_patch|Bash"),
-        ("audit-owed.py", "PostToolUse", "Bash"),
         ("notify.py", "Stop", None),
         ("review-gate.py", "Stop", None),
     ]

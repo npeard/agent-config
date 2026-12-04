@@ -373,21 +373,6 @@ Codex usage carries no prices, so it never estimates a cost.
   the reason `.pre-commit-config.yaml` excludes its directory from
   `mdformat`: the reference material is full of bare backslashes, and
   the formatter turns `\gate` into `\\gate`.
-- `hooks/audit-owed.py` -- on a commit touching `skills/`, `scripts/`,
-  `hooks/` or `AGENTS.md`, records the asset in a gitignored
-  `.audit-owed` and asks for *one* audit at branch end rather than one
-  per commit -- an audit that fired on all eight commits of a branch
-  would report the same findings eight times and get skimmed by the
-  fourth. A marker file rather than a message because context is lost to
-  compaction and session end, and `preflight` reads the marker, so a
-  fresh session picks up an audit an earlier one owed, and
-  `pixi run audit --clear-owed` is what ends it -- by stamping each
-  obligation with the hash it was discharged against rather than
-  deleting it, so an audit run too early re-opens by itself when the
-  asset next changes. Like every hook, it finds the repo through
-  `AGENT_CONFIG_REPO`, then `CLAUDE_CONFIG_REPO` (honored so an override
-  predating the rename keeps working), then the installer's
-  `~/.agents/agent-config` link.
 - `hooks/agent-model.py` -- denies an `Agent` dispatch that omits
   `model` when the agent type is a catch-all (`general-purpose`,
   `claude`, or absent), because those inherit the session model and this

@@ -63,7 +63,7 @@ def resolve(path: str) -> str:
     return os.path.realpath(os.path.normpath(path)).replace(os.sep, "/")
 
 
-# Same resolution order as audit-owed.py: the env overrides, then the link the
+# Resolution order: the env overrides, then the link the
 # installer writes, so the hook works from any clone path.
 MASTER_REPO = resolve(
     os.path.expanduser(
@@ -136,8 +136,7 @@ EXCLUDED_PATHS = (
 )
 
 # Heredoc stripping and destination extraction are still duplicated in
-# promotion-check.py (audit-owed.py has only the heredoc part); hook_lib holds
-# the tokenizer and command splitter alone. Keep the copies in step.
+# promotion-check.py; hook_lib holds the tokenizer and command splitter alone. Keep the copies in step.
 # Shell operators that send output into a file. The fd-prefixed forms (`2>`,
 # `1>>`) tokenize as a separate "2"/"1" word followed by the operator, so they
 # need no entries of their own.

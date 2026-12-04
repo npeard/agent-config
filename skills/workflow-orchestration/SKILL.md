@@ -290,10 +290,6 @@ the branch made false; the README holds no transient information.
 Durable rationale belongs in commit messages and the PR body, not the
 uncommitted spec.
 
-**And `config-audit` if the branch touched agent-config's own assets**
--- `.audit-owed` records that. A different question from `reflect`: not
-why something went wrong, but whether the system still earns its cost.
-
 ## Red flags
 
 | Thought                                                       | Reality                                                        |

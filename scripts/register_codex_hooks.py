@@ -47,7 +47,6 @@ CODEX_HOOKS = (
     HookSpec("spawn-agent-model.py", "PreToolUse", ".*spawn_agent"),
     HookSpec("promotion-check.py", "PostToolUse", "apply_patch|Bash"),
     HookSpec("prose-feedback.py", "PostToolUse", "apply_patch|Bash"),
-    HookSpec("audit-owed.py", "PostToolUse", "Bash"),
     HookSpec("notify.py", "Stop", None),
     HookSpec("review-gate.py", "Stop", None),
 )

@@ -820,86 +820,39 @@ class TestInterpreter:
 
 
 class TestAuditOwed:
-    """The marker is gitignored branch state, so nothing else can report it."""
+    """Owed is computed from what the branch changed, so no state file exists
+    to go stale or be forgotten."""
 
     def report_for(self, root):
         report = preflight.Report()
         preflight.check_audit_owed(report, root)
         return report.rows
 
-    def test_marker_with_assets_is_reported(self, tmp_path):
-        (tmp_path / ".audit-owed").write_text("scripts/x.py\nAGENTS.md\n")
-        rows = self.report_for(tmp_path)
+    def commit_file(self, repo, rel):
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n")
+        run_git(repo, "add", rel)
+        run_git(repo, "commit", "-qm", rel)
+
+    def test_preflight_audit_warning_from_git_diff(self, git_repo):
+        run_git(git_repo, "checkout", "-q", "-b", "feat/x")
+        self.commit_file(git_repo, "scripts/x.py")
+        self.commit_file(git_repo, "AGENTS.md")
+        rows = self.report_for(git_repo)
         assert len(rows) == 1
         status, label, detail, _ = rows[0]
         assert status == preflight.WARN and label == "audit"
         assert "2 config asset(s)" in detail and "pixi run audit" in detail
 
-    def test_absent_marker_is_silent(self, tmp_path):
-        assert self.report_for(tmp_path) == []
-
-    def test_empty_marker_is_silent(self, tmp_path):
-        """A hook that wrote nothing should not produce a standing warning."""
-        (tmp_path / ".audit-owed").write_text("\n\n")
-        assert self.report_for(tmp_path) == []
-
-    def test_a_directory_named_like_the_marker_is_silent(self, tmp_path):
-        (tmp_path / ".audit-owed").mkdir()
-        assert self.report_for(tmp_path) == []
-
-
-class TestAuditOwedBranchScoping:
-    """Each line is `<branch>\tasset`. Unscoped, the warning follows you to an
-    unrelated branch, and clearing it there discards the original obligation.
-
-    Driven through a real throwaway repo rather than a bare tmp_path: reading
-    the branch from the process cwd made these tests depend on whichever branch
-    the checkout was on, and two of them failed on `main` -- the state step 0
-    requires to be green.
-    """
-
-    def report_for(self, root):
-        report = preflight.Report()
-        preflight.check_audit_owed(report, root)
-        return report.rows
-
-    def on_branch(self, repo, name):
-        run_git(repo, "checkout", "-q", "-b", name)
-        return repo
-
-    def test_this_branch_s_entries_are_counted(self, git_repo):
-        self.on_branch(git_repo, "feat/x")
-        (git_repo / ".audit-owed").write_text(
-            "feat/x\tscripts/x.py\nfeat/x\tAGENTS.md\n"
-        )
-        assert "2 config asset(s)" in self.report_for(git_repo)[0][2]
-
-    def test_another_branch_s_entries_are_ignored(self, git_repo):
-        self.on_branch(git_repo, "feat/x")
-        (git_repo / ".audit-owed").write_text("feat/other\tscripts/x.py\n")
+    def test_non_config_changes_are_silent(self, git_repo):
+        run_git(git_repo, "checkout", "-q", "-b", "feat/x")
+        self.commit_file(git_repo, "docs/notes.md")
         assert self.report_for(git_repo) == []
 
-    def test_a_mixed_marker_counts_only_this_branch(self, git_repo):
-        self.on_branch(git_repo, "feat/x")
-        (git_repo / ".audit-owed").write_text(
-            "feat/other\tscripts/a.py\nfeat/x\tscripts/b.py\n"
-        )
-        assert "1 config asset(s)" in self.report_for(git_repo)[0][2]
-
-    def test_the_default_branch_sees_every_branch_s_entries(self, git_repo):
-        """Merged work is now the default branch's contents, so an obligation
-        recorded against a feature branch is no longer someone else's."""
-        (git_repo / ".audit-owed").write_text(
-            "feat/a\tscripts/a.py\nfeat/b\tscripts/b.py\n"
-        )
-        assert "2 config asset(s)" in self.report_for(git_repo)[0][2]
-
-    def test_an_unscoped_line_still_counts(self, git_repo):
-        """Written before scoping existed; the safe reading of an obligation
-        with no recorded owner is that it is still owed."""
-        self.on_branch(git_repo, "feat/x")
-        (git_repo / ".audit-owed").write_text("scripts/legacy.py\n")
-        assert "1 config asset(s)" in self.report_for(git_repo)[0][2]
+    def test_default_branch_is_silent(self, git_repo):
+        self.commit_file(git_repo, "scripts/x.py")
+        assert self.report_for(git_repo) == []
 
 
 class TestMemories:

@@ -1,7 +1,7 @@
 ---
 name: config-audit
-description: Use when a branch has changed agent-config's own skills, scripts, hooks or AGENTS.md, or when `.audit-owed` exists - judges the assembled agent config against the five agent-asset principles, on the axes no mechanical check can reach.
-compatibility: Requires this repository's Pixi environment and audit scripts. Git is required for branch-relative findings and audit obligations.
+description: Use when the user asks for a config audit (on request only, never automatically) - judges the assembled agent config against the five agent-asset principles, on the axes no mechanical check can reach.
+compatibility: Requires this repository's Pixi environment and audit scripts. Git is required for branch-relative findings.
 ---
 
 # Config audit
@@ -30,10 +30,7 @@ Reason from its output. Do not re-read every asset to form your own view
 of what it already told you -- principle 3 applies to the auditor, and
 the mechanical pass is the cheap half by construction.
 
-`pixi run audit --owed` lists what the marker has recorded since it was
-last cleared -- not necessarily everything the branch changed, since
-clearing mid-branch resets it. For the branch's true scope use
-`git diff --name-only main...HEAD`.
+For the branch's scope use `git diff --name-only main...HEAD`.
 
 `--help` for the rest. `--sha <asset>` gives the hash a ledger entry
 needs, so writing one never requires opening the script.
@@ -120,12 +117,6 @@ statement about the code -- "`mkdir(exist_ok=True)` is satisfied by a
 symlink, so it cannot establish a private directory" -- never as a
 correction to a previous note.
 
-Then clear the marker: `pixi run audit --clear-owed`. This is not
-tidying. `preflight` reports on the marker's presence, not on whether an
-audit ran, so a marker nobody clears becomes a standing warning -- and a
-warning that is always there is one everyone learns to scroll past,
-which is the same failure as a gate loosened to keep passing.
-
 A pass that changes nothing is a successful pass. Say so and stop.
 
 ## Red flags
@@ -142,6 +133,5 @@ A pass that changes nothing is a successful pass. Say so and stop.
 | "This asset is under its ceiling, so it is fine"      | A ceiling bounds growth. It does not make content worth reading.                                                                                                                                                             |
 | "These two skills feel similar, I'll merge them"      | State the boundary first. If you can state it, they are distinct.                                                                                                                                                            |
 | "I'll skip the ledger and mention it in the report"   | The report is gone next session. The ledger is what stops re-litigation.                                                                                                                                                     |
-| "The audit is done, I'll leave the marker"            | `preflight` warns on presence, not completion. `pixi run audit --clear-owed`.                                                                                                                                                |
 | "The audit is red, I'll re-grant now to get it green" | Read it again. An exception on an asset this branch changed is *awaiting*, exits 0, and is due once at branch end. Re-granting to clear a warning that is not there is the churn this section exists to stop.                |
 | "I should record how the previous note was wrong"     | No. Git holds the drafts. State the boundary the code enforces now; keep a past mistake only as a constraint on the code, never as a correction to a note.                                                                   |

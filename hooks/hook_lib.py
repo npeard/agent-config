@@ -35,8 +35,7 @@ def tokenize(line: str) -> "list[str] | None":
 
     An unbalanced quote returns None rather than a guess. A hook that lifts
     paths out of the command could otherwise invent a destination that was
-    never written; audit-owed.py, which only asks about the command verb,
-    retries on its own.
+    never written.
     """
     doubled = NATIVE_WINDOWS_PATH.sub(lambda m: m.group(0).replace("\\", "\\\\"), line)
     lexer = shlex.shlex(doubled, posix=True, punctuation_chars=True)
@@ -55,8 +54,8 @@ SEPARATOR_CHARS = frozenset(";&|(){}")
 def shell_commands(text: str, tokenizer) -> "list[list[str]]":
     """Word lists, one per simple command; a newline separates like `;`.
 
-    `tokenizer` is passed in because audit-owed retries an unreadable line with
-    its quotes stripped and the others must not. A line it cannot read is
+    `tokenizer` is passed in so a caller can choose how an unreadable line is
+    handled. A line it cannot read is
     skipped, not the whole text: aborting everything silenced a hook for the
     entire invocation over one unparsable line.
     """

@@ -9,8 +9,6 @@
     `written_paths`, `project_root`, `stamp_dir`, `EXCLUDED_PATHS`
   - `promotion-check.py`: `canonical`, `without_heredocs`, `tokenize`,
     `shell_commands`, `destinations`, `written_paths`
-  - `audit-owed.py`: `without_heredocs`, `tokenize` (its copy alone
-    retries without quotes), `shell_commands`
   - `prose-feedback.py`: `resolve`, `canonical`, `stamp_dir`,
     `EXCLUDED_PATHS` (it detects Bash writes from observed file changes,
     so it no longer carries the shell parser)

@@ -1018,101 +1018,6 @@ def triage(
     return live, awaiting, suppressed
 
 
-MARKER = ".audit-owed"
-
-
-def current_branch(root: Path) -> str:
-    """The checked-out branch, or "" when git cannot say.
-
-    The marker is scoped by branch because the obligation is: an audit is owed
-    for the assets *this* branch changed. Without scoping, switching branches
-    carries the warning across, and the obvious fix -- clearing it -- discards
-    an obligation the other branch genuinely had.
-    """
-    try:
-        out = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "--abbrev-ref", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return out.stdout.strip()
-
-
-def parse_marker(text: str) -> tuple[list[tuple[str, str]], dict[tuple[str, str], str]]:
-    """Split marker lines into obligations and discharges.
-
-    Three line shapes share the file, distinguished by field count:
-
-    - `asset` -- an obligation written before branch scoping existed.
-      Attributed to no branch, so it counts for every one: the safe reading
-      of an obligation with no recorded owner is that it is still owed.
-    - `branch<TAB>asset` -- an obligation, written by hooks/audit-owed.py.
-    - `branch<TAB>asset<TAB>sha` -- a discharge: an audit was run against the
-      asset while it hashed to `sha`.
-
-    Obligations carry an empty branch when unscoped, which callers compare
-    against their own branch permissively.
-    """
-    obligations: list[tuple[str, str]] = []
-    discharges: dict[tuple[str, str], str] = {}
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        fields = line.split("\t")
-        if len(fields) == 1:
-            obligations.append(("", fields[0]))
-        elif len(fields) == 2:
-            obligations.append((fields[0], fields[1]))
-        else:
-            # Extra fields are ignored rather than rejected, so a future field
-            # cannot make an old reader treat a discharge as an obligation --
-            # which would warn about an audit that had in fact been run.
-            discharges[(fields[0], fields[1])] = fields[2]
-    return obligations, discharges
-
-
-def owed_assets(root: Path, branch: str, *, any_branch: bool) -> list[str]:
-    """Assets `branch` owes an audit for, discharges subtracted.
-
-    The obligation line survives `--clear-owed`; what the clear adds is a
-    discharge, and the discharge answers the obligation only while the asset
-    still hashes to what was audited. That is what makes clearing early
-    self-correcting -- the stamp stands until the asset changes and the
-    obligation surfaces again on its own, with no second write from the hook
-    and no memory of whether an audit ever happened being thrown away.
-
-    `any_branch` is how the default branch reports: merged work is now this
-    branch's contents, so an obligation recorded against feat/x is the default
-    branch's to discharge, and reporting only matching lines lost it silently.
-    """
-    marker = root / MARKER
-    if not marker.is_file():
-        return []
-    obligations, discharges = parse_marker(marker.read_text(encoding="utf-8"))
-    out = set()
-    for recorded, asset in obligations:
-        if recorded and not any_branch and recorded != branch:
-            continue
-        current = asset_sha(root, asset)
-        # Any branch's discharge counts, because it is the hash that certifies
-        # the audit, not who ran it -- and a discharge from elsewhere can only
-        # match if that branch audited this exact content.
-        # A missing asset stays owed here rather than lapsing: no discharge can
-        # match a file that is gone, and deleting a skill is itself a config
-        # change worth looking at. `--clear-owed` is what retires it, because
-        # that is the step that cannot stamp a hash it has no file for.
-        if current is not None and any(
-            sha == current for (_, a), sha in discharges.items() if a == asset
-        ):
-            continue
-        out.add(asset)
-    return sorted(out)
-
-
 def default_branch(root: Path) -> str:
     """Best-effort default-branch name. Mirrors preflight's resolver."""
     try:
@@ -1156,121 +1061,6 @@ def default_branch(root: Path) -> str:
     return "main"
 
 
-def live_branches(root: Path) -> set[str]:
-    """Branch names git still knows about."""
-    try:
-        out = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(root),
-                "for-each-ref",
-                "--format=%(refname:short)",
-                "refs/heads",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return set()
-    return {line.strip() for line in out.stdout.splitlines() if line.strip()}
-
-
-def render_marker(
-    obligations: list[tuple[str, str]], discharges: dict[tuple[str, str], str]
-) -> list[str]:
-    """The inverse of parse_marker. The only place a marker line is written,
-    so the three shapes have one definition rather than one per caller."""
-    lines = [f"{b}\t{a}" if b else a for b, a in sorted(set(obligations))]
-    lines += [f"{b}\t{a}\t{sha}" for (b, a), sha in sorted(discharges.items())]
-    return lines
-
-
-def clear_owed(root: Path) -> str:
-    """Discharge this branch's obligations, stamping what was audited.
-
-    Clearing used to delete the lines, which threw away the only evidence an
-    audit had happened: afterwards nothing could tell a branch that had never
-    been audited from one audited and then edited again. The obligation now
-    survives and a `branch<TAB>asset<TAB>sha` discharge is recorded beside it,
-    so `owed_assets` can answer by hash -- the same expiry mechanism
-    `audit-ledger.toml` uses, for the same reason.
-
-    Reports honestly when git cannot name the branch: an earlier version kept
-    every scoped line in that case and still printed "cleared", so the audit
-    looked closed while preflight went on warning forever.
-
-    Dead-branch lines are pruned because they are otherwise unreachable --
-    clearing only ever touched the current branch, so every merged-and-deleted
-    branch left a line nobody could remove.
-    """
-    marker = root / MARKER
-    if not marker.is_file():
-        return "no audit owed"
-    obligations, discharges = parse_marker(marker.read_text(encoding="utf-8"))
-    branch = current_branch(root)
-
-    if not branch:
-        # Only unscoped lines can be attributed to "here" with confidence, and
-        # they carry no branch to stamp a discharge against, so they are
-        # dropped rather than recorded.
-        scoped = [(b, a) for b, a in obligations if b]
-        dropped = len(obligations) - len(scoped)
-        if not dropped:
-            return (
-                f"git could not name the current branch, so {len(scoped)} "
-                "branch-scoped entry(s) were left alone. Nothing cleared."
-            )
-        _write_marker(marker, render_marker(scoped, discharges))
-        return f"cleared {dropped} unscoped entry(s)"
-
-    # On the default branch, merged work is now this branch's contents, so its
-    # obligation is this branch's to discharge. But a branch that is still
-    # alive and unmerged has not handed anything over -- dropping its line here
-    # destroyed an obligation nobody had discharged. So the rule is the same on
-    # either side: keep other branches that still exist, prune the rest.
-    alive = live_branches(root)
-
-    # Unscoped entries have no branch to survive as, so they prune here.
-    survivors = {branch, *alive} - {""}
-    kept = [(b, a) for b, a in obligations if b in survivors]
-    keep_di = {(b, a): sha for (b, a), sha in discharges.items() if b in survivors}
-    pruned = (len(obligations) - len(kept)) + (len(discharges) - len(keep_di))
-
-    mine = [a for b, a in kept if b == branch]
-    for asset in mine:
-        digest = asset_sha(root, asset)
-        # An asset the branch deleted has nothing left to audit and no hash to
-        # stamp, so the obligation lapses rather than nagging forever.
-        if digest is None:
-            kept.remove((branch, asset))
-        else:
-            keep_di[(branch, asset)] = digest
-
-    # Counted from the obligations discharged, not from how many lines the file
-    # lost. Clearing no longer removes lines, so line arithmetic reported
-    # "cleared 0 entry(s)" for a branch whose single obligation had just been
-    # recorded against its hash.
-    others = sum(1 for b, _ in kept if b != branch)
-    parts = [f"cleared {len(mine)} obligation(s), recorded as audited"]
-    if pruned:
-        parts.append(f"pruned {pruned} stale entry(s)")
-    if others:
-        parts.append(f"{others} left for other branches")
-    _write_marker(marker, render_marker(kept, keep_di))
-    return "; ".join(parts)
-
-
-def _write_marker(marker: Path, kept: list[str]) -> None:
-    """Write the surviving lines back, or remove an emptied marker."""
-    if kept:
-        marker.write_text("\n".join(kept) + "\n", encoding="utf-8")
-    else:
-        marker.unlink()
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Audit this repo's assets against the five agent-asset principles."
@@ -1286,16 +1076,6 @@ def main(argv: list[str] | None = None) -> int:
         help="report accepted exceptions as findings too",
     )
     parser.add_argument(
-        "--owed",
-        action="store_true",
-        help="list the assets this branch owes an audit for",
-    )
-    parser.add_argument(
-        "--clear-owed",
-        action="store_true",
-        help="record this branch's audit as done, stamping what was audited",
-    )
-    parser.add_argument(
         "--sha",
         metavar="ASSET",
         help="print an asset's content hash, for writing a ledger entry",
@@ -1306,28 +1086,6 @@ def main(argv: list[str] | None = None) -> int:
         help="fail on warnings too, for an unsupervised run",
     )
     args = parser.parse_args(argv)
-
-    if args.owed:
-        # preflight asks through this rather than parsing the marker itself, so
-        # the branch-scoped format has exactly one owner.
-        branch = current_branch(REPO_ROOT)
-        assets = owed_assets(
-            REPO_ROOT, branch, any_branch=branch == default_branch(REPO_ROOT)
-        )
-        if args.json:
-            print(json.dumps({"owed": assets}, indent=2))
-        else:
-            print("\n".join(assets) if assets else "no audit owed")
-        return 0
-
-    if args.clear_owed:
-        # A warning nobody can clear is a warning everyone learns to ignore,
-        # which is the failure the house rule about flaky gates names. The hook
-        # that wrote the marker says to clear it in additionalContext -- i.e.
-        # in exactly the context this design calls unreliable -- so clearing it
-        # has to be a command the skill can name.
-        print(clear_owed(REPO_ROOT))
-        return 0
 
     if args.sha:
         digest = asset_sha(REPO_ROOT, args.sha)

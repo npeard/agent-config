@@ -12,7 +12,6 @@ or ledgered" checkable rather than asserted.
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import audit_assets
@@ -818,41 +817,6 @@ class TestOverlap:
         assert score < 0.25, f"{first} and {second} now overlap at {score:.2f}"
 
 
-class TestClearOwed:
-    """A warning nobody can clear is a warning everyone learns to ignore."""
-
-    def test_clear_owed_removes_the_marker(self, monkeypatch, tmp_path, capsys):
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", tmp_path)
-        marker = tmp_path / ".audit-owed"
-        marker.write_text("scripts/x.py\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert not marker.exists()
-        assert "cleared" in capsys.readouterr().out
-
-    def test_clear_owed_drops_an_unscoped_legacy_line(
-        self, monkeypatch, tmp_path, capsys
-    ):
-        """Its "branch" field is the asset path, so testing that against the
-        current branch never matched and the line could never be cleared."""
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", tmp_path)
-        marker = tmp_path / ".audit-owed"
-        marker.write_text("scripts/legacy.py\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert not marker.exists()
-
-    def test_clear_owed_keeps_another_branch_s_entries(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", tmp_path)
-        marker = tmp_path / ".audit-owed"
-        marker.write_text("other\tscripts/x.py\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert marker.read_text().strip() == "other\tscripts/x.py"
-
-    def test_clear_owed_with_no_marker_says_so(self, monkeypatch, tmp_path, capsys):
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", tmp_path)
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert "no audit owed" in capsys.readouterr().out
-
-
 class TestP5Severity:
     """The rule splits on how foreign the content is, not on how loud the sink
     is. Narrowing to high-severity sinks alone was the obvious move and would
@@ -1137,115 +1101,6 @@ class TestBinaryFilesInSkillDirs:
         write_skill(fake_root, "img", "Use when img")
         (fake_root / "skills" / "img" / "x.png").write_bytes(b"\x00\x01\x02")
         audit_assets.audit(fake_root)
-
-
-class TestDischargeIsRecorded:
-    """Clearing used to delete the marker, so nothing could tell "never
-    audited" from "audited, then changed again". The obligation is now stamped
-    with the hash it was discharged against, which is what lets a premature
-    clear correct itself instead of silently standing."""
-
-    def write_asset(self, root: Path, body: str = "x = 1\n") -> str:
-        (root / "scripts").mkdir(parents=True, exist_ok=True)
-        (root / "scripts" / "x.py").write_text(body)
-        return "scripts/x.py"
-
-    def test_clearing_stamps_the_hash_rather_than_forgetting(
-        self, monkeypatch, git_repo, capsys
-    ):
-        asset = self.write_asset(git_repo)
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", git_repo)
-        (git_repo / ".audit-owed").write_text(f"main\t{asset}\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert "cleared" in capsys.readouterr().out
-        recorded = (git_repo / ".audit-owed").read_text().splitlines()
-        digest = audit_assets.asset_sha(git_repo, asset)
-        # The obligation survives; the discharge is what answers it. Consuming
-        # the obligation instead left nothing for a later edit to re-open.
-        assert recorded == [f"main\t{asset}", f"main\t{asset}\t{digest}"]
-
-    def test_editing_an_audited_asset_re_opens_it_with_no_hook_write(
-        self, monkeypatch, git_repo, capsys
-    ):
-        """The self-correcting property. An earlier version consumed the
-        obligation on clear, so `owed_assets` had nothing to report against and
-        a branch audited too early stayed silent until the hook next fired."""
-        asset = self.write_asset(git_repo)
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", git_repo)
-        (git_repo / ".audit-owed").write_text(f"main\t{asset}\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        capsys.readouterr()
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=False) == []
-        self.write_asset(git_repo, "x = 2\n")
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=False) == [asset]
-
-    def test_the_default_branch_sees_every_branch_s_obligations(self, git_repo):
-        """Merged work is the default branch's contents, so an obligation
-        recorded against feat/x is now its to discharge."""
-        asset = self.write_asset(git_repo)
-        (git_repo / ".audit-owed").write_text(f"feat/x\t{asset}\n")
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=False) == []
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=True) == [asset]
-
-    def test_the_count_reports_obligations_not_lines_lost(
-        self, monkeypatch, git_repo, capsys
-    ):
-        """Clearing converts rather than deletes, so counting the file's lost
-        lines reported "cleared 0 entry(s)" for a branch whose one obligation
-        had just been recorded."""
-        asset = self.write_asset(git_repo)
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", git_repo)
-        (git_repo / ".audit-owed").write_text(f"main\t{asset}\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert "cleared 1 obligation(s)" in capsys.readouterr().out
-
-    def test_an_asset_unchanged_since_its_audit_is_not_owed(self, git_repo):
-        asset = self.write_asset(git_repo)
-        digest = audit_assets.asset_sha(git_repo, asset)
-        (git_repo / ".audit-owed").write_text(
-            f"main\t{asset}\nmain\t{asset}\t{digest}\n"
-        )
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=False) == []
-
-    def test_an_asset_changed_since_its_audit_is_owed_again(self, git_repo):
-        asset = self.write_asset(git_repo)
-        stale = audit_assets.asset_sha(git_repo, asset)
-        self.write_asset(git_repo, "x = 2\n")
-        (git_repo / ".audit-owed").write_text(
-            f"main\t{asset}\nmain\t{asset}\t{stale}\n"
-        )
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=False) == [asset]
-
-    def test_a_discharge_alone_never_makes_an_asset_owed(self, git_repo):
-        """The stamp is a record that the audit happened, not a request for
-        one. Read as an obligation it would make every cleared branch dirty."""
-        asset = self.write_asset(git_repo)
-        (git_repo / ".audit-owed").write_text(f"main\t{asset}\tdeadbeef\n")
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=False) == []
-
-    def test_a_vanished_asset_lapses_rather_than_being_stamped(
-        self, monkeypatch, git_repo
-    ):
-        """An obligation for a file the branch deleted has nothing left to
-        audit, and there is no hash to stamp it against."""
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", git_repo)
-        (git_repo / ".audit-owed").write_text("main\tscripts/gone.py\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert not (git_repo / ".audit-owed").exists()
-
-    def test_another_branch_s_discharge_survives_this_branch_s_clear(
-        self, monkeypatch, git_repo
-    ):
-        asset = self.write_asset(git_repo)
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", git_repo)
-        subprocess.run(
-            ["git", "branch", "other"], cwd=git_repo, check=True, capture_output=True
-        )
-        (git_repo / ".audit-owed").write_text(
-            f"other\tscripts/y.py\tcafe\nmain\t{asset}\n"
-        )
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert "other\tscripts/y.py\tcafe" in (git_repo / ".audit-owed").read_text()
 
 
 class TestRegrantGrace:

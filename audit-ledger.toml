@@ -21,9 +21,7 @@
 # The claude-config -> agent-config rename (2026-09-15) expired three P5
 # entries by changing their bytes, which is the rule working as intended.
 # Each was re-granted after diffing the asset: friction.py and
-# prose-writing.py changed only the repo name, and audit-owed.py also gained
-# an AGENT_CONFIG_REPO/CLAUDE_CONFIG_REPO fallback, which does not touch the
-# read/emit boundary any of the three notes reason about.
+# prose-writing.py changed only the repo name.
 
 [[decision]]
 asset = "scripts/friction.py"
@@ -230,40 +228,6 @@ only change which paths match.
 
 Accepted rather than removed because the advisory is the feature: what may be
 quoted back is nothing the session did not write itself.
-"""
-
-[[decision]]
-asset = "hooks/audit-owed.py"
-principle = 5
-date = "2026-10-21"
-cause = "working-as-designed"
-outcome = "tier-0"
-asset_sha = "f19c7de840e047db50ef6de13214fc026dc8009243524ee17af097159a294e71"
-note = """
-The hook reads `git diff-tree` paths and the marker file, and emits asset
-paths into `additionalContext` -- content this repo did not author reaching
-the place an instruction would be obeyed. Real, and mitigated at the sink
-rather than by trusting the source.
-
-Each path is emitted as a JSON string literal and the list is capped at four,
-the same framing rule friction.py's excerpt uses, so a crafted filename is
-visibly quoted data and cannot terminate its own quoting. Git quotes control
-characters in `diff-tree` output, so a path containing a tab or newline
-arrives with a leading quote, fails the prefix match in `is_config_asset`,
-and never reaches the tab-separated marker.
-
-Nothing else from either source reaches a sink. The commit gate tokenizes
-`tool_input.command` -- the least trustworthy field in the payload -- with
-hook_lib.tokenize (native-Windows backslashes doubled, one retry with quote
-characters stripped) and the shared command splitter, and yields only a
-boolean: no token from it is emitted or written to the marker. The retry is
-safe here because the hook asks only about the command verb. The cwd guard
-maps `git rev-parse --git-common-dir` to the marker location, and neither
-that path nor the branch name is emitted. `master_repo()` leaves "~" to
-`os.path.expanduser`. Marker writes are O_APPEND under an exclusive lock
-(`msvcrt`/`fcntl`, on a descriptor the hook opened on a path it computed), and
-a marker holding undecodable bytes is read as empty. The only import beyond
-the standard library is the sibling hook_lib, which holds no state of its own.
 """
 
 [[decision]]
@@ -603,7 +567,7 @@ come from `git ls-files`. The match runs after separators are made "/", and a
 path with no relative form (another Windows drive) stays absolute, so its ":"
 sends it through json.dumps. The repeat-suppression stamp stores a sha256 of
 the emitted lines under hook_lib.stamp_dir and is compared, never emitted, so
-it adds no path to context. Same framing rule as audit-owed.py and
+it adds no path to context. Same framing rule as
 friction.py.
 """
 
