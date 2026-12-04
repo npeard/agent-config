@@ -13,7 +13,7 @@ import new_report
 import pytest
 import report_check
 import report_plotting
-from conftest import REPO_ROOT, TITLE, scaffold
+from conftest import AUTHOR, REPO_ROOT, TITLE, scaffold
 
 
 def tree(root: Path) -> set[str]:
@@ -175,7 +175,15 @@ def test_refuses_dirs_without_a_common_root(repo, capsys):
     # A drive other than the repo's, which need not exist: nothing is written.
     other = "Q:" if not str(repo).upper().startswith("Q:") else "R:"
     code = new_report.main(
-        [str(repo / "reports/demo"), "--shared", f"{other}/shared", "--title", TITLE]
+        [
+            str(repo / "reports/demo"),
+            "--shared",
+            f"{other}/shared",
+            "--title",
+            TITLE,
+            "--author",
+            AUTHOR,
+        ]
     )
     assert code == 1
     assert "share a root" in capsys.readouterr().err
@@ -189,7 +197,14 @@ def test_refuses_a_report_outside_the_existing_shared_root(repo, capsys):
     code = new_report.main(
         [
             str(repo / "elsewhere/demo"),
-            *("--shared", str(repo / "reports/_shared"), "--title", TITLE),
+            *(
+                "--shared",
+                str(repo / "reports/_shared"),
+                "--title",
+                TITLE,
+                "--author",
+                AUTHOR,
+            ),
         ]
     )
     assert code == 1
@@ -252,3 +267,17 @@ def edit_text(path: Path, old: str, new: str) -> None:
     text = path.read_text(encoding="utf-8")
     assert old in text
     path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_new_report_requires_author(repo):
+    with pytest.raises(SystemExit):
+        new_report.main(
+            [str(repo / "reports/demo"), "--shared", str(repo / "s"), "--title", TITLE]
+        )
+
+
+def test_report_has_attribution(repo):
+    scaffold(repo, "reports/demo")
+    typ = (repo / "reports/demo/report.typ").read_text(encoding="utf-8")
+    assert f'#attribution(author: "{AUTHOR}", title: "{TITLE}")' in typ
+    assert "please cite" in (repo / "reports/_shared/theme.typ").read_text()
