@@ -4,12 +4,16 @@
 """Hand off a branch only after an independent review, keyed by a log in the git dir.
 
 Seven of 14 orchestrated deliveries in transcript mining reached the user
-before code-review and simplify ran, and four users complained. The rule was in
+before code-review and simplify ran, drawing four user complaints. The rule was in
 workflow-orchestration and was skipped or replaced by a weaker review.
 
 `<git-dir>/review-gate.log` is append-only, one `<branch>\\t<kind>\\t<sha>` line
 per event. `missing()` reads only the lines after the branch's last `handoff`,
-so a review before an earlier hand-off never covers later commits. The log
+so a review before an earlier hand-off never covers later commits.
+
+Trust boundary: git output (branch names, paths) only selects which kinds
+are required; the block reason printed to stdout is built from the fixed KINDS
+names, never from repository text. The log
 stores no sha comparison: the Skill call marks a review *starting*, and the
 hand-off rule rather than sha arithmetic is what makes that sufficient.
 Codex has no Skill tool, so there records come from `review-gate record <kind>`.

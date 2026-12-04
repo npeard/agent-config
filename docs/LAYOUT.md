@@ -400,6 +400,10 @@ Codex usage carries no prices, so it never estimates a cost.
   capped command to re-issue), asks before a benchmark on a loaded
   machine, and notes a test run over 120 s (the docstring has the
   measured case).
+- `hooks/review-gate.py` -- blocks a main-session Stop on a branch ahead
+  of the default until the required reviews (code-review, simplify;
+  narrative and results reviews for `.typ`/`.tex`) are logged since the
+  last hand-off (the docstring has the measured case).
 - `hooks/notify.py` -- plays a sound and posts a desktop banner when the
   turn genuinely comes back to you: the work finished (`Stop`), a tool
   wants permission (`Notification`), or Claude is asking a question

@@ -1,6 +1,6 @@
 ---
 name: reflect
-description: Use when recurring friction needs a durable fix - diagnoses why it recurs before deciding what to change, checks whether an existing tool or a missing standard one already answers it, and consolidates duplicated concepts. Run when the user brings friction notes, at branch completion, or on request.
+description: Use when recurring friction needs a durable fix - diagnoses why it recurs before deciding what to change, checks whether an existing tool or a missing standard one already answers it, and consolidates duplicated concepts. Run only when the user brings friction notes or asks for it.
 compatibility: Full operation requires this repository's Pixi tasks and Python scripts; transcript analysis currently supports Claude Code only.
 ---
 
