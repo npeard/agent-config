@@ -34,10 +34,10 @@ from check_forward_refs import strip_typst_comments
 # A Snakefile is not Python (`rule all:`), so only the literal is parsed.
 REGISTRY = re.compile(r"^FIGURES\s*=\s*(\{[^}]*\})", re.MULTILINE)
 DOCUMENT = re.compile(r"^DOCUMENT\s*=\s*(\"[^\"\n]*\"|'[^'\n]*')", re.MULTILINE)
-# With or without `#`, since code mode (`#grid(fig("a"))`) drops it; the
-# lookbehind keeps `my-fig(` or `subfig(` from counting.
 ATTRIBUTION_CALL = re.compile(r"(?<![\w-])#attribution\(")
 TEX_EXEMPT = re.compile(r"^%\s*attribution-exempt:", re.MULTILINE)
+# With or without `#`, since code mode (`#grid(fig("a"))`) drops it; the
+# lookbehind keeps `my-fig(` or `subfig(` from counting.
 FIG_CALL = re.compile(r'(?<![\w-])fig\(\s*"([^"]*)"')
 
 

@@ -44,7 +44,7 @@ THEME_TYP = """\
 }
 
 // Under the title, so a copy of the document carries its provenance.
-#let attribution(author: none, title: none) = align(center, text(
+#let attribution(author, title) = align(center, text(
   size: 9pt,
   [(c) #datetime.today().year() #author. If you use or adapt this work, please cite:
   #author, #emph(title), #datetime.today().year().],
@@ -152,7 +152,7 @@ REPORT_TYP = Template("""\
 #import "$theme": attribution, figures-in, report-theme
 
 #show: report-theme.with(title: "$typst_title")
-#attribution(author: "$typst_author", title: "$typst_title")
+#attribution("$typst_author", "$typst_title")
 
 #let fig = figures-in("$figures")
 

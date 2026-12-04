@@ -279,5 +279,5 @@ def test_new_report_requires_author(repo):
 def test_report_has_attribution(repo):
     scaffold(repo, "reports/demo")
     typ = (repo / "reports/demo/report.typ").read_text(encoding="utf-8")
-    assert f'#attribution(author: "{AUTHOR}", title: "{TITLE}")' in typ
+    assert f'#attribution("{AUTHOR}", "{TITLE}")' in typ
     assert "please cite" in (repo / "reports/_shared/theme.typ").read_text()

@@ -147,9 +147,8 @@ it repeats something already stated on the line above) or check the
 render. This is the same class as container overflow below, but it
 happens in normal flow with no fixed height anywhere.
 
-A scaffolded report calls `#attribution(author:, title:)` (from the
-shared theme) under its title; `report-check` flags a document without
-it.
+A scaffolded report calls `#attribution(author, title)` (from the shared
+theme) under its title; `report-check` flags a document without it.
 
 ## Loud failures: no rule needed
 
