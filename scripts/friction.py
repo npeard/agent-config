@@ -181,17 +181,6 @@ BENIGN = "benign-nonzero-exit"
 
 UNCLASSIFIED = "unclassified"
 
-# How a ledgered decision's friction was found, which determines which of the
-# ledger's rules apply to it. `transcript` is the default and the case this
-# script automates: the class name must be one CLASSES emits, and
-# `count_at_decision` drives the doubling rule that reopens it. `observed`
-# friction was found by doing the work rather than by mining sessions -- the
-# reflect skill's "take the friction from the branch just finished" -- so
-# nothing counts it and the doubling rule cannot apply.
-TRANSCRIPT = "transcript"
-OBSERVED = "observed"
-SOURCES = (TRANSCRIPT, OBSERVED)
-
 
 def ledger_path() -> Path:
     """The canonical ledger, preferring agent-config over this checkout."""
@@ -366,7 +355,7 @@ def iter_selected_errors(
     )
 
 
-def classify(text: str, classes: tuple[tuple[str, str], ...] = CLASSES) -> list[str]:
+def classify(text: str, classes: tuple[tuple[str, str], ...]) -> list[str]:
     """All classes matching this error text.
 
     Falls back to BENIGN for a non-zero exit carrying no recognizable failure,
@@ -403,10 +392,10 @@ class Tally:
 
 
 def tally(paths: list[Path], since: str = "") -> dict[str, Tally]:
-    return tally_errors(iter_errors(paths, since))
+    return tally_errors(iter_errors(paths, since), CLASSES)
 
 
-def tally_errors(errors, classes: tuple[tuple[str, str], ...] = CLASSES):
+def tally_errors(errors, classes: tuple[tuple[str, str], ...]):
     tallies: dict[str, Tally] = defaultdict(Tally)
     for session, timestamp, text in errors:
         for name in classify(text, classes):
@@ -420,15 +409,6 @@ def read_ledger(path: Path | None = None) -> tuple[dict[str, dict], str | None]:
     The reason is returned rather than swallowed because silently reporting
     zero decisions looks identical to having made none -- the same class of
     bug as a check that cannot run reporting success. Callers surface it.
-
-    Only `source = "transcript"` decisions are returned, because this dict has
-    exactly one consumer -- `is_actionable`, deciding whether to re-propose a
-    mined class. An `observed` decision names friction found by doing the work
-    (a Git warning, a build gotcha) rather than by mining a transcript, so no
-    classifier emits its name and no counter can double it. Including one here
-    would put a key in the suppression dict that can never match a tally: inert
-    today, and a silent suppressor the day someone adds a classifier with the
-    same name, having never supplied the `count_at_decision` that reopens it.
     """
     path = path or ledger_path()
     if not path.is_file():
@@ -437,11 +417,7 @@ def read_ledger(path: Path | None = None) -> tuple[dict[str, dict], str | None]:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (tomllib.TOMLDecodeError, OSError) as exc:
         return {}, f"ledger unreadable ({type(exc).__name__}); decisions ignored"
-    return {
-        d["class"]: d
-        for d in data.get("decision", [])
-        if "class" in d and d.get("source", TRANSCRIPT) == TRANSCRIPT
-    }, None
+    return {d["class"]: d for d in data.get("decision", []) if "class" in d}, None
 
 
 def load_ledger(path: Path | None = None) -> dict[str, dict]:
@@ -527,7 +503,8 @@ def review_bundle(
     paths: list[Path],
     since: str = "",
     error_reader=iter_errors,
-    classes: tuple[tuple[str, str], ...] = CLASSES,
+    *,
+    classes: tuple[tuple[str, str], ...],
 ) -> None:
     """Everything a model needs to choose a tier, and nothing else."""
     actionable = [n for n, t in tallies.items() if is_actionable(n, t, ledger)]
@@ -581,10 +558,7 @@ def source_reader(human: bool):
 
         return read_human, HUMAN_CLASSES
 
-    def read_errors(paths, since: str):
-        return iter_selected_errors(*paths, since)
-
-    return read_errors, CLASSES
+    return (lambda paths, since: iter_selected_errors(*paths, since)), CLASSES
 
 
 def main(argv: list[str]) -> int:
@@ -645,7 +619,7 @@ def main(argv: list[str]) -> int:
             (claude_paths, codex_paths),
             since,
             read,
-            classes,
+            classes=classes,
         )
     else:
         render(tallies, ledger, args.all, since)
