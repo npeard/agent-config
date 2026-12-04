@@ -902,7 +902,7 @@ def check_audit_owed(report: Report, root: Path) -> None:
         WARN,
         "audit",
         f"{len(assets)} config asset(s) changed on this branch; "
-        "run `pixi run audit` and the config-audit skill before integrating",
+        "run `pixi run audit` before integrating",
     )
 
 
