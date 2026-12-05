@@ -210,11 +210,13 @@ against information gained, vectorization, caching. It writes
 `<git-dir>/compute-reviews/<HEAD sha>.md` (`sha:`, `pilot_wall_s:`,
 `projected_wall_s:`, `cheap_wins:` with a `- ` item each, applied or why
 rejected) and you point `<git-dir>/compute-gate` at it; the launching
-agent may not author it. Each new batch on a changed HEAD is gated
-again; `compute-guard` asks before a detached launch without a complete
-review. Freeze the imported code while the job runs. After compute, step
-6 covers only the diff since this review. Why: `examples.md` 5. Launch
-mechanics: `compute-job-safety`.
+agent may not author it, and the subagent must write it with the Write
+tool, since `compute-guard` logs the author of each write and refuses
+shell access to that directory. Each new batch on a changed HEAD is
+gated again; `compute-guard` asks before a detached launch without a
+complete review. Freeze the imported code while the job runs. After
+compute, step 6 covers only the diff since this review. Why:
+`examples.md` 5. Launch mechanics: `compute-job-safety`.
 
 ### 6. Review
 

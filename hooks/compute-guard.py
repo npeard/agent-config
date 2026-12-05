@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# claude-hook: PreToolUse Bash
+# claude-hook: PreToolUse Bash|Write|Edit
 # claude-hook: PostToolUse Bash
 """Keep shared-machine compute honest: thread caps, a load gate, slow-test notice.
 
@@ -30,6 +30,15 @@ hot loop, forcing a re-run. The rule was read, but a weaker review stood in for
 it, and nothing tied a launch to the gate. Keying on HEAD re-gates a new batch
 after any commit. Known false negatives: a launcher script, and a review file
 written without doing the review.
+
+Authorship is enforced, not requested: a Write or Edit of a file under
+`<git-dir>/compute-reviews/` is allowed and its author (the tool call's
+agent_id, or "main") appended to `compute-reviews/.authors`; a Bash command
+that mentions `compute-reviews/` is denied for a subagent and asked for the
+main session, since a heredoc would write a review with no author record. The
+gate then wants an author that is a subagent other than the launching one, so
+the launcher cannot pass it by writing the review itself. A review file with
+no author record fails, and a subagent can still be told what to write.
 
 PostToolUse: a test run that took over SLOW_TEST_SECONDS gets a note, using the
 `duration_ms` the host supplies (so no start time is stored).
@@ -274,7 +283,9 @@ GATE = (
     "Detached long-job launch with no compute review recorded for this HEAD. "
     "workflow-orchestration step 5: profile one unit at production size, have a "
     "fresh subagent (not you) review the imported modules plus that profile for "
-    "cheap speedups, and write its review to "
+    "cheap speedups, and have that subagent write its review with the Write tool "
+    "(a shell write to compute-reviews/ is refused and leaves no author record; "
+    "the launching agent may not author it) to "
     "<git-dir>/compute-reviews/<HEAD sha>.md with lines `sha: <HEAD>`, "
     "`pilot_wall_s: <n>`, `projected_wall_s: <n>`, and `cheap_wins:` followed by "
     "`- ` items (applied, or why rejected). Point <git-dir>/compute-gate at that "
@@ -283,6 +294,13 @@ GATE = (
     "a job under about an hour."
 )
 PILOT = "COMPUTE_PILOT=1"
+REVIEW_DIR = "compute-reviews"
+AUTHORS = ".authors"
+REVIEW_SHELL = (
+    "Shell access to compute-reviews/ is refused: a review written there would "
+    "carry no author record. Use the Write tool for the review file (and for "
+    "<git-dir>/compute-gate), by a fresh subagent that is not the launching agent."
+)
 REVIEW_LINES = (r"sha: (\S+)", r"pilot_wall_s: [\d.]+", r"projected_wall_s: [\d.]+")
 
 
@@ -337,9 +355,8 @@ def review_complete(path, head):
     return False
 
 
-def gate_recorded(cwd):
-    """Whether `compute-gate` in cwd's git dir names a complete review of the
-    current HEAD; True outside a repo, where there is nothing to key on."""
+def git_ids(cwd):
+    """(git dir, HEAD sha) of cwd, or None outside a repo."""
     import subprocess
 
     try:
@@ -352,18 +369,65 @@ def gate_recorded(cwd):
             timeout=3,
         ).stdout.split()
     except (OSError, subprocess.SubprocessError):
-        return True
-    git_dir, head = out
+        return None
+    return (Path(out[0]), out[1]) if len(out) == 2 else None
+
+
+def authored_by(git_dir, name):
+    """Who last wrote review file `name`, or None with no record."""
     try:
-        named = (Path(git_dir) / "compute-gate").read_text(encoding="utf-8").strip()
+        lines = (git_dir / REVIEW_DIR / AUTHORS).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    authors = [
+        p[1]
+        for p in (x.split("\t") for x in lines.splitlines())
+        if p[0] == name and len(p) == 2
+    ]
+    return authors[-1] if authors else None
+
+
+def gate_recorded(cwd, agent):
+    """Whether `compute-gate` in cwd's git dir names a complete review of the
+    current HEAD written by a subagent other than `agent`, the launching call's
+    agent_id (None for main); True outside a repo, where there is nothing to
+    key on."""
+    ids = git_ids(cwd)
+    if ids is None:
+        return True
+    git_dir, head = ids
+    try:
+        named = (git_dir / "compute-gate").read_text(encoding="utf-8").strip()
     except OSError:
         return False
     # Relative to the git dir, not the hook's cwd; an absolute path wins.
-    return review_complete(Path(git_dir) / named, head)
+    review = git_dir / named
+    author = authored_by(git_dir, review.name)
+    return review_complete(review, head) and author not in (None, "main", agent)
 
 
-def pre(command, in_subagent, cwd, background=False):
-    if detached_launches(command, background) and not gate_recorded(cwd):
+def record_author(path, agent, cwd):
+    """Append the author of a review file about to be written at `path`."""
+    ids = git_ids(cwd)
+    if ids is None:
+        return
+    reviews = ids[0] / REVIEW_DIR
+    target = Path(cwd, path)
+    if target.parent.resolve() != reviews.resolve():
+        return
+    reviews.mkdir(exist_ok=True)
+    with (reviews / AUTHORS).open("a", encoding="utf-8") as log:
+        log.write(f"{target.name}\t{agent or 'main'}\n")
+
+
+def pre(command, in_subagent, cwd, background=False, agent=None):
+    if f"{REVIEW_DIR}/" in command.replace("\\", "/"):
+        if in_subagent:
+            hook_lib.deny(REVIEW_SHELL)
+        else:
+            hook_lib.ask(REVIEW_SHELL + " Approve only for a read.")
+        return
+    if detached_launches(command, background) and not gate_recorded(cwd, agent):
         if in_subagent:
             hook_lib.deny(GATE + " Report back to the orchestrator.")
         else:
@@ -421,6 +485,10 @@ def post(command, duration_ms):
 def main():
     try:
         data = json.load(sys.stdin)
+        cwd = data.get("cwd") or os.getcwd()
+        if data["tool_name"] in ("Write", "Edit"):
+            record_author(data["tool_input"]["file_path"], data.get("agent_id"), cwd)
+            return
         if data["tool_name"] != "Bash":
             return
         command = data["tool_input"]["command"]
@@ -428,8 +496,9 @@ def main():
             pre(
                 command,
                 bool(data.get("agent_id")),
-                data.get("cwd") or os.getcwd(),
+                cwd,
                 data["tool_input"].get("run_in_background") is True,
+                data.get("agent_id"),
             )
         elif data["hook_event_name"] == "PostToolUse":
             post(command, data["duration_ms"])

@@ -351,11 +351,14 @@ REVIEW_BODY = (
 )
 
 
-def record_gate(repo, sha_line=None, body=REVIEW_BODY):
+def record_gate(repo, sha_line=None, body=REVIEW_BODY, author="sub1"):
     head = git_out(repo, "rev-parse", "HEAD")
     reviews = repo / ".git" / "compute-reviews"
     reviews.mkdir(exist_ok=True)
     review = reviews / f"{head}.md"
+    if author:
+        with (reviews / ".authors").open("a") as log:
+            log.write(f"{review.name}\t{author}\n")
     review.write_text(f"sha: {sha_line or head}\n{body}", encoding="utf-8")
     (repo / ".git" / "compute-gate").write_text(f"{review}\n", encoding="utf-8")
 
@@ -524,3 +527,77 @@ def test_non_launches_pass_without_a_gate(command, repo, monkeypatch, capsys):
 def test_outside_a_repo_the_launch_passes(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert pre(LAUNCH, monkeypatch, capsys) is None
+
+
+def write_review(repo, monkeypatch, capsys, agent_id=None, name="r.md", tool="Write"):
+    """Drive the PreToolUse Write hook as the host does."""
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool,
+        "tool_input": {"file_path": str(repo / ".git" / "compute-reviews" / name)},
+        "cwd": str(repo),
+        **({"agent_id": agent_id} if agent_id else {}),
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    compute_guard.main()
+    return capsys.readouterr().out
+
+
+def authors(repo):
+    return (repo / ".git" / "compute-reviews" / ".authors").read_text().splitlines()
+
+
+def test_a_write_to_the_review_dir_is_allowed_and_its_author_logged(
+    repo, monkeypatch, capsys
+):
+    assert write_review(repo, monkeypatch, capsys, agent_id="sub1") == ""
+    assert write_review(repo, monkeypatch, capsys, tool="Edit") == ""
+    assert authors(repo) == ["r.md\tsub1", "r.md\tmain"]
+
+
+def test_a_write_elsewhere_logs_no_author(repo, monkeypatch, capsys):
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": str(repo / "notes.md")},
+        "cwd": str(repo),
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    compute_guard.main()
+    assert not (repo / ".git" / "compute-reviews").exists()
+
+
+def test_a_review_authored_by_a_subagent_passes_the_main_launch(
+    repo, monkeypatch, capsys
+):
+    record_gate(repo, author="sub1")
+    assert pre(LAUNCH, monkeypatch, capsys) is None
+
+
+def test_a_review_authored_by_main_fails(repo, monkeypatch, capsys):
+    record_gate(repo, author="main")
+    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
+
+
+def test_a_review_with_no_author_record_fails(repo, monkeypatch, capsys):
+    record_gate(repo, author=None)
+    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
+
+
+def test_the_author_launching_its_own_review_fails(repo, monkeypatch, capsys):
+    record_gate(repo, author="sub1")
+    block = out("PreToolUse", LAUNCH, monkeypatch, capsys, agent_id="sub1")
+    assert block["permissionDecision"] == "deny"
+    assert out("PreToolUse", LAUNCH, monkeypatch, capsys, agent_id="sub2") is None
+
+
+@pytest.mark.parametrize(
+    ("extra", "decision"), [({}, "ask"), ({"agent_id": "sub1"}, "deny")]
+)
+def test_a_shell_write_to_the_review_dir_is_refused(
+    extra, decision, repo, monkeypatch, capsys
+):
+    command = "cat > .git/compute-reviews/x.md <<'EOF'\nsha: 1\nEOF"
+    block = out("PreToolUse", command, monkeypatch, capsys, **extra)
+    assert block["permissionDecision"] == decision
+    assert "Write tool" in block["permissionDecisionReason"]
