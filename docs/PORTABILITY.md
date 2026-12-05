@@ -32,31 +32,24 @@ repository owns only preferences and methods that hold across projects.
 policy is shared. A new host should require a new adapter, not a fork of
 the portable core.
 
-| Capability                 | Portable boundary               | Claude Code                       | Codex                                                                             | Other hosts                                                                 |
-| -------------------------- | ------------------------------- | --------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| User instructions          | Canonical Markdown              | `~/.claude/CLAUDE.md`             | `~/.codex/AGENTS.md`                                                              | Install at the host's user-instruction location                             |
-| Project instructions       | Project-owned guidance          | `CLAUDE.md`                       | `AGENTS.md`                                                                       | Prefer `AGENTS.md` when supported; otherwise add a thin host shim           |
-| User skills                | Agent Skills directories        | `~/.claude/skills`                | `~/.agents/skills`                                                                | Prefer `~/.agents/skills` when supported                                    |
-| Project skills             | Agent Skills directories        | `.claude/skills`                  | `.agents/skills`                                                                  | Prefer `.agents/skills` when supported                                      |
-| Lifecycle automation       | Shared policy behind an adapter | `settings.json` hooks             | Five mapped hooks in `~/.codex/hooks.json`; configuration requires `/hooks` trust | Host hook/extension API, when one exists                                    |
-| Subagents and model choice | Semantic work classification    | Claude agent and model vocabulary | Roles in `~/.codex/agents/` (from `codex/agents/`) that pin model and effort      | Host capability map; never put product model names in the portable contract |
-| Session analytics          | Normalized report input         | Claude transcript and cost reader | Codex v1 friction reader; rollout token reader; cost explicitly unpriced          | Provider reader or an explicit unsupported result                           |
-| Live integrations          | MCP                             | Supported                         | Supported                                                                         | MCP where available                                                         |
+| Capability                 | Portable boundary               | Claude Code                       | Codex                                                                        | Other hosts                                                                 |
+| -------------------------- | ------------------------------- | --------------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| User instructions          | Canonical Markdown              | `~/.claude/CLAUDE.md`             | `~/.codex/AGENTS.md`                                                         | Install at the host's user-instruction location                             |
+| Project instructions       | Project-owned guidance          | `CLAUDE.md`                       | `AGENTS.md`                                                                  | Prefer `AGENTS.md` when supported; otherwise add a thin host shim           |
+| User skills                | Agent Skills directories        | `~/.claude/skills`                | `~/.agents/skills`                                                           | Prefer `~/.agents/skills` when supported                                    |
+| Project skills             | Agent Skills directories        | `.claude/skills`                  | `.agents/skills`                                                             | Prefer `.agents/skills` when supported                                      |
+| Lifecycle automation       | Shared policy behind an adapter | `settings.json` hooks             | Mapped hooks in `~/.codex/hooks.json`; configuration requires `/hooks` trust | Host hook/extension API, when one exists                                    |
+| Subagents and model choice | Semantic work classification    | Claude agent and model vocabulary | Roles in `~/.codex/agents/` (from `codex/agents/`) that pin model and effort | Host capability map; never put product model names in the portable contract |
+| Session analytics          | Normalized report input         | Claude transcript and cost reader | Codex v1 friction reader; rollout token reader; cost explicitly unpriced     | Provider reader or an explicit unsupported result                           |
+| Live integrations          | MCP                             | Supported                         | Supported                                                                    | MCP where available                                                         |
 
 ## Codex lifecycle adapter
 
-The installer runs `scripts/register_codex_hooks.py` after it
-materializes the dev environment. The registrar merges these five
-supported policies into `~/.codex/hooks.json` without replacing foreign
-handlers:
-
-| Policy                      | Codex event and matcher                    |
-| --------------------------- | ------------------------------------------ |
-| Task commands               | `SessionStart`                             |
-| Prose-writing advisory      | `PreToolUse` for `apply_patch` and `Bash`  |
-| Promotion advisory          | `PostToolUse` for `apply_patch` and `Bash` |
-| Audit owed reminder         | `PostToolUse` `Bash`                       |
-| Completed-work notification | `Stop`                                     |
+The installer runs the
+[Codex hook registrar](../scripts/register_codex_hooks.py) after it
+materializes the dev environment. The registrar defines the supported
+events and matchers and merges them into `~/.codex/hooks.json` while
+preserving foreign handlers.
 
 The installer configures these entries but does not trust them. Review
 their commands and explicitly trust them through Codex `/hooks`;

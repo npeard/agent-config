@@ -3,8 +3,6 @@ __pycache__/
 .pytest_cache/
 .pixi
 .superpowers/
-.nightly-brief
-.nightly-log
 # Kept so a clone with a marker left by the removed audit-owed hook stays clean.
 .audit-owed
 .claude/worktrees/

@@ -56,21 +56,15 @@ from pathlib import Path
 
 import hook_lib
 
-
-def canonical(path: str) -> str:
-    """Resolved, forward-slashed and lowercased: the form every pattern test uses."""
-    return os.path.realpath(os.path.normpath(path)).replace(os.sep, "/").lower()
-
-
 # Resolution order: the env overrides, then the link the
 # installer writes, so the hook works from any clone path.
-MASTER_REPO = canonical(
+MASTER_REPO = hook_lib.resolve(
     os.path.expanduser(
         os.environ.get("AGENT_CONFIG_REPO")
         or os.environ.get("CLAUDE_CONFIG_REPO")
         or "~/.agents/agent-config"
     )
-)
+).lower()
 SUFFIXES = (".tex", ".typ")
 
 # Generated output, dependencies, agent configuration, and session-scoped
@@ -121,7 +115,7 @@ def relevant(path: str) -> bool:
     # Asked of the platform rather than pattern-matched, because the temp
     # directory is /tmp, /private/tmp or /var/folders/... depending on the
     # machine, and prose written there is by definition throwaway.
-    if path.startswith(canonical(tempfile.gettempdir()) + "/"):
+    if path.startswith(hook_lib.resolve(tempfile.gettempdir()).lower() + "/"):
         return False
     # fnmatchcase, not fnmatch: `path` is already lowercased, so fnmatch's
     # platform-dependent normcase would be a second, invisible normalization.
@@ -377,7 +371,11 @@ def file_lines(path, measured, session, share, elsewhere):
     this document's other references.
     """
     root, violations, sentences, inline, density = measured
-    here = [v for v in violations if canonical(v["file"]) == canonical(path)]
+    here = [
+        v
+        for v in violations
+        if hook_lib.resolve(v["file"]).lower() == hook_lib.resolve(path).lower()
+    ]
     # One line is kept for the metrics.
     lines = violation_lines(HERE_HEADER, here, root, share - 1)
     lines += violation_lines(ELSEWHERE_HEADER, elsewhere, root, share - 1 - len(lines))
@@ -549,7 +547,7 @@ def main():
             measured = list(pool.map(measure, paths))
     except Exception:  # noqa: BLE001 -- a feedback hook must never stop an edit
         return
-    reported = {canonical(p) for p in paths}
+    reported = {hook_lib.resolve(p).lower() for p in paths}
     listed, chunks, blocking = set(), [], False
     for path, item in zip(paths, measured):
         root = item[0]
@@ -557,7 +555,11 @@ def main():
         elsewhere = []
         if root not in listed:
             listed.add(root)
-            elsewhere = [v for v in item[1] if canonical(v["file"]) not in reported]
+            elsewhere = [
+                v
+                for v in item[1]
+                if hook_lib.resolve(v["file"]).lower() not in reported
+            ]
         lines, has_here = file_lines(path, item, session, share, elsewhere)
         file_blocks = named and has_here
         blocking = blocking or file_blocks

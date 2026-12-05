@@ -67,7 +67,6 @@ thresholds = "python scripts/thresholds.py --strict"
 review-gate-record = "python scripts/review_gate_record.py"
 register-hooks = "python scripts/register_hooks.py"
 audit = "python scripts/audit_assets.py"
-nightly = "python scripts/nightly.py"
 capture-codex = "python scripts/capture_codex_exec.py"
 
 [feature.dev.tasks]

@@ -81,7 +81,6 @@ pixi run suppressions               # every noqa must say why
 pixi run thresholds                 # assertion bounds a diff loosened
 pixi run audit                      # agent-asset principle breaches
                                     #   (--strict fails on warnings too)
-pixi run nightly                    # gate an unattended improvement pass
 pixi run test                       # pytest
 pixi run -e report test             # pytest, plus the end-to-end report builds
 pixi run precommit                  # pre-commit run --all-files
@@ -235,18 +234,6 @@ Codex usage carries no prices, so it never estimates a cost.
   needs. The first run's answer, recorded in the docstring, was that it
   would not: the largest reads wanted the file contents they fetched, so
   a check there redirects the cost instead of removing it.
-- `scripts/nightly.py` -- the gate on an unattended improvement pass, as
-  `pixi run nightly`. It runs `friction`, `audit --strict` and
-  `toolgaps`, none of which spend model context, and exits without
-  staging anything unless one crossed a bar it already owned. When one
-  did, it writes `.nightly-brief` naming what and stops: a model reads
-  that brief in a fresh session, runs `reflect`, and proposes a diff on
-  a branch that a human merges or discards. It will not stage a second
-  brief while the first is unread, and it fails loudly rather than
-  reading a crashed instrument as silence. The gate is the artifact --
-  asked what was frustrating, a model always answers, and SkillOpt
-  measured an ungated version of this loop falling from 0.554 to 0.026
-  over five nights while its gated twin lost nothing.
 - `scripts/dep_updates.py` -- dependency updates a pixi project could
   take, from both of its sources. `pixi upgrade --dry-run` owns the
   same-source half; this adds the cross-source half pixi does not look

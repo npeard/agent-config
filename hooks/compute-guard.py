@@ -218,15 +218,9 @@ def run_targets(words):
     return [words[0]]
 
 
-def simple_commands(command):
-    return [
-        unwrap(words) for words in hook_lib.shell_commands(command, hook_lib.tokenize)
-    ]
-
-
 def uncapped_xdist(command):
     # Raw words: unwrap() strips the assignments this looks for.
-    raw = hook_lib.shell_commands(command, hook_lib.tokenize)
+    raw = hook_lib.shell_commands(command)
     # Accelerate on macOS ignores OMP_NUM_THREADS and reads its own variable.
     required = ["OMP_NUM_THREADS"]
     if sys.platform == "darwin":
@@ -249,7 +243,7 @@ def top_processes(count):
 
     try:
         out = subprocess.run(
-            ["ps", "-Ao", "pcpu,pid,command"],
+            ["ps", "-Ao", "pcpu,pid"],
             check=False,
             capture_output=True,
             text=True,
@@ -259,9 +253,13 @@ def top_processes(count):
         return []
     rows = []
     for line in out.splitlines()[1:]:
-        parts = line.split(None, 2)
-        if len(parts) == 3 and re.fullmatch(r"\d+(\.\d+)?", parts[0]):
-            rows.append((float(parts[0]), line.strip()[:110]))
+        fields = line.split()
+        if len(fields) >= 2:
+            cpu, pid = fields[:2]
+            if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", cpu) and re.fullmatch(
+                r"[0-9]+", pid
+            ):
+                rows.append((float(cpu), f"{cpu} {pid}"))
     return [text for _, text in sorted(rows, reverse=True)[:count]]
 
 
@@ -278,7 +276,7 @@ def load_report():
     return (
         f"Load is high for a benchmark: 1-min {one:.1f}, 5-min {five:.1f} on "
         f"{cores} cores (limit {LOAD_FRACTION * cores:.1f}). Timings taken now "
-        "will mostly measure contention. Busiest processes (%CPU, PID, command):\n"
+        "will mostly measure contention. Busiest processes (%CPU, PID):\n"
         f"{lines}\n"
     )
 
@@ -318,7 +316,7 @@ def detached_launches(command, background=False):
     slip through a parser that is never going to be exact.
     """
     detached_form = background or bool(LONE_AMP.search(command))
-    for words in hook_lib.shell_commands(command, hook_lib.tokenize):
+    for words in hook_lib.shell_commands(command):
         while words and words[0] in SHELL_KEYWORDS:
             words = words[1:]
         pilot = False
@@ -463,7 +461,10 @@ def pre(command, cwd, background, agent):
             + f"export {CAPS}; {command.strip()}"
         )
         return
-    if any(is_benchmark(words, timed) for words, timed in simple_commands(command)):
+    if any(
+        is_benchmark(words, timed)
+        for words, timed in map(unwrap, hook_lib.shell_commands(command))
+    ):
         report = load_report()
         if not report:
             return
@@ -482,7 +483,9 @@ def post(command, duration_ms):
     seconds = duration_ms / 1000
     if seconds <= SLOW_TEST_SECONDS:
         return
-    if not any(is_pytest(words) for words, _ in simple_commands(command)):
+    if not any(
+        is_pytest(words) for words, _ in map(unwrap, hook_lib.shell_commands(command))
+    ):
         return
     print(
         json.dumps(

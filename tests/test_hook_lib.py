@@ -68,5 +68,23 @@ def test_deny_prints_the_pretooluse_refusal(capsys):
 def test_shell_commands_split_on_separators_and_keep_an_empty_argument():
     # An empty quoted word is a subset of any character set, so it needs an
     # explicit guard against being read as a separator.
-    split = hook_lib.shell_commands("a && b | c\nd ''", hook_lib.tokenize)
+    split = hook_lib.shell_commands("a && b | c\nd ''")
     assert split == [["a"], ["b"], ["c"], ["d", ""]]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (
+            "(true);(true)&&(printf hi)&> out",
+            [["true"], ["true"], ["printf", "hi"], ["&>", "out"]],
+        ),
+        (r"""echo '&&' ";" a\;b""", [["echo", "&&", ";", "a;b"]]),
+        (
+            r"printf x > C:\Projects\other\CLAUDE.md",
+            [["printf", "x", ">", r"C:\Projects\other\CLAUDE.md"]],
+        ),
+    ],
+)
+def test_shell_commands_handle_compound_punctuation_and_literals(command, expected):
+    assert hook_lib.shell_commands(command) == expected

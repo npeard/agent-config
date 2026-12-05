@@ -94,10 +94,7 @@ def passes(command, loop):
 
 
 def polls(command):
-    commands = [
-        command_words(words)
-        for words in hook_lib.shell_commands(command, hook_lib.tokenize)
-    ]
+    commands = [command_words(words) for words in hook_lib.shell_commands(command)]
     commands = [words for words in commands if words]
     sleeps = [s for s in map(sleep_seconds, commands) if s is not None]
     if not sleeps:

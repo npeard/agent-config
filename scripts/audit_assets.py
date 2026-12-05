@@ -523,12 +523,20 @@ def check_evidence(root: Path = REPO_ROOT) -> list[Finding]:
     return out
 
 
+# Internal CLIs also have a main guard, even without a shebang or executable
+# mode (which Windows checkouts cannot use to distinguish them).
+MAIN_GUARD = re.compile(r"""^if __name__ == (["'])__main__\1:""", re.MULTILINE)
+
+
 def check_script_help(root: Path = REPO_ROOT) -> list[Finding]:
     """P4: a script an agent must read to use has failed principle 3 while
     pretending to serve it."""
     out = []
     for path in script_files(root):
-        if "ArgumentParser" not in path.read_text(encoding="utf-8"):
+        source = path.read_text(encoding="utf-8")
+        if not (source.startswith("#!") or MAIN_GUARD.search(source)):
+            continue
+        if "ArgumentParser" not in source:
             out.append(
                 Finding(
                     4,
@@ -933,9 +941,7 @@ def main(argv: list[str] | None = None) -> int:
 
     findings = audit()
     # Warnings never reach triage: they are not ledgerable (see Finding).
-    # --strict promotes them instead, which is how the nightly reflect loop
-    # keeps the old hard behaviour: a soft band is a prompt to a human in the
-    # room, and an unsupervised agent does not have one.
+    # Strict runs promote warnings for callers that require a failing exit.
     failures, warnings = partition(findings, strict=args.strict)
     if args.no_ledger:
         live, suppressed = failures, []

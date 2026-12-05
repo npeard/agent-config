@@ -44,28 +44,15 @@ stdlib keeps working when that file is stale.
 import fnmatch
 import json
 import os
-import re
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 
 import hook_lib
 
-
-def resolve(path: str) -> str:
-    """Resolved and forward-slashed, with real case preserved.
-
-    Use this whenever the result will touch the filesystem.
-    """
-    # One separator convention everywhere, so two paths are comparable:
-    # project_root once returned OS-native separators, which made its output
-    # incomparable with this one (a Windows-only test failure, correct code).
-    return os.path.realpath(os.path.normpath(path)).replace(os.sep, "/")
-
-
 # Resolution order: the env overrides, then the link the
 # installer writes, so the hook works from any clone path.
-MASTER_REPO = resolve(
+MASTER_REPO = hook_lib.resolve(
     os.path.expanduser(
         os.environ.get("AGENT_CONFIG_REPO")
         or os.environ.get("CLAUDE_CONFIG_REPO")
@@ -135,125 +122,6 @@ EXCLUDED_PATHS = (
     "*/.snakemake/*",
 )
 
-# Heredoc stripping and destination extraction are still duplicated in
-# promotion-check.py; hook_lib holds the tokenizer and command splitter alone. Keep the copies in step.
-# Shell operators that send output into a file. The fd-prefixed forms (`2>`,
-# `1>>`) tokenize as a separate "2"/"1" word followed by the operator, so they
-# need no entries of their own.
-REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>"})
-# An opening heredoc: `<<EOF`, `<< "EOF"`, `<<-'EOF'`. `<<<` is a herestring
-# with no body and does not match, because `<` cannot start a delimiter.
-# The lookbehind is what stops `<<<` matching at its second angle bracket.
-# Without it a herestring like `wc -l <<<hello` was read as opening a
-# heredoc delimited by "hello", so every following command was discarded
-# as body -- and a `git commit` after one went unseen.
-HEREDOC = re.compile(r"(?<!<)<<-?\s*([\"\']?)([A-Za-z_][A-Za-z0-9_]*)\1")
-# Every named argument is a destination.
-WRITES_ITS_ARGUMENTS = frozenset({"tee"})
-# The last named argument is the destination.
-WRITES_ITS_LAST_ARGUMENT = frozenset({"cp", "mv", "install", "rsync"})
-
-
-def without_heredocs(command: str) -> str:
-    """The command with heredoc bodies removed.
-
-    A body is data being written, not commands being run, so its text must not
-    be parsed for redirections of its own. Dropping it also makes the line
-    split below safe: otherwise a body line is indistinguishable from the next
-    command.
-    """
-    lines = command.splitlines()
-    kept, index = [], 0
-    while index < len(lines):
-        kept.append(lines[index])
-        for match in HEREDOC.finditer(lines[index]):
-            delimiter = match.group(2)
-            index += 1
-            while index < len(lines) and lines[index].strip() != delimiter:
-                index += 1
-        index += 1
-    return "\n".join(kept)
-
-
-def sed_in_place(words: list[str]) -> bool:
-    """Whether a sed invocation rewrites its input files.
-
-    Without the -i test a plain `sed 's/a/b/' file` -- a read -- would be
-    treated as a write of `file`.
-    """
-    for word in words:
-        if word.startswith("--in-place"):
-            return True
-        if word.startswith("-") and not word.startswith("--") and "i" in word:
-            return True
-    return False
-
-
-def destinations(tokens: list[str]) -> list[str]:
-    """Paths one command plausibly writes.
-
-    Positions, not every path mentioned: `grep TODO CLAUDE.md > out` reads
-    CLAUDE.md and writes out, and crediting both would make this fire on
-    searches. Returning nothing for a command with no write position is what
-    keeps read-only commands silent -- the gate and the extraction are the
-    same step, so there is no second predicate to fall out of agreement with.
-
-    Deliberately incomplete: a python or awk program in a heredoc writes files
-    this cannot see. It covers the shapes sessions actually use, which is the
-    difference between firing sometimes and never firing at all.
-    """
-    out, words, index = [], [], 0
-    while index < len(tokens):
-        if tokens[index] in REDIRECTS:
-            if index + 1 < len(tokens):
-                out.append(tokens[index + 1])
-            index += 2
-            continue
-        words.append(tokens[index])
-        index += 1
-    if not words:
-        return out
-    name = os.path.basename(words[0])
-    # A sed script (`s/a/b/`) is an argument too, but it is not a path and so
-    # cannot match anything downstream; excluding it would cost more than it
-    # saves.
-    arguments = [word for word in words[1:] if not word.startswith("-")]
-    if name in WRITES_ITS_ARGUMENTS or (name == "sed" and sed_in_place(words[1:])):
-        out.extend(arguments)
-    elif name in WRITES_ITS_LAST_ARGUMENT and len(arguments) >= 2:
-        out.append(arguments[-1])
-    return out
-
-
-def written_paths(command: str, cwd) -> list[str]:
-    """Every path the command plausibly writes, resolved against `cwd`.
-
-    Resolved against the payload's cwd rather than the hook process's own,
-    which is whatever directory Claude Code happened to start the hook in.
-    """
-    base = cwd if isinstance(cwd, str) and cwd else "."
-    return [
-        resolve_destination(path, base)
-        for tokens in hook_lib.shell_commands(
-            without_heredocs(command), hook_lib.tokenize
-        )
-        for path in destinations(tokens)
-    ]
-
-
-def resolve_destination(path: str, base: str) -> str:
-    """One destination, made absolute.
-
-    expanduser first, and that is the whole point: `>> ~/.claude/CLAUDE.md`
-    was being joined onto cwd as a literal "~" directory, so realpath could
-    not follow install.sh's symlink back into the master repo. The self-guard
-    missed and the hook advised promoting a file already being edited here --
-    exactly what the realpath in resolve() exists to prevent.
-    """
-    expanded = os.path.expanduser(path)
-    return expanded if os.path.isabs(expanded) else os.path.join(base, expanded)
-
-
 MESSAGE = (
     "About to write prose{target}. Invoke the writing-orchestration skill "
     "for the spine. For a paper, talk, thesis or README also invoke "
@@ -276,7 +144,7 @@ def relevant(path: str) -> bool:
     # Asked of the platform rather than pattern-matched, because the temp
     # directory is /tmp, /private/tmp or /var/folders/... depending on the
     # machine, and prose written there is by definition throwaway.
-    if path.startswith(resolve(tempfile.gettempdir()).lower() + "/"):
+    if path.startswith(hook_lib.resolve(tempfile.gettempdir()).lower() + "/"):
         return False
     if PurePosixPath(path).stem in EXCLUDED_STEMS:
         return False
@@ -332,7 +200,7 @@ def main():
         # Two forms from one realpath: lowercased for the pattern tests, real
         # case for the filesystem walk in project_root. Collapsing them into
         # one is the bug that hides on a case-insensitive filesystem.
-        resolved = resolve(file_path)
+        resolved = hook_lib.resolve(file_path)
         if not relevant(resolved.lower()):
             return
         target = f" ({file_path})"
@@ -343,7 +211,9 @@ def main():
         resolved = next(
             (
                 candidate
-                for candidate in map(resolve, written_paths(command, data.get("cwd")))
+                for candidate in map(
+                    hook_lib.resolve, hook_lib.written_paths(command, data.get("cwd"))
+                )
                 if relevant(candidate.lower())
             ),
             None,
