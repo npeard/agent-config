@@ -62,9 +62,7 @@ def declared_hooks(repo: Path) -> tuple[HookSpec, ...]:
     return CODEX_HOOKS
 
 
-def command_for(
-    repo: Path, filename: str, args: tuple[str, ...] = ()
-) -> tuple[str, str]:
+def command_for(repo: Path, filename: str, args: tuple[str, ...]) -> tuple[str, str]:
     """Return quoted, absolute Unix and Windows command values for a hook.
 
     Both layouts are asked for by name rather than taken from
