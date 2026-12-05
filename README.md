@@ -105,6 +105,54 @@ reports a missing or stale pinned workflow checkout and names the
 repair. A repeat install reuses a verified checkout, so it works
 offline.
 
+### Run a tagged release
+
+A machine you rely on should run a release, not a working branch. Keep a
+dedicated ordinary clone (not a worktree) for it, checked out at a tag,
+and do your own edits elsewhere: the installed hooks, skills and
+`~/.claude/CLAUDE.md` point into this clone, so whatever it has checked
+out is what every session runs. On Windows use `install.ps1` with the
+same arguments.
+
+```
+git clone https://github.com/npeard/agent-config.git agent-config-release
+cd agent-config-release
+git checkout --detach vX.Y.Z
+./install.sh
+```
+
+**Upgrade** by selecting the newer tag and installing again. Native
+skill links and hook registrations converge to that release, and your
+own skills, roles and hooks are left in place.
+
+```
+git fetch --tags
+git checkout --detach vNEW
+./install.sh
+```
+
+**Roll back** in two steps, and in this order. The newer installer first
+removes the pinned workflow links only it knows about
+(`agent-config-superpowers-<name>` links into the dependency store;
+other links with that prefix are kept). Then the older release's
+installer converges native skill links and hook registrations back to
+its own set. Skipping the first step leaves the newer release's workflow
+links behind, because the older installer cannot tell them from yours.
+`--remove-workflow` needs no network.
+
+```
+./install.sh --remove-workflow    # still on vNEW
+git checkout --detach vOLD
+./install.sh
+```
+
+**If installing the newer tag fails** to fetch its pinned dependency,
+the installer stops before changing guidance, skills or hooks, so the
+previous release's registrations stay active. They now run the newer
+tag's files, because the clone has already moved. Either rerun
+`./install.sh` once the network is back, or restore the previous release
+with the rollback steps above.
+
 On a new machine, also:
 
 - **Run `pre-commit install` in every clone**, this one included
@@ -247,7 +295,10 @@ lists every file with the reason it exists.
 from the Claude Code and Codex adapters.
 
 To release, set `version` in `pyproject.toml`, merge to `main`, tag that
-commit `vX.Y.Z` to match, and push the tag. Never move a tag once
+commit `vX.Y.Z` to match, and push the tag. CI publishes the GitHub
+Release only once the tagged commit is on `main` and its test jobs on
+all three platforms and the Linux quality job have passed; rerunning a
+release that already published is harmless. Never move a tag once
 pushed: projects pin it.
 
 ## License
