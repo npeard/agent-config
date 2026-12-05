@@ -1086,3 +1086,87 @@ def test_feature_branch_probe_agrees_with_the_gate_without_a_default(repo):
     assert not gate.on_feature_branch(repo)
     run_git(repo, "branch", "master", "trunk")
     assert gate.on_feature_branch(repo)
+
+
+def test_committing_keeps_the_state_when_git_ignores_the_exec_bit(repo):
+    # core.filemode=false, Windows' default: a commit takes a tracked file's
+    # mode from the index and gives a new file 100644, whatever its stat says.
+    run_git(repo, "config", "core.filemode", "false")
+    script = repo / "run.sh"
+    script.write_text("one\n")
+    run_git(repo, "add", "run.sh")
+    run_git(repo, "update-index", "--chmod=+x", "run.sh")
+    run_git(repo, "commit", "-qm", "script")
+    script.write_text("two\n")
+    new = repo / "new.sh"
+    new.write_text("new\n")
+    new.chmod(0o755)
+    before = snap(repo).state
+    run_git(repo, "add", "run.sh", "new.sh")
+    run_git(repo, "commit", "-qm", "edit")
+    assert snap(repo).state == before
+
+
+def test_staging_content_above_the_hash_limit_keeps_the_state(repo, monkeypatch):
+    commit(repo, "a.py")
+    (repo / "data.bin").write_bytes(b"x" * 100)
+    monkeypatch.setattr(recorder, "HASH_LIMIT", 10)
+    before = snap(repo).state
+    run_git(repo, "add", "data.bin")
+    assert snap(repo).state == before
+    run_git(repo, "commit", "-qm", "data")
+    assert snap(repo).state == before
+
+
+def test_unreadable_submodule_is_not_keyed_as_a_plain_directory(repo, monkeypatch):
+    commit(repo, "a.py")
+    sub = repo / "sub"
+    sub.mkdir()
+    run_git(sub, "init", "-q", "-b", "main")
+    commit(sub, "s.py")
+    run_git(repo, "add", "sub")
+    run_git(repo, "commit", "-qm", "submodule")
+    commit(sub, "t.py")  # dirty, so its checkout is asked
+    real_run = subprocess.run
+
+    def broken(cmd, *args, **kwargs):
+        if cmd[0] == "git" and "rev-parse" in cmd and Path(kwargs["cwd"]) == sub:
+            return subprocess.CompletedProcess(cmd, 128, b"", b"fatal")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", broken)
+    with pytest.raises(recorder.SnapshotError):
+        snap(repo)
+
+
+def test_committing_keeps_the_state_through_a_clean_filter(repo):
+    (repo / ".gitattributes").write_text("*.py text eol=lf\n")
+    run_git(repo, "add", ".gitattributes")
+    run_git(repo, "commit", "-qm", "attributes")
+    (repo / "a.py").write_bytes(b"one\r\ntwo\r\n")
+    before = snap(repo).state
+    run_git(repo, "add", "a.py")
+    run_git(repo, "commit", "-qm", "reviewed")
+    assert snap(repo).state == before
+
+
+def test_feature_branch_probe_follows_a_dangling_origin_head(repo):
+    # gitutil.default_branch reads origin/HEAD with symbolic-ref, which names
+    # its target whether or not that ref exists; for-each-ref would skip it.
+    run_git(
+        repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature"
+    )
+    assert not gate.on_feature_branch(repo)
+
+
+def test_feature_branch_probe_blocks_when_the_ref_query_fails(repo, monkeypatch):
+    run_git(repo, "branch", "-m", "main", "trunk")  # no default: normally no gate
+    real_run = subprocess.run
+
+    def failing(cmd, *args, **kwargs):
+        if cmd[0] == "git" and "HEAD" not in cmd:
+            return subprocess.CompletedProcess(cmd, 128, "", "fatal")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", failing)
+    assert gate.on_feature_branch(repo)

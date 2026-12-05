@@ -145,46 +145,53 @@ def on_feature_branch(cwd):
     """Plain git, for when the recorder cannot load: a load failure blocks only
     where the gate would apply, on a branch other than the default that
     gitutil.default_branch picks (origin/HEAD, else main, else master; none
-    means no gate). A stall counts as yes, since the gate cannot rule itself
-    out."""
+    means no gate). No branch (detached HEAD, not a repo) means no gate; once
+    a branch is named, a stall or a failed default-branch query counts as
+    yes, since the gate cannot rule itself out."""
 
     def ask(*args):
-        try:
-            result = subprocess.run(
-                ["git", *args],
-                cwd=cwd,
-                capture_output=True,
-                # Not the locale codec: cp1252 cannot decode every byte.
-                encoding="utf-8",
-                errors="replace",
-                timeout=PROBE_TIMEOUT,
-                check=False,
-            )
-        except OSError:
-            return None
-        return result.stdout.strip() if result.returncode == 0 else None
+        result = subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            capture_output=True,
+            # Not the locale codec: cp1252 cannot decode every byte.
+            encoding="utf-8",
+            errors="replace",
+            timeout=PROBE_TIMEOUT,
+            check=False,
+        )
+        return result.returncode, result.stdout.strip()
 
-    origin, *local = (
-        "refs/remotes/origin/HEAD",
-        "refs/heads/main",
-        "refs/heads/master",
-    )
+    local = ("refs/heads/main", "refs/heads/master")
     try:
-        branch = ask("symbolic-ref", "--short", "HEAD")
-        if not branch:
-            return False
-        refs = ask("for-each-ref", "--format=%(refname)\t%(symref)", origin, *local)
+        code, branch = ask("symbolic-ref", "--short", "HEAD")
+    except OSError:
+        return False
     except subprocess.TimeoutExpired:
         return True
-    found = dict(line.partition("\t")[::2] for line in (refs or "").splitlines())
-    defaults = [found.get(origin, "").removeprefix("refs/remotes/origin/")]
-    defaults += [ref.removeprefix("refs/heads/") for ref in local if ref in found]
-    default = next(filter(None, defaults), None)
-    return default is not None and branch != default
+    if code or not branch:
+        return False
+    try:
+        # symbolic-ref, as gitutil.default_branch reads it: it names a
+        # dangling origin/HEAD, which for-each-ref would skip. -q exits 1 when
+        # origin/HEAD is unset; anything else is a failure.
+        code, origin = ask("symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+        if code not in (0, 1):
+            return True
+        if origin:
+            return branch != origin.removeprefix("refs/remotes/origin/")
+        code, refs = ask("for-each-ref", "--format=%(refname)", *local)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    if code:
+        return True
+    found = refs.splitlines()
+    default = next((ref for ref in local if ref in found), None)
+    return default is not None and branch != default.removeprefix("refs/heads/")
 
 
-# Two probe calls stay well inside the hosts' 10 s hook timeout.
-PROBE_TIMEOUT = 3
+# Three probe calls stay well inside the hosts' 10 s hook timeout.
+PROBE_TIMEOUT = 2
 
 
 def evaluate(data, event, cwd, recorder, seen):
