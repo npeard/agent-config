@@ -7,7 +7,7 @@ Seven of 14 orchestrated deliveries in transcript mining reached the user
 before review ran. `<git-dir>/review-gate.log` holds one
 `<branch>\t<kind>\t<state>` line per completed step, written only by
 review-gate-record, so both hosts share one writer. A state is the merge base
-plus a hash of the worktree content against it, so a review of other content,
+plus a digest of git blob ids for the content that differs from it, so a review of other content,
 or a PR-only review, never matches the current one, while committing reviewed
 content does.
 Claude's PostToolUse Skill event is not used: it fires when a review starts,
@@ -17,7 +17,8 @@ A typed prompt after complete records closes the Claude cycle; Codex has no
 prompt hook, so its Stop closes it under --handoff-on-stop. A gap blocks once
 per session and cycle, never under stop_hook_active, so a user who pauses is
 not trapped. A gate that cannot evaluate (recorder fails to load on a
-feature branch, git stalls or fails, the tree holds content it cannot hash)
+feature branch, git stalls or fails, the tree cannot be read or holds an
+untracked nested repository)
 says so and blocks once per cycle instead of passing silently.
 
 Trust boundary: git output (branch names, paths, file content) is read only
@@ -142,8 +143,10 @@ def not_evaluated(data, event, why, key):
 
 def on_feature_branch(cwd):
     """Plain git, for when the recorder cannot load: a load failure blocks only
-    where the gate would apply, on a non-default branch of a repo. A stall
-    counts as yes, since the gate cannot rule itself out."""
+    where the gate would apply, on a branch other than the default that
+    gitutil.default_branch picks (origin/HEAD, else main, else master; none
+    means no gate). A stall counts as yes, since the gate cannot rule itself
+    out."""
 
     def ask(*args):
         try:
@@ -151,7 +154,9 @@ def on_feature_branch(cwd):
                 ["git", *args],
                 cwd=cwd,
                 capture_output=True,
-                text=True,
+                # Not the locale codec: cp1252 cannot decode every byte.
+                encoding="utf-8",
+                errors="replace",
                 timeout=PROBE_TIMEOUT,
                 check=False,
             )
@@ -159,15 +164,23 @@ def on_feature_branch(cwd):
             return None
         return result.stdout.strip() if result.returncode == 0 else None
 
+    origin, *local = (
+        "refs/remotes/origin/HEAD",
+        "refs/heads/main",
+        "refs/heads/master",
+    )
     try:
         branch = ask("symbolic-ref", "--short", "HEAD")
         if not branch:
             return False
-        origin = ask("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+        refs = ask("for-each-ref", "--format=%(refname)\t%(symref)", origin, *local)
     except subprocess.TimeoutExpired:
         return True
-    defaults = {origin.removeprefix("origin/")} if origin else {"main", "master"}
-    return branch not in defaults
+    found = dict(line.partition("\t")[::2] for line in (refs or "").splitlines())
+    defaults = [found.get(origin, "").removeprefix("refs/remotes/origin/")]
+    defaults += [ref.removeprefix("refs/heads/") for ref in local if ref in found]
+    default = next(filter(None, defaults), None)
+    return default is not None and branch != default
 
 
 # Two probe calls stay well inside the hosts' 10 s hook timeout.
@@ -176,7 +189,7 @@ PROBE_TIMEOUT = 3
 
 def evaluate(data, event, cwd, recorder, seen):
     # Two cheap git calls first: most prompts follow no review, and the
-    # snapshot hashes the whole worktree.
+    # snapshot keys every path that differs from the merge base.
     deadline = time.monotonic() + recorder.GIT_BUDGET
     git_dir = recorder.git(cwd, deadline, "rev-parse", "--absolute-git-dir")
     branch = recorder.git(cwd, deadline, "symbolic-ref", "--short", "HEAD")
@@ -231,7 +244,7 @@ def main():
         why = "the worktree holds an untracked nested repository"
         not_evaluated(data, event, why, "".join(seen))
     except recorder.SnapshotError:
-        why = "git could not read the worktree state"
+        why = "the worktree state could not be read"
         not_evaluated(data, event, why, "".join(seen))
     except (
         ValueError,

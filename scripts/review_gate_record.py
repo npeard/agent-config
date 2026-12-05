@@ -3,8 +3,8 @@
     review-gate-record [-C DIR] [--from STATE] KIND
 
 `snapshot` prints the state of the hand-off: the merge base with the default
-branch plus a hash of the worktree content (tracked and untracked) that
-differs from it. Committing reviewed content keeps the state; any edit
+branch plus a digest of git blob ids for every path (tracked and untracked)
+that differs from it. Committing reviewed content keeps the state; any edit
 changes it. Take it before a local review or verification and pass it back
 with --from once that step has finished, so a record names the state the
 step saw, not the one that exists afterwards.
@@ -44,9 +44,11 @@ LOG_NAME = "review-gate.log"
 # hosts' 10 s hook timeout: a host kill at its timeout would read as a passed
 # gate.
 GIT_BUDGET = 7
-# Content above this many bytes is keyed on (size, mtime_ns) instead of read,
-# so a dataset or checkpoint does not cost a full read on every Stop. A write
-# moves mtime and a commit leaves it alone, so the state contract still holds.
+# A dirty or untracked file above this many bytes is keyed on its stat
+# (size, mtime, ctime, inode) instead of hashed, so a dataset or checkpoint
+# does not cost a full read on every Stop. Any write moves ctime, which cannot
+# be set from userspace, so a `cp -p` cannot fake an unchanged file. Committing
+# such a file changes its key once, from stat to blob id.
 HASH_LIMIT = 16 * 2**20
 SCRATCH = ":(top,exclude)docs/superpowers/"
 PATHS = ("--", ":/", SCRATCH)
@@ -104,21 +106,22 @@ def seconds_left(deadline, share):
     return left / share
 
 
-def run_git(cwd, deadline, *args):
+def run_git(cwd, deadline, *args, stdin=None):
     # Raw bytes preserve non-UTF-8 paths and patches. As in gitutil.run: no
     # optional index lock or fsmonitor, so a query never writes to the repo.
     return subprocess.run(
         ["git", "-c", "core.fsmonitor=false", *args],
         cwd=cwd,
         env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+        input=stdin,
         capture_output=True,
         timeout=seconds_left(deadline, 1),
         check=False,
     )
 
 
-def git_bytes(cwd, deadline, *args):
-    result = run_git(cwd, deadline, *args)
+def git_bytes(cwd, deadline, *args, stdin=None):
+    result = run_git(cwd, deadline, *args, stdin=stdin)
     if result.returncode:
         raise SnapshotError(f"Git could not read the review diff ({args[0]})")
     return result.stdout
@@ -130,26 +133,103 @@ def git(cwd, deadline, *args):
     return gitutil.git(cwd, *args, timeout=seconds_left(deadline, 1), strict=True)
 
 
-def content_key(root, path, deadline):
-    """What a reviewer saw at `path`, read here rather than hashed by git, which
-    would write each new version into the object store on every Stop."""
-    seconds_left(deadline, 1)  # many reads must not outrun the hook either
-    full = root / path
-    try:
-        info = full.lstat()
-        if stat.S_ISLNK(info.st_mode):
-            return f"link:{os.readlink(full)}"
+def names(output):
+    return [os.fsdecode(name) for name in output.split(b"\0") if name]
+
+
+def quote(path):
+    """C-style quoting, which `hash-object --stdin-paths` undoes, so a path
+    holding a newline or starting with a quote survives its line protocol."""
+    out = bytearray(b'"')
+    for byte in os.fsencode(path):
+        if byte in b'"\\':
+            out += b"\\" + bytes([byte])
+        elif byte < 0x20 or byte == 0x7F:
+            out += b"\\%03o" % byte
+        else:
+            out.append(byte)
+    return bytes(out + b'"\n')
+
+
+def directory_key(full, deadline):
+    """A submodule's checked-out commit. In a directory that is not its own
+    repository (an uninitialised submodule, a file replaced by a directory)
+    git walks up to the parent's HEAD, which every commit moves."""
+    result = run_git(full, deadline, "rev-parse", "--show-toplevel", "HEAD")
+    lines = result.stdout.splitlines()
+    if (
+        not result.returncode
+        and len(lines) == 2
+        and Path(os.fsdecode(lines[0])).resolve() == full.resolve()
+    ):
+        return f"160000:{lines[1].decode()}"
+    return "directory"
+
+
+def content_keys(root, paths, deadline):
+    """What a reviewer saw at each path, as git's own blob ids: the index
+    names a clean tracked file's blob for free, and `hash-object` without -w
+    computes the rest unwritten, through the same clean filters a commit
+    applies, so committing reviewed content keeps its key."""
+    index = {}
+    listing = git_bytes(root, deadline, "ls-files", "-s", "-z", *PATHS)
+    for entry in listing.split(b"\0"):
+        meta, _, name = entry.partition(b"\t")
+        if meta.endswith(b" 0"):  # unmerged stages are left to the worktree
+            mode, oid, _ = meta.decode().split(" ")
+            index[os.fsdecode(name)] = f"{mode}:{oid}"
+    # Index against worktree, from the stat cache: the tracked paths whose
+    # index blob is not the worktree content. A submodule's own edits are not
+    # its content; its checked-out commit is.
+    dirty = git_bytes(
+        root,
+        deadline,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--ignore-submodules=dirty",
+        "-z",
+        *PATHS,
+    )
+    dirty = set(names(dirty))
+    keys, to_hash = {}, []
+    for path in paths:
+        key = index.get(path)
+        if key and path not in dirty and not key.startswith("120000:"):
+            keys[path] = key
+            continue
+        full = root / path
+        try:
+            info = full.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                keys[path] = f"link:{os.readlink(full)}"
+                continue
+        except (FileNotFoundError, NotADirectoryError):
+            keys[path] = "deleted"
+            continue
+        except OSError as error:
+            raise SnapshotError(f"cannot read {path}: {error.strerror}") from error
         if stat.S_ISDIR(info.st_mode):
-            # A changed submodule: its checked-out commit is its content.
-            return f"commit:{git_bytes(full, deadline, 'rev-parse', 'HEAD').hex()}"
-        mode = "x" if info.st_mode & stat.S_IXUSR else "-"
+            keys[path] = directory_key(full, deadline)
+            continue
+        mode = "100755" if info.st_mode & stat.S_IXUSR else "100644"
         if info.st_size > HASH_LIMIT:
-            return f"{mode}stat:{info.st_size}:{info.st_mtime_ns}"
-        return f"{mode}{hashlib.sha256(full.read_bytes()).hexdigest()}"
-    except (FileNotFoundError, NotADirectoryError):
-        return "deleted"
-    except OSError as error:
-        raise SnapshotError(f"cannot read {path}: {error.strerror}") from error
+            keys[path] = (
+                f"{mode}:stat:{info.st_size}:{info.st_mtime_ns}:"
+                f"{info.st_ctime_ns}:{info.st_ino}"
+            )
+        else:
+            keys[path] = mode
+            to_hash.append(path)
+    if to_hash:
+        stdin = b"".join(map(quote, to_hash))
+        oids = git_bytes(root, deadline, "hash-object", "--stdin-paths", stdin=stdin)
+        oids = oids.decode().split()
+        if len(oids) != len(to_hash):
+            raise SnapshotError("Git could not hash the worktree")
+        for path, oid in zip(to_hash, oids, strict=True):
+            keys[path] += f":{oid}"
+    return keys
 
 
 def snapshot(cwd, deadline):
@@ -174,7 +254,7 @@ def snapshot(cwd, deadline):
     untracked = git_bytes(
         root, deadline, "ls-files", "--others", "--exclude-standard", "-z", *PATHS
     )
-    new_files = [os.fsdecode(name) for name in untracked.split(b"\0") if name]
+    new_files = names(untracked)
     nested = [path for path in new_files if path.endswith("/")]
     if nested:
         # ls-files lists an untracked repository as a bare directory, whose
@@ -185,14 +265,12 @@ def snapshot(cwd, deadline):
         )
     # Base against the worktree: committed, staged and unstaged changes in one
     # list with the index ignored, so staging or committing keeps the state.
-    names = git_bytes(
+    diffed = git_bytes(
         root, deadline, "diff", "--name-only", "--no-renames", "-z", base, *PATHS
     )
-    changed = {os.fsdecode(path) for path in names.split(b"\0") if path}
-    changed.update(new_files)
+    changed = {*names(diffed), *new_files}
     digest = hashlib.sha256()
-    for path in sorted(changed):
-        key = content_key(root, path, deadline)
+    for path, key in sorted(content_keys(root, changed, deadline).items()):
         digest.update(os.fsencode(path) + b"\0" + os.fsencode(key) + b"\0")
     return Snapshot(
         branch,

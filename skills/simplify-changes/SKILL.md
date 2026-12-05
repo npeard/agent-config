@@ -31,8 +31,8 @@ The scope is one unified diff that every reviewer receives unchanged.
 Working changes belong to the scope: review usually runs before the last
 commit. When the review gate is in use, first save the reviewed state
 with `S=$(review-gate-record simplify-input)`. It fails when the tree is
-not the state local review recorded; then run that review again rather
-than simplifying unreviewed code.
+not the state local review recorded; then run and record that review
+again, on either host, rather than simplifying unreviewed code.
 
 ## 2. Four independent reviews
 

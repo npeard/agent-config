@@ -870,7 +870,7 @@ def test_snapshot_writes_nothing_to_the_repo(repo):
     assert objects_and_index(repo) == before
 
 
-def test_content_above_the_hash_limit_is_keyed_on_size_and_mtime(repo, monkeypatch):
+def test_content_above_the_hash_limit_is_keyed_on_its_stat(repo, monkeypatch):
     commit(repo, "a.py")
     data = repo / "data.bin"
     data.write_bytes(b"x" * 100)
@@ -880,6 +880,13 @@ def test_content_above_the_hash_limit_is_keyed_on_size_and_mtime(repo, monkeypat
     info = data.stat()
     os.utime(data, ns=(info.st_atime_ns, info.st_mtime_ns + 10**9))
     assert snap(repo).state != first
+    # A rewrite that restores mtime, as cp -p does, still moves ctime.
+    os.utime(data, ns=(info.st_atime_ns, info.st_mtime_ns))
+    restored = snap(repo).state
+    time.sleep(0.01)
+    data.write_bytes(b"y" * 100)
+    os.utime(data, ns=(info.st_atime_ns, info.st_mtime_ns))
+    assert snap(repo).state != restored
 
 
 def test_diff_query_shows_committed_and_untracked_changes(repo):
@@ -985,3 +992,97 @@ def test_untracked_nested_repo_is_not_skipped(repo, monkeypatch, capsys):
         snap(repo)
     payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
     assert "did not check" in hook(payload, repo, monkeypatch, capsys)["reason"]
+
+
+def test_clean_committed_files_are_keyed_without_reading_them(repo, monkeypatch):
+    # Committed fixtures cost nothing per Stop: git's index already names
+    # their blobs, so only dirty and untracked paths are hashed.
+    for index in range(40):
+        commit(repo, f"fixture{index}.py")
+    (repo / "fixture0.py").write_text("dirty\n")
+    (repo / "new.py").write_text("untracked\n")
+    hashed = []
+    real_run = subprocess.run
+
+    def capture(cmd, *args, **kwargs):
+        if cmd[0] == "git" and "hash-object" in cmd:
+            hashed.extend(kwargs["input"].splitlines())
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", capture)
+    monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail(f"read {self}"))
+    snap(repo)
+    assert sorted(hashed) == [b'"fixture0.py"', b'"new.py"']
+
+
+def test_paths_that_need_quoting_are_hashed(repo):
+    commit(repo, "a.py")
+    odd = repo / '"quoted\nname.py'
+    odd.write_text("one\n")
+    first = snap(repo).state
+    odd.write_text("two\n")
+    assert snap(repo).state != first
+
+
+def test_committing_keeps_the_state_with_an_uninitialised_submodule(repo):
+    # git rev-parse in an empty submodule directory walks up to the parent's
+    # HEAD, which a commit moves.
+    commit(repo, "a.py")
+    oid = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    run_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{oid},sub")
+    (repo / "sub").mkdir()
+    run_git(repo, "commit", "-qm", "gitlink")
+    (repo / "a.py").write_text("reviewed\n")
+    before = snap(repo).state
+    run_git(repo, "commit", "-qam", "reviewed")
+    assert snap(repo).state == before
+
+
+def test_committing_a_moved_submodule_keeps_the_state(repo):
+    commit(repo, "a.py")
+    sub = repo / "sub"
+    sub.mkdir()
+    run_git(sub, "init", "-q", "-b", "main")
+    commit(sub, "s.py")
+    run_git(repo, "add", "sub")
+    run_git(repo, "commit", "-qm", "submodule")
+    commit(sub, "t.py")  # the gitlink is now dirty in the worktree
+    (repo / "a.py").write_text("reviewed\n")
+    before = snap(repo).state
+    run_git(repo, "add", "sub", "a.py")
+    run_git(repo, "commit", "-qm", "reviewed")
+    after = snap(repo)
+    assert after.state == before
+    assert "sub" in after.changed
+
+
+def test_filesystem_error_reason_does_not_blame_git(repo, monkeypatch, capsys):
+    commit(repo, "a.py")
+    (repo / "a.py").write_text("dirty\n")  # read from the worktree, not the index
+
+    def unreadable(self):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "lstat", unreadable)
+    payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
+    reason = hook(payload, repo, monkeypatch, capsys)["reason"]
+    assert "the worktree state could not be read" in reason
+
+
+def test_feature_branch_probe_survives_undecodable_branch_names(repo):
+    # symbolic-ref reads HEAD without the ref existing; APFS refuses the name.
+    (repo / ".git" / "HEAD").write_bytes(b"ref: refs/heads/feature-\xff\n")
+    assert gate.on_feature_branch(repo)
+
+
+def test_feature_branch_probe_agrees_with_the_gate_without_a_default(repo):
+    run_git(repo, "branch", "-m", "main", "trunk")
+    assert not gate.on_feature_branch(repo)
+    run_git(repo, "branch", "master", "trunk")
+    assert gate.on_feature_branch(repo)

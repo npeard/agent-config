@@ -304,16 +304,18 @@ prompt hook), so progress turns do not consume them.
    read the same diff and never need each other's output. That skill
    sanctions this in `branch` mode only; `phase` mode is a leaf.
 5. If steps 3-4 changed the tree, run local review once more over the
-   result: the gate requires simplification to start from the tree that
-   was reviewed. A clean first review needs no second.
-   `simplify-changes` -- reuse, complexity, efficiency, altitude. It
+   result, recorded as in step 1: the gate requires simplification to
+   start from the tree that was reviewed. A clean first review needs no
+   second. This rule is the same on every host; only the recording
+   command differs.
+6. `simplify-changes` -- reuse, complexity, efficiency, altitude. It
    *applies* its own edits rather than reporting them, so it cannot be
    gated by the filter above; read its diff and revert brevity that
    costs clarity. It records the step from the reviewed state.
-6. **Re-run Verify (step 5)** on the tree `simplify-changes` left, and
+7. **Re-run Verify (step 5)** on the tree `simplify-changes` left, and
    record it: `V=$(review-gate-record snapshot)` before, then
    `review-gate-record verify --from "$V"` after it passes.
-7. Loop only on surviving correctness findings, over the fix diff.
+8. Loop only on surviving correctness findings, over the fix diff.
 
 **Results reviewer.** Whenever results are to be presented, dispatch a
 fresh subagent given only the results, the question and the run config
