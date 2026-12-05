@@ -6,9 +6,10 @@
 Seven of 14 orchestrated deliveries in transcript mining reached the user
 before review ran. `<git-dir>/review-gate.log` holds one
 `<branch>\t<kind>\t<state>` line per completed step, written only by
-review-gate-record, so both hosts share one writer. A state is HEAD plus a
-hash of the committed, staged, unstaged and untracked hand-off diff, so a
-review of an earlier tree, or a PR-only review, never matches the current one.
+review-gate-record, so both hosts share one writer. A state is the merge base
+plus a hash of the worktree content against it, so a review of other content,
+or a PR-only review, never matches the current one, while committing reviewed
+content does.
 Claude's PostToolUse Skill event is not used: it fires when a review starts,
 and cannot attest completion or which diff was reviewed.
 
@@ -16,12 +17,16 @@ A typed prompt after complete records closes the Claude cycle; Codex has no
 prompt hook, so its Stop closes it under --handoff-on-stop. A gap blocks once
 per session and cycle, never under stop_hook_active, so a user who pauses is
 not trapped. The block reason is built from fixed names, never repo text.
+A gate that cannot evaluate (recorder fails to load, git stalls, the tree
+holds content it cannot hash) says so and blocks once per cycle instead of
+passing silently.
 """
 
 import importlib.util
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import hook_lib
@@ -30,15 +35,20 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
 
 def load_script(name):
-    """Load a sibling script by path without exposing all scripts on sys.path."""
+    """Load a sibling script by path. scripts/ joins sys.path only while it
+    executes, so its own sibling imports (gitutil) resolve as they do when
+    run directly, without every script shadowing a module name afterwards."""
     spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
+    sys.path.insert(0, str(SCRIPTS))
     try:
         spec.loader.exec_module(module)
     except BaseException:
         sys.modules.pop(name, None)
         raise
+    finally:
+        sys.path.remove(str(SCRIPTS))
     return module
 
 
@@ -57,6 +67,14 @@ BLOCK = (
 )
 
 
+def cycle(branch, events):
+    """One review cycle: a hand-off or a fresh verification starts the next,
+    even before Claude receives a typed reply; progress edits alone do not."""
+    handoffs = sum(kind == "handoff" for kind, _ in events)
+    verified = sum(kind == "verify" for kind, _ in events)
+    return f"{branch}\0{handoffs}\0{verified}"
+
+
 def stop(data, recorder, state, required, events, handoff_on_stop):
     gaps = recorder.missing(required, state.state, events)
     if not gaps:
@@ -68,11 +86,8 @@ def stop(data, recorder, state, required, events, handoff_on_stop):
     handoffs = [snapshot for kind, snapshot in events if kind == "handoff"]
     if handoffs and handoffs[-1] == state.state:
         return
-    # Fresh verification starts a new attempt even before Claude receives a
-    # typed reply. Progress edits alone must not re-block every Stop.
-    verified = sum(kind == "verify" for kind, _ in events)
-    cycle = f"{state.branch}\0{len(handoffs)}\0{verified}"
-    if hook_lib.claim_for("review-gate", data.get("session_id"), None, cycle):
+    key = cycle(state.branch, events)
+    if hook_lib.claim_for("review-gate", data.get("session_id"), None, key):
         print(
             json.dumps(
                 {
@@ -101,35 +116,55 @@ def prompt_submit(data, recorder, state, required, events):
         recorder.append(state.git_dir, state.branch, "handoff", state.state)
 
 
-def pending_records(recorder, cwd):
-    """Whether the branch has records since its last hand-off.
-
-    Two cheap git calls: most prompts follow no review, and the snapshot
-    diffs every layer of the tree.
-    """
-    git_dir = recorder.git(cwd, "rev-parse", "--absolute-git-dir")
-    branch = recorder.git(cwd, "symbolic-ref", "--short", "HEAD")
-    return bool(
-        git_dir
-        and branch
-        and recorder.since_handoff(recorder.branch_events(Path(git_dir), branch))
-    )
-
-
-TIMED_OUT = (
-    "The review gate could not read git state in time, so it did not check "
-    "this hand-off. Stop again to proceed."
+NOT_EVALUATED = (
+    "The review gate did not check this hand-off ({why}). Stop again to proceed."
 )
 
 
-def timed_out(data, event):
-    """Say so: a stalled git must not read as a passed gate."""
-    print("review-gate: git timed out; gate not evaluated", file=sys.stderr)
-    first_stall = event == "Stop" and not data.get("stop_hook_active")
-    if first_stall and hook_lib.claim_for(
-        "review-gate", data.get("session_id"), None, "timeout"
+def not_evaluated(data, event, why, key):
+    """Say so: a gate that could not run must not read as a passed one."""
+    print(f"review-gate: {why}; gate not evaluated", file=sys.stderr)
+    if (
+        event == "Stop"
+        and not data.get("stop_hook_active")
+        and hook_lib.claim_for(
+            "review-gate", data.get("session_id"), None, f"unevaluated\0{key}"
+        )
     ):
-        print(json.dumps({"decision": "block", "reason": TIMED_OUT}))
+        print(
+            json.dumps({"decision": "block", "reason": NOT_EVALUATED.format(why=why)})
+        )
+
+
+def evaluate(data, event, cwd, recorder, seen):
+    # Two cheap git calls first: most prompts follow no review, and the
+    # snapshot hashes the whole worktree.
+    deadline = time.monotonic() + recorder.GIT_BUDGET
+    git_dir = recorder.git(cwd, deadline, "rev-parse", "--absolute-git-dir")
+    branch = recorder.git(cwd, deadline, "symbolic-ref", "--short", "HEAD")
+    if not (git_dir and branch):
+        return
+    events = recorder.branch_events(Path(git_dir), branch)
+    seen.append(cycle(branch, events))
+    if event == "UserPromptSubmit" and not recorder.since_handoff(events):
+        return
+    state = recorder.snapshot(cwd)
+    if not state or state.branch == state.default:
+        return
+    required = recorder.required_kinds(state.changed)
+    if not required:
+        return
+    if event == "Stop":
+        stop(
+            data,
+            recorder,
+            state,
+            required,
+            events,
+            "--handoff-on-stop" in sys.argv[1:],
+        )
+    else:
+        prompt_submit(data, recorder, state, required, events)
 
 
 def main():
@@ -137,34 +172,24 @@ def main():
         data = json.load(sys.stdin)
         cwd = data.get("cwd") or str(Path.cwd())
         event = data["hook_event_name"]
-        if event not in ("Stop", "UserPromptSubmit") or data.get("agent_id"):
-            return
-        try:
-            recorder = load_script("review_gate_record")
-        except Exception:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
-            return
-        if event == "UserPromptSubmit" and not pending_records(recorder, cwd):
-            return
-        state = recorder.snapshot(cwd)
-        if not state or state.branch == state.default:
-            return
-        required = recorder.required_kinds(state.changed)
-        if not required:
-            return
-        events = recorder.branch_events(state.git_dir, state.branch)
-        if event == "Stop":
-            stop(
-                data,
-                recorder,
-                state,
-                required,
-                events,
-                "--handoff-on-stop" in sys.argv[1:],
-            )
-        else:
-            prompt_submit(data, recorder, state, required, events)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return
+    if event not in ("Stop", "UserPromptSubmit") or data.get("agent_id"):
+        return
+    try:
+        recorder = load_script("review_gate_record")
+    except Exception as err:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
+        not_evaluated(data, event, f"recorder failed to load: {type(err).__name__}", "")
+        return
+    seen = []  # the cycle, once git has named the branch
+    try:
+        evaluate(data, event, cwd, recorder, seen)
     except subprocess.TimeoutExpired:
-        timed_out(data, event)
+        not_evaluated(data, event, "could not read git state in time", "".join(seen))
+    except recorder.Unreviewable:
+        # A fixed reason: the error names a repo path.
+        why = "the worktree holds an untracked nested repository"
+        not_evaluated(data, event, why, "".join(seen))
     except (
         ValueError,
         KeyError,

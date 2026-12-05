@@ -350,16 +350,20 @@ def test_untracked_code_invalidates_handoff(repo, stop, prompt):
 @pytest.mark.parametrize(
     "recorder_source", ["def (:\n", None], ids=["broken", "missing"]
 )
-def test_unloadable_recorder_script_exits_silently(
+def test_unloadable_recorder_script_is_not_a_silent_pass(
     repo, monkeypatch, capsys, recorder_source
 ):
+    commit(repo, "a.py")
     scripts = repo / "scripts"
     scripts.mkdir()
     shutil.copy(gate.SCRIPTS / "gitutil.py", scripts)
     if recorder_source:
         (scripts / "review_gate_record.py").write_text(recorder_source)
     monkeypatch.setattr(gate, "SCRIPTS", scripts)
-    assert hook({"hook_event_name": "Stop"}, repo, monkeypatch, capsys) is None
+    payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
+    reply = hook(payload, repo, monkeypatch, capsys)
+    assert "did not check" in reply["reason"]
+    assert hook(payload, repo, monkeypatch, capsys) is None  # blocks once
 
 
 def test_failed_script_load_leaves_nothing_registered(tmp_path, monkeypatch):
@@ -402,7 +406,7 @@ def test_typed_prompt_after_complete_reviews_logs_handoff(repo, prompt):
     last = prompt().splitlines()[-1].split("\t")
     assert last[1] == "handoff"
     assert last[2].startswith(
-        gitutil.git(repo, "rev-parse", "HEAD", timeout=5, strict=False) + ":"
+        gitutil.git(repo, "rev-parse", "main", timeout=5, strict=False) + ":"
     )
     assert len(prompt().splitlines()) == len(log_text(repo).splitlines())  # once
 
@@ -527,18 +531,29 @@ def test_unloadable_friction_script_notes_it_on_stderr(repo, prompt, monkeypatch
     assert "friction script failed to load" in err.getvalue()
 
 
-def test_same_review_snapshot_detects_staged_and_unstaged_cancellation(repo):
+def test_staged_and_unstaged_edits_that_cancel_keep_the_reviewed_state(repo):
+    # The state names the worktree content under review, so edits that leave
+    # it unchanged are still covered by the earlier review.
     commit(repo, "a.py")
     current = recorder.snapshot(repo)
     (repo / "a.py").write_text("staged\n")
     run_git(repo, "add", "a.py")
     (repo / "a.py").write_text("a.py")
-    state = recorder.snapshot(repo)
-    assert state.state != current.state
-    assert b"+staged" in state.patch
-    assert b"-staged" in state.patch
-    with pytest.raises(ValueError, match="snapshot it reviewed"):
-        record(repo, "code-review", from_state=current.state)
+    assert recorder.snapshot(repo).state == current.state
+    record(repo, "code-review", from_state=current.state)
+
+
+def test_committing_reviewed_content_keeps_the_gate_closed(repo, stop):
+    commit(repo, "a.py")
+    (repo / "a.py").write_text("edited before review\n")
+    (repo / "b.py").write_text("untracked before review\n")
+    review(repo)
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-qm", "reviewed")
+    assert missing(repo) == []
+    assert stop() is None
+    (repo / "a.py").write_text("edited after review\n")
+    assert missing(repo) == list(recorder.CODE_REVIEWS)
 
 
 def test_verification_covers_simplifications_and_later_edit_reopens_gate(repo, stop):
@@ -753,3 +768,152 @@ def test_codex_review_without_a_reviewer_role_fails(
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "nowhere"))
     code, _, err, called = codex(repo, capsys)
     assert code == 1 and "reviewer.toml" in err and called is None
+
+
+def registered_commands():
+    """The argv each host spawns for this hook, from the installers' own code."""
+    import shlex
+
+    import register_codex_hooks
+    import register_hooks
+
+    interpreter, args = register_hooks.command_for(HOOK.name)
+    claude = [interpreter, *args]
+    unix, _ = register_codex_hooks.command_for(
+        HOOK.parent.parent, HOOK.name, ("--handoff-on-stop",)
+    )
+    return {"claude": claude, "codex": shlex.split(unix)}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX Codex command form")
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_registered_command_blocks_an_unreviewed_stop(repo, host):
+    # Run as the host does: no test sys.path, no PYTHONPATH.
+    commit(repo, "a.py")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    payload = {
+        "hook_event_name": "Stop",
+        "cwd": str(repo),
+        "session_id": uuid.uuid4().hex,
+    }
+    result = subprocess.run(
+        registered_commands()[host],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        cwd=repo,
+        env=env,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["decision"] == "block", result.stderr
+
+
+def git_calls(monkeypatch):
+    calls = []
+    real_run = subprocess.run
+
+    def counting(cmd, *args, **kwargs):
+        if cmd[0] == "git":
+            calls.append(cmd)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", counting)
+    return calls
+
+
+def test_snapshot_git_calls_do_not_grow_with_untracked_files(repo, monkeypatch):
+    commit(repo, "a.py")
+    (repo / "u0.py").write_text("x")
+    calls = git_calls(monkeypatch)
+    recorder.snapshot(repo)
+    few = len(calls)
+    for index in range(1, 20):
+        (repo / f"u{index}.py").write_text(str(index))
+    calls.clear()
+    current = recorder.snapshot(repo)
+    assert len(calls) == few
+    assert len(current.untracked) == 20 and b"+19" in current.patch
+
+
+def test_snapshot_git_time_fits_inside_the_hook_timeout(repo, monkeypatch):
+    # A host kill at its timeout is a silent pass, so no git call may be
+    # allowed to run past it, however slow each call is.
+    import register_codex_hooks
+
+    (spec,) = [
+        hook_spec
+        for hook_spec in register_codex_hooks.CODEX_HOOKS
+        if hook_spec.filename == HOOK.name
+    ]
+    commit(repo, "a.py")
+    clock = [0.0]
+    granted = []
+    real_run = subprocess.run
+
+    def slow(cmd, *args, **kwargs):
+        if cmd[0] != "git":
+            return real_run(cmd, *args, **kwargs)
+        granted.append(clock[0] + kwargs["timeout"])
+        clock[0] += 1.5
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(recorder.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(subprocess, "run", slow)
+    try:
+        recorder.snapshot(repo)
+    except subprocess.TimeoutExpired:
+        pass
+    assert granted and max(granted) < spec.timeout
+
+
+def test_codex_review_bases_on_the_ref_that_resolved(
+    repo, codex, capsys, tmp_path_factory
+):
+    commit(repo, "a.py")
+    remote = tmp_path_factory.mktemp("remote") / "remote.git"  # outside the repo
+    run_git(remote.parent, "init", "-q", "--bare", str(remote))
+    run_git(repo, "remote", "add", "origin", str(remote))
+    run_git(repo, "push", "-q", "origin", "main")
+    run_git(repo, "remote", "set-head", "origin", "main")
+    run_git(repo, "fetch", "-q", "origin")
+    run_git(repo, "branch", "-D", "main")  # only origin/main remains
+    code, _, err, called = codex(repo, capsys)
+    assert code == 0, err
+    assert called[1:3] == ["--base", "refs/remotes/origin/main"]
+
+
+def test_git_stalls_block_once_per_review_cycle(repo, monkeypatch, capsys):
+    commit(repo, "a.py")
+    real_run = subprocess.run
+    stalling = [True]
+
+    def stalled(cmd, *args, **kwargs):
+        if stalling[0] and cmd[0] == "git" and cmd[1] in ("diff", "add"):
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", stalled)
+    payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
+    assert (
+        "could not read git state" in hook(payload, repo, monkeypatch, capsys)["reason"]
+    )
+    assert hook(payload, repo, monkeypatch, capsys) is None
+    stalling[0] = False
+    review(repo)  # a fresh verification starts the next cycle
+    stalling[0] = True
+    assert (
+        "could not read git state" in hook(payload, repo, monkeypatch, capsys)["reason"]
+    )
+
+
+def test_untracked_nested_repo_is_not_skipped(repo, monkeypatch, capsys):
+    commit(repo, "a.py")
+    nested = repo / "nested"
+    nested.mkdir()
+    run_git(nested, "init", "-q")
+    (nested / "n.py").write_text("unreviewed\n")
+    with pytest.raises(ValueError, match="nested"):
+        recorder.snapshot(repo)
+    payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
+    assert "did not check" in hook(payload, repo, monkeypatch, capsys)["reason"]

@@ -2,8 +2,9 @@
 
     review-gate-record [-C DIR] [--from STATE] KIND
 
-`snapshot` prints the state of the hand-off diff: committed changes since the
-default branch, staged, unstaged and untracked. Take it before a local review
+`snapshot` prints the state of the hand-off: the merge base with the default
+branch plus a hash of the worktree content (tracked and untracked), so a
+commit of reviewed content keeps the state and any edit changes it. Take it before a local review
 or verification and pass it back with --from once that step has finished, so
 a record names the state the step saw, not the one that exists afterwards.
 `simplify-input` prints the reviewed state that simplify-changes consumes,
@@ -25,6 +26,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,7 +39,9 @@ PROSE_REVIEWS = ("narrative-review", "results-review")
 KINDS = (*CODE_REVIEWS, *PROSE_REVIEWS, "handoff")
 QUERIES = ("snapshot", "diff", "simplify-input", "review")
 LOG_NAME = "review-gate.log"
-GIT_SECONDS = 5
+# All of a snapshot's git calls share this deadline, below the hosts' 10 s hook
+# timeout: a host kill at its timeout would read as a passed gate.
+GIT_BUDGET = 7
 SCRATCH = ":(top,exclude)docs/superpowers/"
 PATHS = ("--", ":/", SCRATCH)
 PATCH_FLAGS = ("--binary", "--no-textconv", "--no-ext-diff", "--no-color")
@@ -65,6 +70,7 @@ FINDING = re.compile(r"^\s*-\s*\[P\d\]", re.MULTILINE)
 class Snapshot:
     branch: str
     default: str
+    base_ref: str
     git_dir: Path
     state: str
     patch: bytes
@@ -72,77 +78,101 @@ class Snapshot:
     untracked: list[str]
 
 
-def git_bytes(cwd, *args, allowed=(0,)):
+class Unreviewable(ValueError):
+    """The tree holds content the snapshot cannot cover."""
+
+
+def seconds_left(deadline, share=1):
+    """A git timeout that keeps a snapshot's calls, together rather than each,
+    inside the hook timeout; `share` splits it across a helper's calls."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise subprocess.TimeoutExpired("git", 0)
+    return left / share
+
+
+def git_bytes(cwd, deadline, *args, env=None):
     # Raw bytes preserve non-UTF-8 paths and patches in the fingerprint.
     result = subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, timeout=GIT_SECONDS, check=False
+        ["git", *args],
+        cwd=cwd,
+        capture_output=True,
+        timeout=seconds_left(deadline),
+        env=env,
+        check=False,
     )
-    if result.returncode not in allowed:
+    if result.returncode:
         raise ValueError(f"Git could not read the review diff ({args[0]})")
     return result.stdout
 
 
-def git(cwd, *args):
-    """gitutil.git at the gate's timeout, strict: a timeout read as "not a
-    repo" would silently disable the gate, here and in the hook."""
-    return gitutil.git(cwd, *args, timeout=GIT_SECONDS, strict=True)
+def git(cwd, deadline, *args):
+    """gitutil.git before the deadline, strict: a timeout read as "not a repo"
+    would silently disable the gate, here and in the hook."""
+    return gitutil.git(cwd, *args, timeout=seconds_left(deadline), strict=True)
+
+
+def worktree_tree(root, git_dir, deadline):
+    """Tree id of the worktree content, tracked and untracked, written through
+    a copy of the index so the real one is untouched and its stat cache spares
+    rehashing unchanged files."""
+    with tempfile.TemporaryDirectory() as scratch:
+        index = Path(scratch) / "index"
+        if (git_dir / "index").exists():
+            index.write_bytes((git_dir / "index").read_bytes())
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        git_bytes(root, deadline, "add", "-A", *PATHS, env=env)
+        return git_bytes(root, deadline, "write-tree", env=env).decode().strip()
 
 
 def snapshot(cwd):
-    branch = git(cwd, "symbolic-ref", "--short", "HEAD")
-    ids = git(cwd, "rev-parse", "--absolute-git-dir", "--show-toplevel", "HEAD")
+    deadline = time.monotonic() + GIT_BUDGET
+    branch = git(cwd, deadline, "symbolic-ref", "--short", "HEAD")
+    ids = git(cwd, deadline, "rev-parse", "--absolute-git-dir", "--show-toplevel")
+    # default_branch makes up to three calls with one timeout each.
     default = gitutil.default_branch(
-        cwd, gitutil.LOCAL_DEFAULTS, GIT_SECONDS, strict=True
+        cwd, gitutil.LOCAL_DEFAULTS, seconds_left(deadline, share=3), strict=True
     )
     if not (branch and ids and default):
         return None
-    git_dir, root, head = ids.splitlines()
-    base = git(cwd, "merge-base", default, head) or git(
-        cwd, "merge-base", f"refs/remotes/origin/{default}", head
-    )
+    git_dir, root = ids.splitlines()
+    git_dir = Path(git_dir)
+    base_ref = default
+    base = git(cwd, deadline, "merge-base", base_ref, "HEAD")
+    if not base:
+        base_ref = f"refs/remotes/origin/{default}"
+        base = git(cwd, deadline, "merge-base", base_ref, "HEAD")
     if not base:
         return None
 
-    # Keep the index and worktree layers distinct: they can cancel out in a
-    # single diff against the merge base while still containing reviewable edits.
-    layers = (
-        (f"Committed ({base}..{head})", (base, head)),
-        ("Staged", ("--cached", head)),
-        ("Unstaged", ()),
-    )
-    patch = bytearray()
-    changed = set()
-    for label, args in layers:
-        names = git_bytes(
-            root, "diff", "--name-only", "--no-renames", "-z", *args, *PATHS
-        )
-        changed.update(os.fsdecode(path) for path in names.split(b"\0") if path)
-        patch.extend(f"## {label}\n".encode())
-        patch.extend(git_bytes(root, "diff", *PATCH_FLAGS, *args, *PATHS))
-
     untracked = git_bytes(
-        root, "ls-files", "--others", "--exclude-standard", "-z", *PATHS
+        root, deadline, "ls-files", "--others", "--exclude-standard", "-z", *PATHS
     )
-    patch.extend(b"## Untracked\n")
     new_files = [os.fsdecode(name) for name in untracked.split(b"\0") if name]
-    for path in new_files:
-        changed.add(path)
-        # --no-index reports a difference with exit 1.
-        patch.extend(
-            git_bytes(
-                root,
-                "diff",
-                *PATCH_FLAGS,
-                "--no-index",
-                "--",
-                "/dev/null",
-                path,
-                allowed=(0, 1),
-            )
+    nested = [path for path in new_files if path.endswith("/")]
+    if nested:
+        # ls-files lists an untracked repository as a bare directory; `git add`
+        # would hash only its HEAD commit, so its edits would escape review.
+        raise Unreviewable(
+            f"untracked nested repository {nested[0]} cannot be reviewed; "
+            "ignore it or add it as a submodule"
         )
-    state = f"{head}:{hashlib.sha256(patch).hexdigest()}"
+    tree = worktree_tree(root, git_dir, deadline)
+    names = git_bytes(
+        root, deadline, "diff", "--name-only", "--no-renames", "-z", base, tree, *PATHS
+    )
+    changed = {os.fsdecode(path) for path in names.split(b"\0") if path}
+    patch = git_bytes(root, deadline, "diff", *PATCH_FLAGS, base, tree, *PATHS)
     return Snapshot(
-        branch, default, Path(git_dir), state, bytes(patch), changed, new_files
+        branch,
+        default,
+        base_ref,
+        git_dir,
+        # The patch, not the tree id: the copied index keeps staged scratch.
+        f"{base}:{hashlib.sha256(patch).hexdigest()}",
+        patch,
+        changed,
+        new_files,
     )
 
 
@@ -260,7 +290,7 @@ def codex_review(directory, current):
             codex,
             "review",
             "--base",
-            current.default,
+            current.base_ref,
             "-c",
             f"model={json.dumps(model)}",
             "-c",

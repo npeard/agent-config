@@ -258,10 +258,12 @@ hand-off, not per commit. Bounded work runs this step too.
 `codex review --base <default branch>` once at the tier pinned in
 `~/.codex/agents/reviewer.toml` (never the session model), saves the
 output under the git dir and prints only its path, the finding count and
-a verdict. Read the file, not the console. Inside the Codex sandbox that
-command must run escalated; it reports a sandbox failure rather than a
-clean review. To pin the tier for every `codex review`, set
-`review_model` in your own `~/.codex/config.toml`. A PR review
+a verdict. Read the file, not the console. `codex review --base` ignores
+untracked files, so `review` refuses to run while any exist:
+`git add -N` each new file (or ignore it) first. Inside the Codex
+sandbox that command must run escalated; it reports a sandbox failure
+rather than a clean review. To pin the tier for every `codex review`,
+set `review_model` in your own `~/.codex/config.toml`. A PR review
 (`/code-review <PR>`) is a separate operation at step 7 and satisfies
 nothing here.
 
@@ -272,17 +274,18 @@ where the project pins agent-config. Elsewhere run it as
 repo). `code-review` and `simplify` records require `--from`, as shown.
 
 **The gate binds each step to a tree state.**
-`review-gate-record snapshot` names the hand-off diff -- committed since
-the default branch, staged, unstaged and untracked. The `review-gate`
-hook blocks the Stop of a branch ahead of the default branch (once per
-review cycle) until the log shows, since the last hand-off, a local
-review of some state, a simplification starting from exactly that state,
-and a verification of exactly the state simplification produced; when a
-`.typ` or `.tex` file changed, `narrative-review` and `results-review`
-too. Any later edit reopens the gate. A cycle closes when the user next
-types after complete records (Claude) or at the next complete Stop
-(Codex, which has no prompt hook), so progress turns do not consume
-them.
+`review-gate-record snapshot` names the content under review -- the
+merge base with the default branch plus the worktree's tracked and
+untracked content -- so committing reviewed content keeps the state
+while any edit changes it. The `review-gate` hook blocks the Stop of a
+branch ahead of the default branch (once per review cycle) until the log
+shows, since the last hand-off, a local review of some state, a
+simplification starting from exactly that state, and a verification of
+exactly the state simplification produced; when a `.typ` or `.tex` file
+changed, `narrative-review` and `results-review` too. Any later edit
+reopens the gate. A cycle closes when the user next types after complete
+records (Claude) or at the next complete Stop (Codex, which has no
+prompt hook), so progress turns do not consume them.
 
 1. Local review at high effort. On Claude, take
    `S=$(review-gate-record snapshot)` first and run

@@ -84,7 +84,8 @@ Resolve a procedure name to its pinned file with
 
 Local review needs no plugin: Claude Code's bundled `/code-review`, or
 on Codex `review-gate-record review`, which runs `codex review` at the
-reviewer role's tier.
+reviewer role's tier. `codex review` ignores untracked files, so
+`review` refuses while any exist; `git add -N` them first.
 
 Then clone the repo and run the installer. macOS and Linux:
 
