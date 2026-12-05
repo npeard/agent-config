@@ -34,14 +34,15 @@ written without doing the review.
 Threat model: the gate stops a LAZY agent skipping the independent review,
 not a deliberately adversarial one; checks are kept simple so that skipping
 fails, rather than chasing every way round them. Authorship is recorded, not
-requested: after a completed Write or Edit of `<dir>/compute-reviews/*.md`, the
+requested: after a completed Write or Edit of a file in `<git-dir>/compute-reviews/`, the
 tool call's agent_id (or "main") is appended to `compute-reviews/.authors`,
-keyed by the file's resolved path; a Write or Edit of `.authors` itself is
-denied. The gate wants the `compute-gate` target inside
+keyed by the file's resolved path and a hash of its bytes; a Write or Edit of
+a `compute-reviews/.authors` is denied. The gate wants the `compute-gate` target inside
 `<git-dir>/compute-reviews/` with a recorded author that is a subagent other
 than the launching one, so the launcher cannot pass it by writing the review
-itself. A review written via Bash leaves no author record, so the gate already
-fails for it, and Bash is not otherwise restricted (reads stay allowed).
+itself. A review written or edited via Bash leaves no author record, or one whose
+hash no longer matches the file, so the gate fails for it, and Bash is not
+otherwise restricted (reads stay allowed).
 
 PostToolUse: a test run that took over SLOW_TEST_SECONDS gets a note, using the
 `duration_ms` the host supplies (so no start time is stored).
@@ -54,6 +55,7 @@ threadpoolctl in a conftest are invisible, so such a repo costs one denied
 round trip before the explicit caps are accepted.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -371,19 +373,29 @@ def git_ids(cwd):
     return (Path(out[0]), out[1]) if len(out) == 2 else None
 
 
+def same_file(a, b):
+    """Whether two paths name one file, tolerant of case-insensitive volumes
+    and symlinks; False if either is missing."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def authored_by(review):
     """Who last wrote the review file at resolved path `review`, or None with
-    no record."""
+    no record or a file changed since (a Bash edit)."""
     try:
         lines = (review.parent / AUTHORS).read_text(encoding="utf-8").splitlines()
+        current = hashlib.sha256(review.read_bytes()).hexdigest()
     except OSError:
         return None
-    authors = [
-        p[1]
+    records = [
+        p
         for p in (x.split("\t") for x in lines)
-        if len(p) == 2 and p[0] == str(review)
+        if len(p) == 3 and same_file(p[0], review)
     ]
-    return authors[-1] if authors else None
+    return records[-1][1] if records and records[-1][2] == current else None
 
 
 def gate_recorded(cwd, agent):
@@ -401,7 +413,7 @@ def gate_recorded(cwd, agent):
         return False
     # Relative to the git dir, not the hook's cwd; an absolute path wins.
     review = (git_dir / named).resolve()
-    if review.parent != (git_dir / REVIEW_DIR).resolve():
+    if not same_file(review.parent, git_dir / REVIEW_DIR):
         return False
     return review_complete(review, head) and authored_by(review) not in (
         None,
@@ -411,11 +423,17 @@ def gate_recorded(cwd, agent):
 
 
 def record_author(path, agent, cwd):
-    """Append the author of the review file at `path`, just written."""
+    """Append the author and content hash of the review file at `path`, just
+    written."""
     target = Path(cwd, path).resolve()
-    if target.parent.name == REVIEW_DIR and target.suffix == ".md":
+    if target.parent.name != REVIEW_DIR or target.name == AUTHORS:
+        return
+    ids = git_ids(cwd)
+    if ids and same_file(target.parent, ids[0] / REVIEW_DIR):
         with (target.parent / AUTHORS).open("a", encoding="utf-8") as log:
-            log.write(f"{target}\t{agent or 'main'}\n")
+            log.write(
+                f"{target}\t{agent or 'main'}\t{hashlib.sha256(target.read_bytes()).hexdigest()}\n"
+            )
 
 
 def pre(command, cwd, background, agent):
@@ -483,7 +501,9 @@ def main():
             path = data["tool_input"]["file_path"]
             if data["hook_event_name"] == "PostToolUse":
                 record_author(path, data.get("agent_id"), cwd)
-            elif Path(path).name == AUTHORS:
+            elif (p := Path(cwd, path).resolve()).name == AUTHORS and (
+                p.parent.name == REVIEW_DIR
+            ):
                 hook_lib.deny(
                     "The review author log is written by this hook only; "
                     "write the review file itself."
