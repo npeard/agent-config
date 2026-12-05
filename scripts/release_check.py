@@ -64,7 +64,9 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     problems = []
-    pyproject = tomllib.loads((args.repo / "pyproject.toml").read_text("utf-8"))
+    pyproject = tomllib.loads(
+        (args.repo / "pyproject.toml").read_text(encoding="utf-8")
+    )
     version = pyproject["project"]["version"]
     if not TAG.fullmatch(args.tag) or args.tag != f"v{version}":
         problems.append(f"tag {args.tag} does not match package version v{version}")
@@ -76,7 +78,7 @@ def main(argv=None) -> int:
     )
     if ancestry.returncode != 0:
         problems.append(f"{args.sha} is not an ancestor of {args.main}")
-    lines = args.check_runs.read_text("utf-8").splitlines()
+    lines = args.check_runs.read_text(encoding="utf-8").splitlines()
     problems += check_problems([json.loads(line) for line in lines if line.strip()])
 
     for problem in problems:

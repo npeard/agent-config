@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 import release_check
+import yaml
 
 REQUIRED = release_check.REQUIRED_CHECKS
 
@@ -117,3 +119,15 @@ def test_the_latest_attempt_of_a_check_decides(repo, tmp_path):
     assert check(repo, tmp_path, rerun_failed) == 1
     rerun_passed = [run(0, "quality", conclusion="failure"), *passing()]
     assert check(repo, tmp_path, rerun_passed) == 0
+
+
+def test_required_checks_match_the_workflow_job_names():
+    # A CI rename would otherwise block every release, and only a tag push
+    # would reveal it. PyYAML ships with pre-commit in the dev environment.
+    workflow = Path(release_check.__file__).parents[1]
+    jobs = yaml.safe_load(
+        (workflow / ".github/workflows/test.yml").read_text(encoding="utf-8")
+    )["jobs"]
+    names = {f"test ({os})" for os in jobs["test"]["strategy"]["matrix"]["os"]}
+    names.add(jobs["quality"].get("name", "quality"))
+    assert names == set(REQUIRED)

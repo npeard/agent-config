@@ -153,6 +153,10 @@ tag's files, because the clone has already moved. Either rerun
 `./install.sh` once the network is back, or restore the previous release
 with the rollback steps above.
 
+Each install or transition leaves timestamped `.bak` copies of the
+generated `~/.codex/AGENTS.md` and `~/.claude/settings.json` (v0.1.12
+does too); they are safe to delete.
+
 On a new machine, also:
 
 - **Run `pre-commit install` in every clone**, this one included
