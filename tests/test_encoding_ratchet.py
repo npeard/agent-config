@@ -5,7 +5,7 @@ written for), so a bare read_text() crashes on any non-ASCII byte -- which
 is how `pixi run audit` came to be unusable there while macOS stayed green.
 The same default applies to the builtin open() in text mode, where the
 failure is quieter: a mis-decoded marker line simply compares unequal, so
-audit-owed.py re-appended the same obligation on every commit instead of
+a former audit hook re-appended the same obligation on every commit instead of
 raising.
 
 Checked against the parse tree rather than line by line. "open" is an

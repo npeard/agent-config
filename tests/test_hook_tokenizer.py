@@ -1,8 +1,7 @@
-"""The shell tokenizer the hooks share, and audit-owed.py's retry around it.
+"""The shell tokenizer the hooks share.
 
 hooks/hook_lib.py's tokenize(line) is what promotion-check.py,
-prose-writing.py and poll-guard.py call; audit-owed.py wraps it with one
-quote-stripped retry. Both are exercised here, against the contract rather
+prose-writing.py and poll-guard.py call, tested against the contract rather
 than the implementation.
 
 shlex(posix=True) always treats "\\" as an escape character, which ate the
@@ -11,10 +10,7 @@ made it fail to match the directory it lives in. Doubling the backslashes
 inside text shaped like a native Windows path is the fix under test, and the
 *shape* is the key, not the platform: the Bash tool on Windows runs Git Bash,
 so a POSIX escape in a command there is genuine and must survive untouched.
-Every case below therefore runs on every platform. audit-owed.py's retry has
-no input left that returns None -- stripping every quote character forecloses
-the only thing shlex raises on here -- so its None contract is not asserted;
-the retry is pinned directly instead.
+Every case below therefore runs on every platform.
 """
 
 from __future__ import annotations
@@ -38,13 +34,11 @@ def load(name: str):
 
 
 HOOK_LIB = load("hook_lib.py")
-AUDIT_OWED = load("audit-owed.py")
-TOKENIZERS = {"hook_lib": HOOK_LIB.tokenize, "audit-owed": AUDIT_OWED.tokenize}
 
 
-@pytest.fixture(params=sorted(TOKENIZERS))
-def tokenize(request):
-    return TOKENIZERS[request.param]
+@pytest.fixture
+def tokenize():
+    return HOOK_LIB.tokenize
 
 
 WINDOWS_PATH = r"C:\Users\me\Documents\Projects\agent-config\AGENTS.md"
@@ -82,18 +76,6 @@ def test_unparsable_input_declines_by_returning_none_not_a_list():
     caller that lifts paths must not guess at one.
     """
     assert HOOK_LIB.tokenize("echo 'unterminated") is None
-
-
-def test_audit_owed_retry_recovers_the_mandated_commit_form_not_none():
-    """audit-owed.py's tokenize has no input that returns None: its retry
-    strips every quote character, and an unbalanced quote -- the only thing
-    that raises here -- cannot survive having all quote characters removed.
-    That retry exists specifically to recover
-    `git commit -m "$(cat <<'EOF' ... EOF)"`, so pin the recovery itself
-    rather than asserting a None case this hook cannot produce.
-    """
-    tokens = AUDIT_OWED.tokenize("git commit -m \"$(cat <<'EOF'")
-    assert tokens[:3] == ["git", "commit", "-m"]
 
 
 def test_windows_path_survives_even_with_balanced_quotes(tokenize):

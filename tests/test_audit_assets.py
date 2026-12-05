@@ -12,7 +12,6 @@ or ledgered" checkable rather than asserted.
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import audit_assets
@@ -297,9 +296,10 @@ class TestReferenceBudgets:
 
 
 class TestFindingKey:
-    def test_key_joins_asset_and_principle(self):
+    def test_key_joins_asset_principle_and_finding_id(self):
         f = audit_assets.Finding(5, "scripts/friction.py", "detail")
-        assert f.key == "scripts/friction.py::P5"
+        assert f.key == f"scripts/friction.py::P5::{f.finding_id}"
+        assert len(f.finding_id) == 12
 
 
 class TestEvidence:
@@ -341,7 +341,9 @@ class TestEvidence:
 
     def test_asset_is_the_directory_so_the_ledger_key_is_stable(self, fake_root):
         write_skill(fake_root, "bare", "Use when bare", "# Body\n\nJust prose.\n")
-        assert audit_assets.check_evidence(fake_root)[0].key == "skills/bare::P2"
+        assert audit_assets.check_evidence(fake_root)[0].key.startswith(
+            "skills/bare::P2::"
+        )
 
 
 class TestScriptHelp:
@@ -539,82 +541,8 @@ class TestReadAndEmit:
         assert audit_assets.SELF not in [Path(f.asset).name for f in found]
 
 
-class TestSha:
-    def test_file_sha_is_content_addressed(self, tmp_path):
-        p = tmp_path / "a.txt"
-        p.write_text("one")
-        first = audit_assets.sha(p)
-        p.write_text("two")
-        assert first != audit_assets.sha(p)
-
-    def test_directory_sha_covers_its_markdown(self, tmp_path):
-        """P2 findings name a directory, so suppression needs a hash for one."""
-        d = tmp_path / "skill"
-        d.mkdir()
-        (d / "SKILL.md").write_text("a")
-        first = audit_assets.sha(d)
-        (d / "patterns.md").write_text("b")
-        assert first != audit_assets.sha(d)
-
-    def test_directory_sha_covers_non_markdown_evidence(self, tmp_path):
-        """Hashing only *.md left the ledger's expiry promise false for a
-        skill whose evidence is a code sample or a fixture."""
-        d = tmp_path / "skill"
-        d.mkdir()
-        (d / "SKILL.md").write_text("a")
-        (d / "example.py").write_text("x = 1")
-        first = audit_assets.sha(d)
-        (d / "example.py").write_text("x = 2")
-        assert first != audit_assets.sha(d)
-
-    def test_directory_sha_ignores_pycache(self, tmp_path):
-        d = tmp_path / "skill"
-        (d / "__pycache__").mkdir(parents=True)
-        (d / "SKILL.md").write_text("a")
-        first = audit_assets.sha(d)
-        (d / "__pycache__" / "x.pyc").write_bytes(b"\x00")
-        assert first == audit_assets.sha(d)
-
-
-class TestPairSha:
-    def make(self, root, name, text):
-        d = root / "skills" / name
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "SKILL.md").write_text(text)
-
-    def test_either_half_changing_expires_the_pair(self, fake_root):
-        self.make(fake_root, "aaa", "one")
-        self.make(fake_root, "bbb", "two")
-        asset = "skills/aaa+skills/bbb"
-        first = audit_assets.asset_sha(fake_root, asset)
-        self.make(fake_root, "bbb", "changed")
-        assert first != audit_assets.asset_sha(fake_root, asset)
-
-    def test_a_single_asset_hashes_to_its_own_digest(self, fake_root):
-        target = fake_root / "scripts" / "x.py"
-        target.write_text("x = 1\n")
-        assert audit_assets.asset_sha(fake_root, "scripts/x.py") == audit_assets.sha(
-            target
-        )
-
-    def test_a_missing_half_is_none_so_nothing_is_suppressed(self, fake_root):
-        self.make(fake_root, "aaa", "one")
-        assert audit_assets.asset_sha(fake_root, "skills/aaa+skills/gone") is None
-
-    def test_renaming_a_reference_file_expires_the_exception(self, tmp_path):
-        d = tmp_path / "skill"
-        d.mkdir()
-        (d / "patterns.md").write_text("a")
-        first = audit_assets.sha(d)
-        (d / "patterns.md").rename(d / "catalog.md")
-        assert first != audit_assets.sha(d)
-
-    def test_missing_path_is_none_rather_than_an_error(self, tmp_path):
-        assert audit_assets.sha(tmp_path / "gone") is None
-
-
 class TestLedger:
-    def entry(self, asset, principle, asset_sha):
+    def entry(self, asset, principle, finding_id):
         return (
             "[[decision]]\n"
             f'asset = "{asset}"\n'
@@ -622,35 +550,32 @@ class TestLedger:
             'date = "2026-08-21"\n'
             'cause = "working-as-designed"\n'
             'outcome = "tier-0"\n'
-            f'asset_sha = "{asset_sha}"\n'
+            f'finding_id = "{finding_id}"\n'
             'note = "because"\n'
         )
 
-    def test_matching_sha_suppresses_the_finding(self, fake_root):
+    def test_exception_survives_unrelated_asset_edit(self, fake_root):
         target = fake_root / "scripts" / "mute.py"
         target.write_text("x = 1\n")
         f = audit_assets.Finding(4, "scripts/mute.py", "detail")
-        ledger = {f.key: audit_assets.sha(target)}
-        live, _, suppressed = audit_assets.triage([f], ledger, fake_root)
+        target.write_text("x = 2\n")
+        live, suppressed = audit_assets.triage([f], {f.key})
         assert live == [] and suppressed == [f]
 
-    def test_stale_sha_lets_the_finding_return(self, fake_root):
-        target = fake_root / "scripts" / "mute.py"
-        target.write_text("x = 1\n")
-        f = audit_assets.Finding(4, "scripts/mute.py", "detail")
-        live, _, suppressed = audit_assets.triage([f], {f.key: "stale"}, fake_root)
-        assert live == [f] and suppressed == []
+    def test_exception_lapses_when_finding_text_changes(self):
+        granted = audit_assets.Finding(4, "scripts/mute.py", "detail")
+        changed = audit_assets.Finding(4, "scripts/mute.py", "different detail")
+        live, suppressed = audit_assets.triage([changed], {granted.key})
+        assert live == [changed] and suppressed == []
 
-    def test_a_ledger_entry_is_scoped_to_one_principle(self, fake_root):
-        target = fake_root / "scripts" / "mute.py"
-        target.write_text("x = 1\n")
-        ledger = {"scripts/mute.py::P4": audit_assets.sha(target)}
+    def test_a_ledger_entry_is_scoped_to_one_principle(self):
+        granted = audit_assets.Finding(4, "scripts/mute.py", "detail")
         other = audit_assets.Finding(5, "scripts/mute.py", "detail")
-        live, _, _ = audit_assets.triage([other], ledger, fake_root)
+        live, _ = audit_assets.triage([other], {granted.key})
         assert live == [other]
 
     def test_missing_ledger_file_is_not_an_error(self, tmp_path):
-        assert audit_assets.load_ledger(tmp_path / "none.toml") == {}
+        assert audit_assets.load_ledger(tmp_path / "none.toml") == set()
 
     def test_entry_missing_a_note_fails_loudly(self, tmp_path):
         """A suppression with no recorded reason is worse than no entry: it
@@ -670,41 +595,33 @@ class TestLedger:
             audit_assets.load_ledger(p)
         assert "note" in str(e.value)
 
-    def test_entry_missing_a_required_field_fails_loudly(self, tmp_path):
-        """Without asset_sha the exception would never expire, which is how
-        friction-ledger's count_at_decision rule fails when omitted."""
+    def test_entry_missing_finding_id_fails_loudly(self, tmp_path):
+        """Without it the entry could not say which finding it suppresses."""
         p = tmp_path / "l.toml"
         p.write_text('[[decision]]\nasset = "a"\nprinciple = 1\n')
         with pytest.raises(SystemExit) as e:
             audit_assets.load_ledger(p)
-        assert "asset_sha" in str(e.value)
+        assert "finding_id" in str(e.value)
 
-    def test_loaded_entries_are_keyed_asset_and_principle(self, tmp_path):
+    def test_loaded_entries_are_keyed_asset_principle_and_finding_id(self, tmp_path):
         p = tmp_path / "l.toml"
         p.write_text(self.entry("scripts/x.py", 5, "abc"))
-        assert audit_assets.load_ledger(p) == {"scripts/x.py::P5": "abc"}
+        assert audit_assets.load_ledger(p) == {"scripts/x.py::P5::abc"}
 
 
 class TestCli:
-    def test_sha_flag_prints_a_hash_so_a_ledger_entry_needs_no_source_read(
-        self, capsys
+    def test_finding_id_flag_prints_ids_so_a_ledger_entry_needs_no_source_read(
+        self, monkeypatch, capsys
     ):
-        rc = audit_assets.main(["--sha", "scripts/friction.py"])
-        out = capsys.readouterr().out.strip()
-        assert rc == 0 and len(out) == 64
-
-    def test_sha_flag_on_a_missing_asset_is_an_error(self):
-        assert audit_assets.main(["--sha", "scripts/ghost.py"]) == 2
+        f = audit_assets.Finding(4, "scripts/mute.py", "detail")
+        monkeypatch.setattr(audit_assets, "audit", lambda *a: [f])
+        assert audit_assets.main(["--finding-id"]) == 0
+        assert f"{f.finding_id}  P4  scripts/mute.py" in capsys.readouterr().out
 
     def test_json_reports_live_and_suppressed_separately(self, capsys):
         audit_assets.main(["--json"])
         payload = json.loads(capsys.readouterr().out)
-        assert set(payload) == {
-            "findings",
-            "warnings",
-            "awaiting_regrant",
-            "suppressed",
-        }
+        assert set(payload) == {"findings", "warnings", "suppressed"}
 
     def test_no_ledger_reports_accepted_exceptions_as_findings(self, capsys):
         audit_assets.main(["--json", "--no-ledger"])
@@ -723,44 +640,16 @@ class TestRepoIsClean:
 
     def test_no_live_findings(self):
         failures, _ = audit_assets.partition(audit_assets.audit(REPO_ROOT))
-        live, _, _ = audit_assets.triage(
-            failures, audit_assets.load_ledger(), REPO_ROOT
-        )
+        live, _ = audit_assets.triage(failures, audit_assets.load_ledger())
         assert live == [], "\n".join(
             f"P{f.principle} {f.asset}: {f.detail}" for f in live
         )
-
-    def test_every_ledger_entry_still_matches_its_asset(self):
-        """Catches an exception granted to content that has since moved, and
-        an asset that left the flagged set entirely -- which nothing else
-        would.
-
-        Scoped to assets this branch has *not* touched. An entry stale because
-        the branch is mid-edit is the expected state, not a defect: the note is
-        re-granted once, against the asset's final form. The docstring here
-        used to say a stale entry "is not an error" while the assertion made it
-        one, and that contradiction is what charged a re-grant per commit.
-        `changed_assets` is empty on the default branch, so nothing is excused
-        once the work lands.
-
-        Goes through asset_sha, not sha: a pairwise key is not a path, so sha
-        returns None for one and this reported the first ledgered P1 overlap
-        exception -- the case PAIR_SEP exists for -- as permanently stale.
-        """
-        changed = audit_assets.changed_assets(REPO_ROOT)
-        stale = [
-            key
-            for key, recorded in audit_assets.load_ledger().items()
-            if audit_assets.asset_sha(REPO_ROOT, key.split("::")[0]) != recorded
-            and not audit_assets.touched(key.split("::")[0], changed)
-        ]
-        assert not stale, f"ledger entries no longer match their asset: {stale}"
 
     def test_every_ledger_entry_names_a_finding_that_still_exists(self):
         """An exception for a finding that no longer fires is dead weight, and
         reads as though the asset were still a problem."""
         keys = {f.key for f in audit_assets.audit(REPO_ROOT)}
-        orphans = sorted(set(audit_assets.load_ledger()) - keys)
+        orphans = sorted(audit_assets.load_ledger() - keys)
         assert not orphans, f"ledger entries with no matching finding: {orphans}"
 
 
@@ -793,7 +682,7 @@ class TestOverlap:
         write_skill(fake_root, "bbb", "Use when reviewing prose for stock filler words")
         write_skill(fake_root, "aaa", "Use when reviewing prose for filler stock words")
         found = audit_assets.check_overlap(fake_root)
-        assert found[0].key == "skills/aaa+skills/bbb::P1"
+        assert found[0].key.startswith("skills/aaa+skills/bbb::P1::")
 
     def test_two_overlaps_sharing_one_skill_get_distinct_keys(self, fake_root):
         """Keyed on one asset, A-overlaps-B and A-overlaps-C collided, so a
@@ -816,41 +705,6 @@ class TestOverlap:
         # threshold is implied by check_overlap returning nothing, and both
         # assertions keep passing if the threshold is raised to hide a pair.
         assert score < 0.25, f"{first} and {second} now overlap at {score:.2f}"
-
-
-class TestClearOwed:
-    """A warning nobody can clear is a warning everyone learns to ignore."""
-
-    def test_clear_owed_removes_the_marker(self, monkeypatch, tmp_path, capsys):
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", tmp_path)
-        marker = tmp_path / ".audit-owed"
-        marker.write_text("scripts/x.py\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert not marker.exists()
-        assert "cleared" in capsys.readouterr().out
-
-    def test_clear_owed_drops_an_unscoped_legacy_line(
-        self, monkeypatch, tmp_path, capsys
-    ):
-        """Its "branch" field is the asset path, so testing that against the
-        current branch never matched and the line could never be cleared."""
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", tmp_path)
-        marker = tmp_path / ".audit-owed"
-        marker.write_text("scripts/legacy.py\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert not marker.exists()
-
-    def test_clear_owed_keeps_another_branch_s_entries(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", tmp_path)
-        marker = tmp_path / ".audit-owed"
-        marker.write_text("other\tscripts/x.py\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert marker.read_text().strip() == "other\tscripts/x.py"
-
-    def test_clear_owed_with_no_marker_says_so(self, monkeypatch, tmp_path, capsys):
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", tmp_path)
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert "no audit owed" in capsys.readouterr().out
 
 
 class TestP5Severity:
@@ -924,8 +778,7 @@ class TestP5Severity:
 
 class TestEvidenceDepthAndKind:
     """Found by a subagent pressure test, not by a check: check_evidence read
-    only markdown while sha() hashed every file, so the two disagreed about
-    what a skill directory contains."""
+    only markdown, disagreeing with what a skill directory contains."""
 
     def test_a_code_sample_is_evidence_on_its_own(self, fake_root):
         write_skill(fake_root, "sample", "Use when sample", "# B\n\nSee example.py.\n")
@@ -1093,24 +946,6 @@ class TestUntrackedJunk:
         (fake_root / "skills" / "sample" / "demo.py").write_text("x = 1\n")
         assert audit_assets.check_evidence(fake_root) == []
 
-    def test_a_dotfile_does_not_change_the_digest(self, tmp_path):
-        """It expired a ledgered exception with no content change, and since
-        `audit` is a dependency of `pixi run all`, turned the build red."""
-        d = tmp_path / "skill"
-        d.mkdir()
-        (d / "SKILL.md").write_text("a")
-        first = audit_assets.sha(d)
-        (d / ".DS_Store").write_bytes(b"\x00")
-        assert audit_assets.sha(d) == first
-
-    def test_a_dotfile_in_a_subdirectory_is_also_ignored(self, tmp_path):
-        d = tmp_path / "skill"
-        (d / "references").mkdir(parents=True)
-        (d / "SKILL.md").write_text("a")
-        first = audit_assets.sha(d)
-        (d / "references" / ".DS_Store").write_bytes(b"\x00")
-        assert audit_assets.sha(d) == first
-
 
 class TestBinaryFilesInSkillDirs:
     """`audit` is a dependency of `pixi run all`, so a crash here breaks the
@@ -1137,192 +972,3 @@ class TestBinaryFilesInSkillDirs:
         write_skill(fake_root, "img", "Use when img")
         (fake_root / "skills" / "img" / "x.png").write_bytes(b"\x00\x01\x02")
         audit_assets.audit(fake_root)
-
-
-class TestDischargeIsRecorded:
-    """Clearing used to delete the marker, so nothing could tell "never
-    audited" from "audited, then changed again". The obligation is now stamped
-    with the hash it was discharged against, which is what lets a premature
-    clear correct itself instead of silently standing."""
-
-    def write_asset(self, root: Path, body: str = "x = 1\n") -> str:
-        (root / "scripts").mkdir(parents=True, exist_ok=True)
-        (root / "scripts" / "x.py").write_text(body)
-        return "scripts/x.py"
-
-    def test_clearing_stamps_the_hash_rather_than_forgetting(
-        self, monkeypatch, git_repo, capsys
-    ):
-        asset = self.write_asset(git_repo)
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", git_repo)
-        (git_repo / ".audit-owed").write_text(f"main\t{asset}\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert "cleared" in capsys.readouterr().out
-        recorded = (git_repo / ".audit-owed").read_text().splitlines()
-        digest = audit_assets.asset_sha(git_repo, asset)
-        # The obligation survives; the discharge is what answers it. Consuming
-        # the obligation instead left nothing for a later edit to re-open.
-        assert recorded == [f"main\t{asset}", f"main\t{asset}\t{digest}"]
-
-    def test_editing_an_audited_asset_re_opens_it_with_no_hook_write(
-        self, monkeypatch, git_repo, capsys
-    ):
-        """The self-correcting property. An earlier version consumed the
-        obligation on clear, so `owed_assets` had nothing to report against and
-        a branch audited too early stayed silent until the hook next fired."""
-        asset = self.write_asset(git_repo)
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", git_repo)
-        (git_repo / ".audit-owed").write_text(f"main\t{asset}\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        capsys.readouterr()
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=False) == []
-        self.write_asset(git_repo, "x = 2\n")
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=False) == [asset]
-
-    def test_the_default_branch_sees_every_branch_s_obligations(self, git_repo):
-        """Merged work is the default branch's contents, so an obligation
-        recorded against feat/x is now its to discharge."""
-        asset = self.write_asset(git_repo)
-        (git_repo / ".audit-owed").write_text(f"feat/x\t{asset}\n")
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=False) == []
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=True) == [asset]
-
-    def test_the_count_reports_obligations_not_lines_lost(
-        self, monkeypatch, git_repo, capsys
-    ):
-        """Clearing converts rather than deletes, so counting the file's lost
-        lines reported "cleared 0 entry(s)" for a branch whose one obligation
-        had just been recorded."""
-        asset = self.write_asset(git_repo)
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", git_repo)
-        (git_repo / ".audit-owed").write_text(f"main\t{asset}\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert "cleared 1 obligation(s)" in capsys.readouterr().out
-
-    def test_an_asset_unchanged_since_its_audit_is_not_owed(self, git_repo):
-        asset = self.write_asset(git_repo)
-        digest = audit_assets.asset_sha(git_repo, asset)
-        (git_repo / ".audit-owed").write_text(
-            f"main\t{asset}\nmain\t{asset}\t{digest}\n"
-        )
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=False) == []
-
-    def test_an_asset_changed_since_its_audit_is_owed_again(self, git_repo):
-        asset = self.write_asset(git_repo)
-        stale = audit_assets.asset_sha(git_repo, asset)
-        self.write_asset(git_repo, "x = 2\n")
-        (git_repo / ".audit-owed").write_text(
-            f"main\t{asset}\nmain\t{asset}\t{stale}\n"
-        )
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=False) == [asset]
-
-    def test_a_discharge_alone_never_makes_an_asset_owed(self, git_repo):
-        """The stamp is a record that the audit happened, not a request for
-        one. Read as an obligation it would make every cleared branch dirty."""
-        asset = self.write_asset(git_repo)
-        (git_repo / ".audit-owed").write_text(f"main\t{asset}\tdeadbeef\n")
-        assert audit_assets.owed_assets(git_repo, "main", any_branch=False) == []
-
-    def test_a_vanished_asset_lapses_rather_than_being_stamped(
-        self, monkeypatch, git_repo
-    ):
-        """An obligation for a file the branch deleted has nothing left to
-        audit, and there is no hash to stamp it against."""
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", git_repo)
-        (git_repo / ".audit-owed").write_text("main\tscripts/gone.py\n")
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert not (git_repo / ".audit-owed").exists()
-
-    def test_another_branch_s_discharge_survives_this_branch_s_clear(
-        self, monkeypatch, git_repo
-    ):
-        asset = self.write_asset(git_repo)
-        monkeypatch.setattr(audit_assets, "REPO_ROOT", git_repo)
-        subprocess.run(
-            ["git", "branch", "other"], cwd=git_repo, check=True, capture_output=True
-        )
-        (git_repo / ".audit-owed").write_text(
-            f"other\tscripts/y.py\tcafe\nmain\t{asset}\n"
-        )
-        assert audit_assets.main(["--clear-owed"]) == 0
-        assert "other\tscripts/y.py\tcafe" in (git_repo / ".audit-owed").read_text()
-
-
-class TestRegrantGrace:
-    """`pixi run all` used to go red the moment a ledgered asset was edited and
-    stay red until the note was rewritten, which is what charged one re-grant
-    per commit instead of one per branch. The grace is narrow on purpose."""
-
-    def finding(self, root: Path, principle: int = 4) -> audit_assets.Finding:
-        (root / "scripts").mkdir(parents=True, exist_ok=True)
-        (root / "scripts" / "mute.py").write_text("x = 1\n")
-        return audit_assets.Finding(principle, "scripts/mute.py", "detail")
-
-    def test_a_granted_exception_on_a_touched_asset_awaits_rather_than_fails(
-        self, monkeypatch, fake_root
-    ):
-        f = self.finding(fake_root)
-        monkeypatch.setattr(audit_assets, "changed_assets", lambda _: {f.asset})
-        live, awaiting, _ = audit_assets.triage([f], {f.key: "stale"}, fake_root)
-        assert live == [] and awaiting == [f]
-
-    def test_a_new_violation_on_a_touched_asset_still_fails(
-        self, monkeypatch, fake_root
-    ):
-        """The grace is for re-justifying an accepted exception, not for
-        waving through a violation nobody has ever judged."""
-        f = self.finding(fake_root)
-        monkeypatch.setattr(audit_assets, "changed_assets", lambda _: {f.asset})
-        live, awaiting, _ = audit_assets.triage([f], {}, fake_root)
-        assert live == [f] and awaiting == []
-
-    def test_a_stale_exception_on_an_untouched_asset_still_fails(
-        self, monkeypatch, fake_root
-    ):
-        """Stale for some reason other than this branch's work -- the case the
-        gate exists for -- is unaffected."""
-        f = self.finding(fake_root)
-        monkeypatch.setattr(audit_assets, "changed_assets", lambda _: set())
-        live, awaiting, _ = audit_assets.triage([f], {f.key: "stale"}, fake_root)
-        assert live == [f] and awaiting == []
-
-    def test_either_half_of_a_pair_counts_as_touched(self, monkeypatch, fake_root):
-        f = audit_assets.Finding(1, "skills/aaa+skills/bbb", "detail")
-        monkeypatch.setattr(audit_assets, "changed_assets", lambda _: {"skills/bbb"})
-        live, awaiting, _ = audit_assets.triage([f], {f.key: "stale"}, fake_root)
-        assert live == [] and awaiting == [f]
-
-    def test_a_file_under_a_ledgered_directory_counts_as_touched(
-        self, monkeypatch, fake_root
-    ):
-        f = audit_assets.Finding(2, "skills/alpha", "detail")
-        monkeypatch.setattr(
-            audit_assets, "changed_assets", lambda _: {"skills/alpha/SKILL.md"}
-        )
-        live, awaiting, _ = audit_assets.triage([f], {f.key: "stale"}, fake_root)
-        assert live == [] and awaiting == [f]
-
-    def test_awaiting_does_not_fail_the_command(self, monkeypatch, capsys):
-        """Exit 0 is the whole point: the branch stays buildable while the
-        obligation stays visible."""
-        f = audit_assets.Finding(4, "scripts/mute.py", "detail")
-        monkeypatch.setattr(audit_assets, "audit", lambda *a: [f])
-        monkeypatch.setattr(audit_assets, "load_ledger", lambda *a: {f.key: "stale"})
-        monkeypatch.setattr(audit_assets, "changed_assets", lambda _: {f.asset})
-        assert audit_assets.main([]) == 0
-        assert "awaiting re-grant" in capsys.readouterr().out
-
-    def test_the_same_finding_fails_once_the_branch_has_landed(
-        self, monkeypatch, capsys
-    ):
-        """On the default branch nothing is changed relative to itself, so the
-        grace evaporates with no branch name written down anywhere."""
-        f = audit_assets.Finding(4, "scripts/mute.py", "detail")
-        monkeypatch.setattr(audit_assets, "audit", lambda *a: [f])
-        monkeypatch.setattr(audit_assets, "load_ledger", lambda *a: {f.key: "stale"})
-        monkeypatch.setattr(audit_assets, "changed_assets", lambda _: set())
-        assert audit_assets.main([]) == 1
-
-    def test_git_failure_grants_no_grace(self, monkeypatch, tmp_path):
-        """Failing closed: if git cannot say what changed, the gate holds."""
-        assert audit_assets.changed_assets(tmp_path) == set()

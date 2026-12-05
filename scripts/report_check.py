@@ -30,10 +30,13 @@ from pathlib import Path
 # sys.path[0]) and as an installed py-module; no host hook loads this through
 # importlib.
 from check_forward_refs import strip_typst_comments
+from prose_metrics import LATEX, strip_comments
 
 # A Snakefile is not Python (`rule all:`), so only the literal is parsed.
 REGISTRY = re.compile(r"^FIGURES\s*=\s*(\{[^}]*\})", re.MULTILINE)
 DOCUMENT = re.compile(r"^DOCUMENT\s*=\s*(\"[^\"\n]*\"|'[^'\n]*')", re.MULTILINE)
+ATTRIBUTION_CALL = re.compile(r"(?<![\w-])#attribution\(")
+TEX_EXEMPT = re.compile(r"^%\s*attribution-exempt:", re.MULTILINE)
 # With or without `#`, since code mode (`#grid(fig("a"))`) drops it; the
 # lookbehind keeps `my-fig(` or `subfig(` from counting.
 FIG_CALL = re.compile(r'(?<![\w-])fig\(\s*"([^"]*)"')
@@ -92,6 +95,11 @@ def static_findings(report: Path, registry: str, name: str | None) -> list[str]:
     if not document.is_file():
         return [*findings, f"{document}: missing, so no #fig call can be checked"]
     text = strip_typst_comments(document.read_text(encoding="utf-8"))
+    # Typst checks for the #attribution call because the scaffold's template
+    # defines it; no LaTeX template exists to call, so LaTeX is checked for
+    # the `please cite` text itself.
+    if not ATTRIBUTION_CALL.search(text):
+        findings.append(f"{document}: no #attribution(...) block")
     placed = set(FIG_CALL.findall(text))
     scripts = {p.stem for p in (report / "figures").glob("plot_*.py")}
     findings += [
@@ -110,6 +118,17 @@ def static_findings(report: Path, registry: str, name: str | None) -> list[str]:
         for stem in sorted(scripts - set(figures.values()))
     ]
     return findings
+
+
+def attribution_findings(tex: Path) -> list[str]:
+    """A LaTeX document lacking a `please cite` line, unless marked exempt."""
+    text = tex.read_text(encoding="utf-8")
+    if "\\documentclass" not in text or TEX_EXEMPT.search(text):
+        return []
+    body = strip_comments(text, LATEX)
+    if "please cite" in body.lower():
+        return []
+    return [f"{tex}: no `please cite` attribution line"]
 
 
 def compile_findings(
@@ -157,6 +176,12 @@ def main(argv: list[str] | None = None) -> int:
     if any(value is not None for value in build) and None in build:
         parser.error("--compile, --root and --max-pages go together")
 
+    tex_findings = [
+        finding
+        for path in args.paths
+        if path.suffix == ".tex" and path.is_file()
+        for finding in attribution_findings(path)
+    ]
     found = (find_report(path.resolve()) for path in args.paths)
     registries = {
         report: (registry, name)
@@ -165,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     }
     reports = list(registries)
-    findings = [
+    findings = tex_findings + [
         finding
         for report, (registry, name) in registries.items()
         for finding in static_findings(report, registry, name)

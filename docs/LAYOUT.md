@@ -268,19 +268,13 @@ Codex usage carries no prices, so it never estimates a cost.
   warnings to failures, for an unsupervised run that has no human to
   ask.
 - `audit-ledger.toml` -- accepted exceptions to the five agent-asset
-  principles, keyed on asset *and* principle. Where `friction-ledger`
-  reopens a class when its count doubles, an entry here carries the
-  audited file's `asset_sha` and expires when that file changes: a
-  friction is an event stream, but an audit finding is a statement about
-  a file, so a decision about a file is only valid for the file it was
-  made about. `pixi run audit --sha <asset>` gives the value, so writing
-  an entry never means opening the script. An exception whose asset the
-  current branch has edited reports as *awaiting re-grant* rather than
-  as a failure, so the re-grant is due once, at branch end, against the
-  asset's final state -- charging one per commit re-judged an asset
-  about to change again, and left the note narrating its own drafts. The
-  grace needs a prior accepted exception, so a new violation still
-  fails, and it evaporates on the default branch.
+  principles, keyed on asset, principle *and* `finding_id` (a hash of
+  the finding's message). An exception holds while the same finding text
+  recurs, however the asset is edited, and lapses when the message
+  changes: an audit finding is a statement about what the check said, so
+  editing unrelated lines of the asset no longer forces a re-grant.
+  `pixi run audit --finding-id` prints the ids, so writing an entry
+  never means opening the script.
 - `skills/reflect/` -- diagnoses *why* a friction recurs before deciding
   what to change, and prefers a hook over a script over a skill over
   prose, because a hook does not gate on context.
@@ -373,21 +367,6 @@ Codex usage carries no prices, so it never estimates a cost.
   the reason `.pre-commit-config.yaml` excludes its directory from
   `mdformat`: the reference material is full of bare backslashes, and
   the formatter turns `\gate` into `\\gate`.
-- `hooks/audit-owed.py` -- on a commit touching `skills/`, `scripts/`,
-  `hooks/` or `AGENTS.md`, records the asset in a gitignored
-  `.audit-owed` and asks for *one* audit at branch end rather than one
-  per commit -- an audit that fired on all eight commits of a branch
-  would report the same findings eight times and get skimmed by the
-  fourth. A marker file rather than a message because context is lost to
-  compaction and session end, and `preflight` reads the marker, so a
-  fresh session picks up an audit an earlier one owed, and
-  `pixi run audit --clear-owed` is what ends it -- by stamping each
-  obligation with the hash it was discharged against rather than
-  deleting it, so an audit run too early re-opens by itself when the
-  asset next changes. Like every hook, it finds the repo through
-  `AGENT_CONFIG_REPO`, then `CLAUDE_CONFIG_REPO` (honored so an override
-  predating the rename keeps working), then the installer's
-  `~/.agents/agent-config` link.
 - `hooks/agent-model.py` -- denies an `Agent` dispatch that omits
   `model` when the agent type is a catch-all (`general-purpose`,
   `claude`, or absent), because those inherit the session model and this
@@ -421,6 +400,10 @@ Codex usage carries no prices, so it never estimates a cost.
   capped command to re-issue), asks before a benchmark on a loaded
   machine, and notes a test run over 120 s (the docstring has the
   measured case).
+- `hooks/review-gate.py` -- blocks a main-session Stop on a branch ahead
+  of the default until the required reviews (code-review, simplify;
+  narrative and results reviews for `.typ`/`.tex`) are logged since the
+  last hand-off (the docstring has the measured case).
 - `hooks/notify.py` -- plays a sound and posts a desktop banner when the
   turn genuinely comes back to you: the work finished (`Stop`), a tool
   wants permission (`Notification`), or Claude is asking a question
@@ -505,6 +488,15 @@ Codex usage carries no prices, so it never estimates a cost.
 - `scripts/report_check.py` -- `report-check`, the scaffold's gate for
   the figure registry, the `#fig` calls and (with `--compile`) the Typst
   build; see its module docstring.
+- `scripts/review_gate_record.py` -- `review-gate-record`, which logs a
+  review or hand-off for the review-gate hook, from any project, where
+  the host (Codex) has no Skill tool to log it; the hook imports it so
+  the log has one writer.
+- `scripts/gitutil.py` -- `git`, `default_branch` and
+  `branch_changed_files`, the shared git calls for preflight, thresholds
+  and the review gate (preflight inlines `git` as a fallback so it still
+  runs alone); each returns None on failure rather than raising. The
+  caller supplies the timeout.
 - `.mdformat.toml` -- Markdown formatter settings. The plugin list is
   duplicated in `.pre-commit-config.yaml` because pre-commit builds the
   hook its own environment; both are required, and dropping either

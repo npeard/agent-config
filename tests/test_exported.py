@@ -142,10 +142,15 @@ def report_dir(root: Path) -> list[str]:
 
 def rho_branch(root: Path) -> list[str]:
     subprocess.run(["git", "checkout", "-q", "-b", RHO], cwd=root, check=True)
-    return ["--no-friction", "--offline"]
+    return ["--offline"]
 
 
 LISTENERS: list[socket.socket] = []
+
+
+def record_on_rho(root: Path) -> list[str]:
+    rho_branch(root)
+    return ["handoff"]
 
 
 def jupyter_listening(root: Path) -> list[str]:
@@ -174,10 +179,11 @@ CP1252_CASES = {
     "preflight": rho_branch,
     "new-report": lambda root: [
         *(str(root / RHO), "--shared", str(root / "shared")),
-        *("--title", "T"),
+        *("--title", "T", "--author", "A"),
     ],
     "report-check": report_dir,
     "jupyter-mcp": jupyter_listening,
+    "review-gate-record": record_on_rho,
 }
 
 

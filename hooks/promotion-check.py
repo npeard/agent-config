@@ -41,7 +41,7 @@ def canonical(path: str) -> str:
     return os.path.realpath(os.path.normpath(path)).replace(os.sep, "/").lower()
 
 
-# Same resolution order as audit-owed.py: the env overrides, then the link the
+# Resolution order: the env overrides, then the link the
 # installer writes, so the hook works from any clone path.
 MASTER_REPO = canonical(
     os.path.expanduser(

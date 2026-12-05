@@ -1,6 +1,6 @@
 ---
 name: reflect
-description: Use when recurring friction needs a durable fix - diagnoses why it recurs before deciding what to change, checks whether an existing tool or a missing standard one already answers it, and consolidates duplicated concepts. Run when `pixi run friction` reports actionable classes, at branch completion, or on request.
+description: Use when recurring friction needs a durable fix - diagnoses why it recurs before deciding what to change, checks whether an existing tool or a missing standard one already answers it, and consolidates duplicated concepts. Run only when the user brings friction notes or asks for it.
 compatibility: Full operation requires this repository's Pixi tasks and Python scripts; transcript analysis currently supports Claude Code only.
 ---
 
@@ -160,8 +160,9 @@ downward direction of the ladder needs.
 
 ## Process
 
-1. `pixi run friction --review`, or take the friction from the branch
-   just finished.
+1. `pixi run friction --review` and
+   `pixi run friction --human --review`, or take the friction from the
+   branch just finished.
 2. `pixi run toolgaps` for missing tooling and available assets.
 3. For each class: read the example, not just the class name. Walk
    causes 1-7 in order. Write the cause down.
@@ -175,10 +176,8 @@ downward direction of the ladder needs.
    `outcome`. A mined class also needs `count_at_decision`: the doubling
    rule reads it to reopen the class, so a decision missing it
    suppresses that class forever, which is how this goes blind while
-   looking healthy. Friction taken from the branch just finished -- step
-   1's second half -- instead carries `source = "observed"` and no
-   count, because nothing counted it: a number there would be invented,
-   and the doubling rule would have nothing to double.
+   looking healthy. Friction taken from the branch just finished has no
+   class to suppress: record it in the commit message, not the ledger.
 7. Report what you decided and what you rejected. A pass that changes
    nothing is a successful pass.
 

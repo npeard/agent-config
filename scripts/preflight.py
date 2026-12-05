@@ -98,6 +98,7 @@ def _load_sibling(name: str):
 
 platform_paths = _load_sibling("platform_paths")
 installation_contract = _load_sibling("installation_contract")
+gitutil = _load_sibling("gitutil")
 # Both load platform_paths themselves, so they are only usable beside it.
 dep_updates = _load_sibling("dep_updates") if platform_paths else None
 vscode_extensions = _load_sibling("vscode_extensions") if platform_paths else None
@@ -109,7 +110,9 @@ EXTENSION_STANDARD = (
 )
 
 OK, WARN, FAIL = "ok", "warn", "fail"
-# Every git call preflight makes; the SessionStart hook allows far less.
+# Every git call preflight makes, on both paths; the SessionStart hook allows
+# far less. --check-updates runs one ls-remote per configured repo, and on a
+# captive portal those block indefinitely, so every call carries a deadline.
 GIT_SECONDS = 20
 
 
@@ -136,25 +139,24 @@ class Report:
 
 
 def git(*args: str) -> str | None:
-    """Run a git command, returning None rather than raising on failure."""
+    """Stripped stdout of git in the process cwd, or None on any failure.
+
+    gitutil.git when it was copied along. Otherwise the same call inlined,
+    since this file must run alone and every check below is a git check.
+    """
+    if gitutil:
+        return gitutil.git(None, *args, timeout=GIT_SECONDS)
     try:
         out = subprocess.run(
             ["git", *args],
             capture_output=True,
-            # git emits UTF-8; the locale codepage (cp1252) cannot decode a
-            # branch name like that and leaves stdout None.
+            # git emits UTF-8; the locale codepage cannot decode a branch name.
             encoding="utf-8",
             errors="replace",
             check=True,
             timeout=GIT_SECONDS,
         )
-    except (
-        subprocess.CalledProcessError,
-        subprocess.TimeoutExpired,
-        FileNotFoundError,
-    ):
-        # A deadline matters because --check-updates runs one ls-remote per
-        # configured repo, and on a captive portal those block indefinitely.
+    except (subprocess.SubprocessError, OSError):
         return None
     return out.stdout.strip()
 
@@ -167,25 +169,15 @@ def check_repo(report: Report) -> bool:
     return True
 
 
-def default_branch(root: Path | None = None) -> str:
-    """Best-effort default-branch name, without assuming a remote exists.
-
-    `root` scopes the lookup to a specific checkout. check_audit_owed needs
-    that: resolved from the process cwd instead, it answered about whichever
-    repo preflight was invoked from.
-    """
-    at = ("-C", str(root)) if root else ()
-    head = git(*at, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    if head:
-        return head.split("/", 1)[-1]
-    for candidate in ("main", "master"):
-        if git(*at, "rev-parse", "--verify", "--quiet", f"refs/heads/{candidate}"):
-            return candidate
-    return "main"
-
-
 def check_branch(report: Report) -> None:
-    current, target = git("rev-parse", "--abbrev-ref", "HEAD"), default_branch()
+    current = git("rev-parse", "--abbrev-ref", "HEAD")
+    # "main" when no remote or local branch names the default: the report
+    # then warns rather than going silent.
+    target = (
+        gitutil.default_branch(None, gitutil.LOCAL_DEFAULTS, GIT_SECONDS)
+        if gitutil
+        else None
+    ) or "main"
     if current == target:
         report.add(OK, "on default branch", current)
     else:
@@ -845,59 +837,6 @@ TEST_RUNNERS = (
 )
 
 
-def check_friction(report: Report, root: Path) -> None:
-    """Surface recurring workflow friction, if the miner is present.
-
-    Silent when friction.py is absent: preflight runs standalone in
-    projects that have no such script, and a missing optional companion is
-    not a finding about the project.
-    """
-    miner = Path(__file__).resolve().parent / "friction.py"
-    if not miner.is_file():
-        return
-    try:
-        out = subprocess.run(
-            [sys.executable, str(miner), "--json"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        data = json.loads(out.stdout)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        report.add(WARN, "friction", "could not run friction.py")
-        return
-
-    if warning := data.get("ledger_warning"):
-        report.add(WARN, "friction", warning)
-    # Surface the denominator. A check that reports only actionable_count
-    # hides its own coverage: while BENIGN_EXIT was mis-anchored, 45 of 61
-    # errors were filed as benign, unclassified read a reassuring 5, and
-    # preflight printed "nothing over the bar" over a classifier that could
-    # not see three quarters of its input.
-    seen = data.get("errors_seen", 0)
-    unclassified = data.get("unclassified", 0)
-    if seen and unclassified * 4 >= seen:
-        report.add(
-            WARN,
-            "friction",
-            f"{unclassified}/{seen} errors match no class; the classifier is "
-            "behind its input (pixi run friction --all)",
-        )
-    n = data.get("actionable_count", 0)
-    if n:
-        classes = ", ".join(data.get("actionable", [])[:3])
-        more = "..." if n > 3 else ""
-        report.add(
-            WARN,
-            "friction",
-            f"{n} class(es) over bar: {classes}{more} (pixi run friction)",
-        )
-    else:
-        report.add(OK, "friction", "nothing over the bar")
-
-
 def check_memories(report: Report, root: Path, home: Path) -> None:
     """Warn about auto-memory files kept only on this machine.
 
@@ -926,58 +865,32 @@ def check_memories(report: Report, root: Path, home: Path) -> None:
         )
 
 
-def check_audit_owed(report: Report, root: Path) -> None:
-    """Report a config audit this branch owes but has not run.
+AUDIT_PREFIXES = ("skills/", "scripts/", "hooks/", "AGENTS.md")
 
-    Branch state. The obligation is an audit for what *this* branch changed --
-    unscoped, the warning follows you to an unrelated branch and clearing it
-    there discards the original branch's obligation. The marker is gitignored
-    and untracked, so no test can gate it and it does not travel between
-    machines. Reported here because session start is when it matters: the hook
-    that wrote it injected its reminder into a session that has since ended.
 
-    The marker is parsed by audit_assets.owed_assets rather than here. An
-    earlier version reimplemented the parse to keep preflight free of project
-    structure, but a discharge is only answered by re-hashing the asset, and
-    two readers deciding that separately meant one warning about an audit the
-    other considered done. Imported, not shelled out: a subprocess in a startup
-    check is the cost the earlier version was avoiding, and an import of a
-    sibling module in the same directory is not the coupling the rule is about.
+def check_audit_needed(report: Report, root: Path) -> None:
+    """Warn when this branch changed agent-config's own assets.
 
-    Silent when nothing is owed for the current branch, and silent in projects
-    with no audit script, since preflight runs in repos that have no
-    such concept.
+    Computed from the branch diff rather than a marker file: the diff cannot
+    go stale, is the same on every machine, and needs no hook to write it.
+    Silent in projects with no audit script, since preflight runs in repos
+    that have no such concept.
     """
     if not (Path(__file__).resolve().parent / "audit_assets.py").is_file():
         return
-    if not (root / ".audit-owed").is_file():
-        return
-    try:
-        import audit_assets
-    except ImportError:
-        return
-    # -C root, like check_precommit_installed. Reading the branch from the
-    # process cwd made this report on whichever repo preflight happened to be
-    # invoked from, and made its own tests depend on the branch the checkout
-    # was on -- two of them failed on `main`, which is precisely the state
-    # step 0 requires to be green.
-    branch = git("-C", str(root), "rev-parse", "--abbrev-ref", "HEAD") or ""
-    # On the default branch, report every branch's entries, not just this
-    # one's. An obligation recorded against feat/x whose work has been merged
-    # is now an obligation about the default branch's contents, and reporting
-    # only matching lines meant merging without auditing lost it silently.
-    on_default = bool(branch) and branch == default_branch(root)
-    try:
-        assets = audit_assets.owed_assets(root, branch, any_branch=on_default)
-    except OSError:
-        return
+    changed = gitutil.branch_changed_files(root, (), GIT_SECONDS) if gitutil else None
+    assets = [
+        line
+        for line in changed or ()
+        if line.startswith(AUDIT_PREFIXES)  # AGENTS.md matches exactly
+    ]
     if not assets:
         return
     report.add(
         WARN,
         "audit",
         f"{len(assets)} config asset(s) changed on this branch; "
-        "run `pixi run audit` and the config-audit skill before integrating",
+        "run `pixi run audit` before integrating",
     )
 
 
@@ -1305,11 +1218,6 @@ def main(argv: list[str] | None = None) -> int:
         "--strict", action="store_true", help="exit nonzero on any warning or failure"
     )
     parser.add_argument(
-        "--no-friction",
-        action="store_true",
-        help="skip the friction report (on by default: local and fast)",
-    )
-    parser.add_argument(
         "--offline",
         action="store_true",
         help="report dependency updates from the cache only",
@@ -1352,9 +1260,7 @@ def main(argv: list[str] | None = None) -> int:
             check_skills(report, root, installed, label=label)
     check_repo_link(report, root, Path.home())
     check_plugins(report, root, Path.home())
-    if not args.no_friction:
-        check_friction(report, root)
-    check_audit_owed(report, root)
+    check_audit_needed(report, root)
     check_memories(report, root, Path.home())
 
     problems = report.render()

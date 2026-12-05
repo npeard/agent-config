@@ -21,8 +21,9 @@ in `examples.md`.
 
 ## Ceremony scales; the gates do not
 
-Do not run all eight steps on every task. `superpowers:brainstorming`
-classifies the work first, and the classification decides the ceremony:
+Do not run all eight steps on every task; step 6 is never skipped.
+`superpowers:brainstorming` classifies the work first, and the
+classification decides the ceremony:
 
 | Class         | Meaning                                                         | Sequence                                        |
 | ------------- | --------------------------------------------------------------- | ----------------------------------------------- |
@@ -200,25 +201,37 @@ confirm the metric is moving the right way; being killed by the timeout
 is expected, not a failure.
 
 **Compute gate: review before any job expected to run over about an
-hour.** Run step 6's `code-review` (filtered through
-`superpowers:receiving-code-review`) and `simplify`, with an efficiency
-emphasis, over every module the job imports, not the task diff; then
-profile one representative unit *at production size* against the
-expected cost; then record it
-(`git rev-parse HEAD > "$(git rev-parse --git-dir)/compute-gate"`) and
-launch. A per-task reviewer told it is "also the gate", or a profile
-alone, is the weaker form this replaces: neither reads the solver for
-wasted work. Each new batch on a changed HEAD is gated again;
-`compute-guard` asks before a detached launch without the record. A
-small-size benchmark can hide the dominant cost. Freeze the imported
-code while the job runs and queue changes for between jobs. After
-compute, step 6 covers only the diff since this review -- plots, prose,
-fixes made during the run. Why: `examples.md` 5. Launch mechanics:
-`compute-job-safety`.
+hour.** Profile one representative unit *at production size* (launched
+with a `COMPUTE_PILOT=1` prefix, which `compute-guard` lets through
+ungated). Then dispatch a fresh subagent, given the imported modules and
+the profile (py-spy or cProfile top-20), whose only job is cheap
+speedups: batching, device placement and CPU round trips, grid size
+against information gained, vectorization, caching. It writes
+`<git-dir>/compute-reviews/<HEAD sha>.md` (`sha:`, `pilot_wall_s:`,
+`projected_wall_s:`, `cheap_wins:` with a `- ` item each, applied or why
+rejected) and you point `<git-dir>/compute-gate` at it; the launching
+agent may not author it, and the subagent must write it with the Write
+tool, since `compute-guard` logs the author of each write (a shell write
+leaves none, and fails the gate). Each new batch on a changed HEAD is
+gated again; `compute-guard` asks before a detached launch without a
+complete review. Freeze the imported code while the job runs. After
+compute, step 6 covers only the diff since this review. Why:
+`examples.md` 5. Launch mechanics: `compute-job-safety`.
 
 ### 6. Review
 
-Order matters here, and the obvious order is wrong:
+Order matters here, and the obvious order is wrong. It runs before every
+hand-off, follow-ups included, and only the named skills satisfy it: a
+subagent you improvised as reviewer is not `code-review`. The
+`review-gate` hook blocks the Stop of a branch ahead of the default
+branch until `code-review` and `simplify` are logged -- and, when a
+`.typ` or `.tex` file changed, `narrative-review` and `results-review`
+too -- since the last hand-off (once per review cycle). A cycle ends
+when the user next types a message after the reviews are complete, not
+at a Stop, so progress turns do not consume them. On Codex, which has no
+Skill tool, run `review-gate-record <kind>` after each review; its Stop
+hook logs the hand-off itself (it has no prompt hook), so no manual
+`handoff` record is needed. Bounded work runs this step too.
 
 1. `code-review` at high effort -- correctness bugs. Do not act on the
    output yet.
@@ -241,6 +254,13 @@ Order matters here, and the obvious order is wrong:
    not the tree that exists now.
 7. Loop only on surviving correctness findings, over the fix diff.
 
+**Results reviewer.** Whenever results are to be presented, dispatch a
+fresh subagent given only the results, the question and the run config
+-- not your analysis reasoning. It checks convergence, conservation and
+units, whether rankings are plausible against baselines, and which
+toggles were on. Fix its findings before presenting, then
+`review-gate-record results-review`.
+
 **A fix that adds a subsystem re-enters at step 4, not step 6.** Read
 *where* the findings are: spread across the branch, the review is
 working. Massed in the code answering the last round, the fix added
@@ -260,29 +280,20 @@ nor as thrash.
 
 ### 7. Integrate -- `superpowers:finishing-a-development-branch`
 
-Ask "merge locally (no-ff) or open a PR?" -- do not assume. Local
-`git merge --no-ff` is the default: a fast-forward erases the branch
-from history, and the merge commit is what keeps the change reviewable
-and revertable as one unit. If a PR is opened, run the `/code-review`
-command on it: it is a genuinely different analysis from step 6, reading
-git blame and prior PR comments on the touched files with
-confidence-scored findings, so it catches historical-context problems a
-local diff review structurally cannot.
+Once the user approves the final report: merge locally with
+`git merge --no-ff`, push, confirm CI, delete the branch locally and
+remotely; open a PR only when asked, and follow any release step the
+README defines. A fast-forward erases the branch from history; the merge
+commit keeps the change reviewable and revertable as one unit. If a PR
+is opened, run the `/code-review` command on it: it is a genuinely
+different analysis from step 6, reading git blame and prior PR comments
+on the touched files with confidence-scored findings, so it catches
+historical-context problems a local diff review structurally cannot.
 
 Before the final report, check the README and top-level docs for claims
 the branch made false; the README holds no transient information.
 Durable rationale belongs in commit messages and the PR body, not the
 uncommitted spec.
-
-**Then invoke `reflect`, once.** A finished branch is the cheapest
-moment to diagnose friction: a whole task's worth of evidence exists and
-the corrections that happened are still recallable. It is bar-gated, so
-most passes end with nothing to change -- which is a successful pass,
-not a wasted one.
-
-**And `config-audit` if the branch touched agent-config's own assets**
--- `.audit-owed` records that. A different question from `reflect`: not
-why something went wrong, but whether the system still earns its cost.
 
 ## Red flags
 
@@ -297,6 +308,9 @@ why something went wrong, but whether the system still earns its cost.
 | "Review found nothing, so I'm done"                           | Did you re-verify after `simplify` mutated the tree?           |
 | "The reviewer said it, so I'll fix it"                        | Filter through `receiving-code-review` first.                  |
 | "I'll commit it all at the end"                               | Forecloses bisect and revert. Commit per logical change.       |
+| "The diff is small, review is overkill"                       | The gate counts hand-offs, not lines. Run step 6.              |
+| "I ran a review subagent instead"                             | Only `code-review` and `simplify` count. Run them.             |
+| "I can run code review if you'd like"                         | Offering is skipping. Run it before the hand-off.              |
 | "Round four will converge it"                                 | Three rounds without convergence is a report, not a loop.      |
 | "This round's findings are all in last round's fix"           | Then it added a subsystem. Step 4, with tests.                 |
 | "I'll just check they still want the default"                 | If the status quo is viable, take it. Ask at step 7.           |

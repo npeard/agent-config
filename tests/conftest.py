@@ -99,6 +99,7 @@ def git_repo(tmp_path: Path) -> Path:
 
 
 TITLE = "A demo report"
+AUTHOR = "A. Author"
 
 
 @pytest.fixture
@@ -121,6 +122,8 @@ def scaffold(repo: Path, report: str) -> int:
             str(repo / "reports/_shared"),
             "--title",
             TITLE,
+            "--author",
+            AUTHOR,
         ]
     )
 

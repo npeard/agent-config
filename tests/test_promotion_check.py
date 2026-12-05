@@ -280,8 +280,7 @@ class TestBashWrites:
     short script rather than the Write and Edit tools, and in such a session a
     hook registered only for Write|Edit never fires at all. Verified on this
     repo's own history: 22 commits of exactly the work this hook exists to
-    catch, zero firings. audit-owed.py already reads `tool_input.command` for
-    the same reason.
+    catch, zero firings.
     """
 
     @pytest.mark.parametrize(

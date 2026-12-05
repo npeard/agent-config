@@ -245,6 +245,11 @@ class TestCodexSourceSelection:
         assert friction.main(["--source", "codex", "--all-time"]) == 0
         assert seen == ["codex"]
 
+    def test_human_with_codex_source_is_an_error(self):
+        with pytest.raises(SystemExit) as exit_info:
+            friction.main(["--human", "--source", "codex"])
+        assert exit_info.value.code == 2
+
     def test_cli_all_combines_sources(self, monkeypatch: pytest.MonkeyPatch):
         seen: list[str] = []
         monkeypatch.setattr(
@@ -342,7 +347,7 @@ class TestClassify:
         ],
     )
     def test_recognizes(self, text: str, expected: str):
-        assert expected in friction.classify(text)
+        assert expected in friction.classify(text, friction.CLASSES)
 
     def test_no_class_name_narrows_its_own_pattern(self):
         """A class must be named for what it matches, not for one cause of it.
@@ -368,23 +373,27 @@ class TestClassify:
     def test_bare_nonzero_exit_is_benign_not_unclassified(self):
         """grep with no match and `||` fallbacks exit non-zero without being
         friction; counting them would inflate every total."""
-        assert friction.classify("Exit code 1 6.2.0 6.3.0 === skills ===") == [
-            friction.BENIGN
-        ]
+        assert friction.classify(
+            "Exit code 1 6.2.0 6.3.0 === skills ===", friction.CLASSES
+        ) == [friction.BENIGN]
 
     def test_genuinely_unknown_is_unclassified(self):
-        assert friction.classify("something nobody has a pattern for") == [
-            friction.UNCLASSIFIED
-        ]
+        assert friction.classify(
+            "something nobody has a pattern for", friction.CLASSES
+        ) == [friction.UNCLASSIFIED]
 
     def test_real_error_wins_over_benign_bucket(self):
         """A non-zero exit that also contains a known error must classify as
         the error, or the benign bucket would swallow real findings."""
-        out = friction.classify("Exit code 1 files were modified by this hook")
+        out = friction.classify(
+            "Exit code 1 files were modified by this hook", friction.CLASSES
+        )
         assert friction.BENIGN not in out
 
     def test_one_error_can_evidence_two_classes(self):
-        out = friction.classify("Exit code 1 I001 Import block is un-sorted; 2 failed")
+        out = friction.classify(
+            "Exit code 1 I001 Import block is un-sorted; 2 failed", friction.CLASSES
+        )
         assert {"ruff-import-sort", "test-failure"} <= set(out)
 
 
@@ -481,45 +490,6 @@ class TestLedger:
         ledger = friction.load_ledger(p)
         assert ledger["sleep-blocked"]["count_at_decision"] == 4
 
-    def test_an_absent_source_is_read_as_transcript(self, tmp_path: Path):
-        """Every entry written before the field existed must keep its meaning;
-        defaulting the other way would silently unsuppress all of them."""
-        p = tmp_path / "friction-ledger.toml"
-        p.write_text(
-            '[[decision]]\nclass = "sleep-blocked"\n'
-            'outcome = "tier-0"\ncount_at_decision = 4\n'
-        )
-        assert "sleep-blocked" in friction.load_ledger(p)
-
-    def test_observed_decisions_are_not_returned_as_suppressions(self, tmp_path: Path):
-        """An observed entry records a decision but suppresses nothing. If it
-        reached this dict it would be an unreopenable key -- inert until a
-        classifier takes the same name, then permanent deafness, since it
-        carries no count for the doubling rule to read."""
-        p = tmp_path / "friction-ledger.toml"
-        p.write_text(
-            '[[decision]]\nclass = "sleep-blocked"\n'
-            'outcome = "tier-0"\ncount_at_decision = 4\n'
-            '[[decision]]\nclass = "phantom-line-ending-diff"\n'
-            'source = "observed"\noutcome = "tier-0"\n'
-        )
-        ledger = friction.load_ledger(p)
-        assert "sleep-blocked" in ledger
-        assert "phantom-line-ending-diff" not in ledger
-
-    def test_an_observed_class_stays_actionable(self, tmp_path: Path):
-        """The consequence of the exclusion above, stated as behaviour: a
-        mined class is not suppressed by an observed decision on its name."""
-        p = tmp_path / "friction-ledger.toml"
-        p.write_text(
-            '[[decision]]\nclass = "sleep-blocked"\n'
-            'source = "observed"\noutcome = "tier-0"\n'
-        )
-        tally = friction.Tally()
-        for i in range(friction.BAR_COUNT):
-            tally.record(f"s{i}", "2026-09-05T00:00:00Z")
-        assert friction.is_actionable("sleep-blocked", tally, friction.load_ledger(p))
-
 
 class TestResultText:
     def test_handles_string_and_block_forms(self):
@@ -565,38 +535,14 @@ class TestLedgerSchema:
             for field in ("class", "cause", "outcome", "date"):
                 assert field in entry, f"{name} is missing {field}"
 
-    def test_every_source_is_known(self):
-        """An unrecognized source would pick up transcript's rules by default
-        and quietly skip the checks written for its own kind."""
-        for entry in self.entries():
-            source = entry.get("source", friction.TRANSCRIPT)
-            assert source in friction.SOURCES, (
-                f"{entry['class']} has source {source!r}, which is not one of "
-                f"{friction.SOURCES}"
-            )
-
-    def test_every_transcript_entry_carries_its_count(self):
+    def test_every_entry_carries_its_count(self):
         """The doubling rule reopens a decision when its class gets materially
-        worse, and it reads `count_at_decision` to do it. A transcript entry
-        without one suppresses its class forever -- the failure this file's
-        docstring names, and the reason the field is required here but
-        forbidden below."""
+        worse, and it reads `count_at_decision` to do it. An entry without
+        one suppresses its class forever -- the failure this file's
+        docstring names."""
         for entry in self.entries():
-            if entry.get("source", friction.TRANSCRIPT) != friction.TRANSCRIPT:
-                continue
             assert "count_at_decision" in entry, (
                 f"{entry['class']} is missing count_at_decision"
-            )
-
-    def test_no_observed_entry_invents_a_count(self):
-        """Nothing counts observed friction, so a count here would be a number
-        that means nothing -- and `is_actionable` would do arithmetic on it if
-        a classifier ever emitted the same name."""
-        for entry in self.entries():
-            if entry.get("source") != friction.OBSERVED:
-                continue
-            assert "count_at_decision" not in entry, (
-                f"{entry['class']} is observed but carries count_at_decision"
             )
 
     def test_every_cause_is_in_the_taxonomy(self):
@@ -606,32 +552,12 @@ class TestLedgerSchema:
                 "in the reflect skill's taxonomy"
             )
 
-    def test_every_transcript_class_is_one_the_classifier_can_produce(self):
-        """A transcript decision about a class no classifier emits is dead
-        weight, and usually a typo that silently suppresses nothing.
-
-        Scoped to transcript entries. An observed decision names friction
-        found by doing the work, so by construction no classifier emits its
-        name -- asserting otherwise would force every such entry to be either
-        mislabelled as a mined class or left out of the ledger entirely.
-        """
+    def test_every_class_is_one_the_classifier_can_produce(self):
+        """A decision about a class no classifier emits is dead weight, and
+        usually a typo that silently suppresses nothing."""
         known = {name for name, _ in friction.CLASSES}
         for entry in self.entries():
-            if entry.get("source", friction.TRANSCRIPT) != friction.TRANSCRIPT:
-                continue
             assert entry["class"] in known, f"unknown class {entry['class']!r}"
-
-    def test_observed_classes_do_not_shadow_a_mined_class(self):
-        """Two entries for one name would make which rules apply depend on
-        read order, and an observed entry carries no count to reopen with."""
-        known = {name for name, _ in friction.CLASSES}
-        for entry in self.entries():
-            if entry.get("source") != friction.OBSERVED:
-                continue
-            assert entry["class"] not in known, (
-                f"{entry['class']} is recorded as observed but the classifier "
-                "emits that name; record it as a transcript decision instead"
-            )
 
 
 def transcript(path: Path, records: list[tuple[str, str, str]]) -> None:
@@ -772,13 +698,15 @@ class TestAssertionAttribution:
     def test_bare_assertion_error_is_not_an_edit_problem(self):
         """reflect picks a cause from the class name, so labelling a failing
         test an Edit-tool miss points the loop at the wrong thing."""
-        out = friction.classify("Exit code 1  assert 1 == 2  E   AssertionError")
+        out = friction.classify(
+            "Exit code 1  assert 1 == 2  E   AssertionError", friction.CLASSES
+        )
         assert "edit-anchor-miss" not in out
         assert "assertion-failed" in out
 
     def test_edit_tool_phrasing_still_classifies(self):
         assert "edit-anchor-miss" in friction.classify(
-            "<tool_use_error>String to replace not found in file"
+            "<tool_use_error>String to replace not found in file", friction.CLASSES
         )
 
 
@@ -799,8 +727,9 @@ class TestExcerptIsQuotedAsData:
             for i in range(4)
         ]
         transcript(f, records)
-        tallies = friction.tally([f], "")
-        friction.review_bundle(tallies, {}, [f], "")
+        records = list(friction.iter_errors([f]))
+        tallies = friction.tally_errors(records, friction.CLASSES)
+        friction.review_bundle(tallies, {}, records, classes=friction.CLASSES)
         return capsys.readouterr().out
 
     def test_the_excerpt_is_labelled_as_untrusted(self, tmp_path: Path, capsys):
@@ -859,17 +788,19 @@ class TestBenignAnchoring:
         itself is held by `test_genuinely_unknown_is_unclassified` above,
         which is where that concern belongs.
         """
-        assert friction.BENIGN not in friction.classify(text)
+        assert friction.BENIGN not in friction.classify(text, friction.CLASSES)
 
     @pytest.mark.parametrize(
         "text", ["Exit code 1", "  Exit code 2  ", "Exit code 127"]
     )
     def test_a_genuinely_bare_exit_is_still_benign(self, text: str):
-        assert friction.classify(text) == [friction.BENIGN]
+        assert friction.classify(text, friction.CLASSES) == [friction.BENIGN]
 
     def test_a_recognised_class_still_wins_over_both_buckets(self):
         """The class table is checked first, so anchoring did not change it."""
-        assert friction.classify("Exit code 1 Blocked: sleep 60") == ["sleep-blocked"]
+        assert friction.classify("Exit code 1 Blocked: sleep 60", friction.CLASSES) == [
+            "sleep-blocked"
+        ]
 
 
 class TestClassesCompletedFromTheUnclassifiedBucket:
@@ -886,21 +817,24 @@ class TestClassesCompletedFromTheUnclassifiedBucket:
 
     def test_a_timed_out_command_is_classified(self):
         assert "command-timeout" in friction.classify(
-            "Exit code 143 Command timed out after 2m 0s"
+            "Exit code 143 Command timed out after 2m 0s", friction.CLASSES
         )
 
     def test_a_ten_minute_timeout_is_the_same_class(self):
         """The budget differs, the friction does not."""
         assert "command-timeout" in friction.classify(
-            "Exit code 143 Command timed out after 10m 0s TIMING L=5 wall=154.7s"
+            "Exit code 143 Command timed out after 10m 0s TIMING L=5 wall=154.7s",
+            friction.CLASSES,
         )
 
     def test_capitalisation_is_not_load_bearing(self):
         """classify() searches without re.IGNORECASE, so a class matching one
         caller's exact capitalisation is a class that misses the next one."""
-        assert "command-timeout" in friction.classify("command timed out after 5s")
+        assert "command-timeout" in friction.classify(
+            "command timed out after 5s", friction.CLASSES
+        )
         assert "path-not-found" in friction.classify(
-            "sed: x: no such file or directory"
+            "sed: x: no such file or directory", friction.CLASSES
         )
 
     def test_a_shell_path_miss_is_classified(self):
@@ -909,14 +843,16 @@ class TestClassesCompletedFromTheUnclassifiedBucket:
             "Exit code 1 (eval):cd:1: no such file or directory: subfigures/dm_nnn",
             "Exit code 1 ugrep: warning: x.py: No such file or directory",
         ):
-            assert "path-not-found" in friction.classify(text), text
+            assert "path-not-found" in friction.classify(text, friction.CLASSES), text
 
     def test_the_harness_and_the_shell_stay_different_classes(self):
         """`file-not-found` is the Read tool refusing a path that is not
         there; `path-not-found` is a shell command saying so. Same mistake,
         different tool, and the fixes differ -- so they are counted apart."""
-        harness = friction.classify("File does not exist")
-        shell = friction.classify("sed: x.py: No such file or directory")
+        harness = friction.classify("File does not exist", friction.CLASSES)
+        shell = friction.classify(
+            "sed: x.py: No such file or directory", friction.CLASSES
+        )
         assert harness == ["file-not-found"]
         assert "file-not-found" not in shell
         assert "path-not-found" not in harness
@@ -928,4 +864,115 @@ class TestClassesCompletedFromTheUnclassifiedBucket:
             "Exit code 143 Command timed out after 2m 0s",
             "Exit code 1 sed: x.py: No such file or directory",
         ):
-            assert friction.BENIGN not in friction.classify(text), text
+            assert friction.BENIGN not in friction.classify(text, friction.CLASSES), (
+                text
+            )
+
+
+def user_record(content: object, **extra: object) -> dict:
+    return {
+        "type": "user",
+        "sessionId": "s1",
+        "timestamp": "2026-12-01T10:00:00Z",
+        "message": {"role": "user", "content": content},
+        **extra,
+    }
+
+
+def write_session(root: Path, *records: dict) -> None:
+    project = root / "proj"
+    project.mkdir(exist_ok=True)
+    (project / "s1.jsonl").write_text("\n".join(json.dumps(r) for r in records))
+
+
+def session_paths(root: Path) -> list[Path]:
+    return sorted(root.glob("*/*.jsonl"))
+
+
+SINCE = "2026-01-01"
+
+
+class TestIterHuman:
+    def test_iter_human_excludes_tool_results_and_reminders(self, tmp_path: Path):
+        write_session(
+            tmp_path,
+            user_record("Why did you skip simplify?"),
+            user_record([{"type": "text", "text": "block text kept"}]),
+            user_record([{"type": "tool_result", "content": "stdout"}]),
+            user_record("<command-name>/clear</command-name>"),
+            user_record("<task-notification>done</task-notification>"),
+            user_record("<system-reminder>be nice</system-reminder>"),
+            user_record("sidechain turn", isSidechain=True),
+            user_record("meta turn", isMeta=True),
+            {"type": "assistant", "message": {"content": "assistant text"}},
+        )
+        assert [
+            t for _, _, t in friction.iter_human(session_paths(tmp_path), SINCE)
+        ] == [
+            "Why did you skip simplify?",
+            "block text kept",
+        ]
+
+    def test_iter_human_excludes_skill_bodies(self, tmp_path: Path):
+        write_session(
+            tmp_path,
+            user_record("Base directory for this skill: /x\n\nrun simplify"),
+            user_record("typed"),
+        )
+        assert [
+            t for _, _, t in friction.iter_human(session_paths(tmp_path), SINCE)
+        ] == ["typed"]
+
+    def test_iter_human_respects_window(self, tmp_path: Path):
+        write_session(tmp_path, user_record("old"))
+        late = "2026-12-02"
+        assert list(friction.iter_human(session_paths(tmp_path), late)) == []
+
+
+class TestHumanProject:
+    def test_human_mode_honors_project(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+    ):
+        for name in ("keep", "other"):
+            (tmp_path / name).mkdir()
+            (tmp_path / name / "s.jsonl").write_text(
+                json.dumps(user_record(f"{name}: why did you skip simplify?"))
+            )
+        monkeypatch.setattr(friction, "PROJECTS_DIR", tmp_path)
+        monkeypatch.setattr(friction, "read_ledger", lambda: ({}, None))
+        assert friction.main(["--human", "--all-time", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["errors_seen"] == 2
+        argv = ["--human", "--all-time", "--json", "--project", "keep"]
+        assert friction.main(argv) == 0
+        assert json.loads(capsys.readouterr().out)["errors_seen"] == 1
+
+
+class TestHumanClasses:
+    # Quoted from the user's own corrections, one per class.
+    PHRASES: ClassVar[dict[str, str]] = {
+        "skipped-review": "Why did you skip code review and simplify?",
+        "compute-before-optimize": "Why did you choose such tiny batches?",
+        "premature-result": "unacceptable to present results that are not converged",
+        "prose-regression": "We seem to have dropped the RWA Hamiltonian intro",
+        "repeated-boilerplate": "go ahead and merge locally with no-ff",
+    }
+
+    def test_human_classes_match_observed_phrases(self):
+        for name, phrase in self.PHRASES.items():
+            assert name in friction.classify(phrase, friction.HUMAN_CLASSES)
+
+    def test_have_we_run_review_counts_as_skipped_review(self):
+        text = "Have we run code review and simplify on both open branches?"
+        assert "skipped-review" in friction.classify(text, friction.HUMAN_CLASSES)
+
+    def test_code_talk_about_round_trips_is_not_friction(self):
+        text = "avoid the round trip through the sparse matrix conversion?"
+        assert friction.classify(text, friction.HUMAN_CLASSES) == [
+            friction.UNCLASSIFIED
+        ]
+
+    def test_ordinary_request_matches_nothing(self):
+        text = "Please run the tests and summarize the failures"
+        assert friction.classify(text, friction.HUMAN_CLASSES) == [
+            friction.UNCLASSIFIED
+        ]

@@ -682,65 +682,13 @@ class TestExitContract:
         assert preflight.main([]) == 0
 
 
-class TestFrictionRow:
-    """The row is built from friction.py's JSON, so the parsing and the
-    reporting are what these cover; the miner has its own tests."""
-
-    def stub(self, monkeypatch: pytest.MonkeyPatch, payload: dict | str):
-        text = payload if isinstance(payload, str) else json.dumps(payload)
-
-        def fake_run(*a, **kw):
-            return subprocess.CompletedProcess(a[0] if a else [], 0, text, "")
-
-        monkeypatch.setattr(preflight.subprocess, "run", fake_run)
-
-    def test_warns_when_classes_are_over_bar(
-        self, git_repo: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        self.stub(
-            monkeypatch,
-            {
-                "actionable_count": 2,
-                "actionable": ["write-before-read", "cmd-not-found"],
-            },
-        )
-        report = preflight.Report()
-        preflight.check_friction(report, git_repo)
-        assert statuses(report, "friction") == [WARN]
-        assert "write-before-read" in details(report, "friction")
-
-    def test_ok_when_nothing_over_bar(
-        self, git_repo: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        self.stub(monkeypatch, {"actionable_count": 0, "actionable": []})
-        report = preflight.Report()
-        preflight.check_friction(report, git_repo)
-        assert statuses(report, "friction") == [OK]
-
-    def test_surfaces_ledger_warning_separately(
-        self, git_repo: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        """A suppression list that could not be read changes what the counts
-        mean, so it cannot be folded into the count row."""
-        self.stub(
-            monkeypatch,
-            {
-                "actionable_count": 0,
-                "actionable": [],
-                "ledger_warning": "ledger unreadable",
-            },
-        )
-        report = preflight.Report()
-        preflight.check_friction(report, git_repo)
-        assert statuses(report, "friction") == [WARN, OK]
-
-    def test_unparseable_output_warns_rather_than_raising(
-        self, git_repo: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        self.stub(monkeypatch, "not json at all")
-        report = preflight.Report()
-        preflight.check_friction(report, git_repo)
-        assert statuses(report, "friction") == [WARN]
+class TestNoFrictionCheck:
+    def test_preflight_has_no_friction_check(self):
+        """Friction review is on request; nothing runs it implicitly."""
+        assert not hasattr(preflight, "check_friction")
+        with pytest.raises(SystemExit) as exit_info:
+            preflight.main(["--no-friction"])
+        assert exit_info.value.code == 2
 
 
 class TestDeclaredFloor:
@@ -871,87 +819,41 @@ class TestInterpreter:
         assert "clean working tree" not in capsys.readouterr().out
 
 
-class TestAuditOwed:
-    """The marker is gitignored branch state, so nothing else can report it."""
+class TestAuditNeeded:
+    """Owed is computed from what the branch changed, so no state file exists
+    to go stale or be forgotten."""
 
     def report_for(self, root):
         report = preflight.Report()
-        preflight.check_audit_owed(report, root)
+        preflight.check_audit_needed(report, root)
         return report.rows
 
-    def test_marker_with_assets_is_reported(self, tmp_path):
-        (tmp_path / ".audit-owed").write_text("scripts/x.py\nAGENTS.md\n")
-        rows = self.report_for(tmp_path)
+    def commit_file(self, repo, rel):
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n")
+        run_git(repo, "add", rel)
+        run_git(repo, "commit", "-qm", rel)
+
+    def test_preflight_audit_warning_from_git_diff(self, git_repo):
+        run_git(git_repo, "checkout", "-q", "-b", "feat/x")
+        self.commit_file(git_repo, "scripts/x.py")
+        self.commit_file(git_repo, "AGENTS.md")
+        rows = self.report_for(git_repo)
         assert len(rows) == 1
         status, label, detail, _ = rows[0]
         assert status == preflight.WARN and label == "audit"
         assert "2 config asset(s)" in detail and "pixi run audit" in detail
+        assert "config-audit" not in detail  # on request only
 
-    def test_absent_marker_is_silent(self, tmp_path):
-        assert self.report_for(tmp_path) == []
-
-    def test_empty_marker_is_silent(self, tmp_path):
-        """A hook that wrote nothing should not produce a standing warning."""
-        (tmp_path / ".audit-owed").write_text("\n\n")
-        assert self.report_for(tmp_path) == []
-
-    def test_a_directory_named_like_the_marker_is_silent(self, tmp_path):
-        (tmp_path / ".audit-owed").mkdir()
-        assert self.report_for(tmp_path) == []
-
-
-class TestAuditOwedBranchScoping:
-    """Each line is `<branch>\tasset`. Unscoped, the warning follows you to an
-    unrelated branch, and clearing it there discards the original obligation.
-
-    Driven through a real throwaway repo rather than a bare tmp_path: reading
-    the branch from the process cwd made these tests depend on whichever branch
-    the checkout was on, and two of them failed on `main` -- the state step 0
-    requires to be green.
-    """
-
-    def report_for(self, root):
-        report = preflight.Report()
-        preflight.check_audit_owed(report, root)
-        return report.rows
-
-    def on_branch(self, repo, name):
-        run_git(repo, "checkout", "-q", "-b", name)
-        return repo
-
-    def test_this_branch_s_entries_are_counted(self, git_repo):
-        self.on_branch(git_repo, "feat/x")
-        (git_repo / ".audit-owed").write_text(
-            "feat/x\tscripts/x.py\nfeat/x\tAGENTS.md\n"
-        )
-        assert "2 config asset(s)" in self.report_for(git_repo)[0][2]
-
-    def test_another_branch_s_entries_are_ignored(self, git_repo):
-        self.on_branch(git_repo, "feat/x")
-        (git_repo / ".audit-owed").write_text("feat/other\tscripts/x.py\n")
+    def test_non_config_changes_are_silent(self, git_repo):
+        run_git(git_repo, "checkout", "-q", "-b", "feat/x")
+        self.commit_file(git_repo, "docs/notes.md")
         assert self.report_for(git_repo) == []
 
-    def test_a_mixed_marker_counts_only_this_branch(self, git_repo):
-        self.on_branch(git_repo, "feat/x")
-        (git_repo / ".audit-owed").write_text(
-            "feat/other\tscripts/a.py\nfeat/x\tscripts/b.py\n"
-        )
-        assert "1 config asset(s)" in self.report_for(git_repo)[0][2]
-
-    def test_the_default_branch_sees_every_branch_s_entries(self, git_repo):
-        """Merged work is now the default branch's contents, so an obligation
-        recorded against a feature branch is no longer someone else's."""
-        (git_repo / ".audit-owed").write_text(
-            "feat/a\tscripts/a.py\nfeat/b\tscripts/b.py\n"
-        )
-        assert "2 config asset(s)" in self.report_for(git_repo)[0][2]
-
-    def test_an_unscoped_line_still_counts(self, git_repo):
-        """Written before scoping existed; the safe reading of an obligation
-        with no recorded owner is that it is still owed."""
-        self.on_branch(git_repo, "feat/x")
-        (git_repo / ".audit-owed").write_text("scripts/legacy.py\n")
-        assert "1 config asset(s)" in self.report_for(git_repo)[0][2]
+    def test_default_branch_is_silent(self, git_repo):
+        self.commit_file(git_repo, "scripts/x.py")
+        assert self.report_for(git_repo) == []
 
 
 class TestMemories:
@@ -1004,7 +906,7 @@ class TestMemories:
         monkeypatch.chdir(git_repo)
         memory = self.memory_dir(home, git_repo)
         (memory / "stray.md").write_text("x", encoding="utf-8")
-        preflight.main(["--no-friction", "--offline"])
+        preflight.main(["--offline"])
         assert "stray.md" in capsys.readouterr().out
 
 
@@ -1314,7 +1216,7 @@ class TestSkillDestinationOrchestration:
         platform_paths.link_dir(root / "skills" / "alpha", claude_skills / "alpha")
         monkeypatch.chdir(git_repo)
         assert isolate_preflight_home(monkeypatch, tmp_path) == home
-        assert preflight.main(["--no-friction"]) == 0
+        assert preflight.main([]) == 0
         output = capsys.readouterr().out
         assert "Claude skills linked" in output
         assert str(claude_skills) in output
@@ -1371,7 +1273,9 @@ class TestRunsAloneWithoutItsSiblings:
         assert "FileNotFoundError" not in result.stderr
         assert result.returncode == 0
         # It ran the checks that do not need the sibling.
-        assert "git repository" in result.stdout
+        assert "[ok" in next(
+            line for line in result.stdout.splitlines() if "git repository" in line
+        )
 
     def test_the_checks_that_need_the_sibling_skip_silently(self, tmp_path: Path):
         """The idiom this file already uses for every other optional sibling:

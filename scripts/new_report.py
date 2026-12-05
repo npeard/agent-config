@@ -30,7 +30,7 @@ import preflight
 
 # Typst's own fonts only: report-check fails on any warning, and Typst warns
 # for every font family the building machine lacks.
-THEME_TYP = """\
+THEME_HEAD = """\
 // Shared styling for the reports scaffolded against this directory. Written
 // once by new-report and yours from then on.
 
@@ -43,6 +43,17 @@ THEME_TYP = """\
   body
 }
 
+"""
+ATTRIBUTION = """\
+// Under the title, so a copy of the document carries its provenance.
+#let attribution(author, title) = align(center, text(
+  size: 9pt,
+  [(c) #datetime.today().year() #author. If you use or adapt this work, please cite:
+  #author, #emph(title), #datetime.today().year().],
+))
+
+"""
+THEME_TAIL = """\
 // fig(name) places <dir>/<name>.pdf, so a document names a figure exactly as
 // its Snakefile's FIGURES does. `dir` is relative to this file: a relative
 // image() path resolves against the file the call textually lives in.
@@ -51,6 +62,7 @@ THEME_TYP = """\
   caption: caption,
 )
 """
+THEME_TYP = THEME_HEAD + ATTRIBUTION + THEME_TAIL
 
 REPORT_SMK = Template("""\
 # The document rule of every report scaffolded against this directory. Each
@@ -142,9 +154,10 @@ REPORT_TYP = Template("""\
 //
 // Build from this directory: snakemake --cores all
 
-#import "$theme": figures-in, report-theme
+#import "$theme": attribution, figures-in, report-theme
 
 #show: report-theme.with(title: "$typst_title")
+#attribution("$typst_author", "$typst_title")
 
 #let fig = figures-in("$figures")
 
@@ -286,6 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("report_dir", type=Path, metavar="REPORT_DIR")
     parser.add_argument("--shared", required=True, type=Path, metavar="SHARED_DIR")
     parser.add_argument("--title", required=True)
+    parser.add_argument("--author", required=True)
     args = parser.parse_args(argv)
     report, shared = args.report_dir.resolve(), args.shared.resolve()
 
@@ -319,6 +333,15 @@ def main(argv: list[str] | None = None) -> int:
     ):
         if not (shared / name).exists():
             write(shared / name, text)
+    theme = shared / "theme.typ"
+    # A theme from before reports carried an attribution has no definition
+    # for the report.typ written below to import, so it would not compile.
+    if not re.search(
+        r"^\s*#let attribution\s*[(=]", theme.read_text(encoding="utf-8"), re.MULTILINE
+    ):
+        with theme.open("a", encoding="utf-8", newline="") as handle:
+            handle.write("\n" + ATTRIBUTION.rstrip("\n") + "\n")
+        print(f"Added the attribution definition to the existing {theme}.")
 
     write(
         report / "Snakefile",
@@ -326,12 +349,16 @@ def main(argv: list[str] | None = None) -> int:
             title=args.title, include=relative(shared / "report.smk", report)
         ),
     )
-    typst_title = args.title.replace("\\", "\\\\").replace('"', '\\"')
+
+    def typst_string(text: str) -> str:
+        return text.replace("\\", "\\\\").replace('"', '\\"')
+
     write(
         report / "report.typ",
         REPORT_TYP.substitute(
             title=args.title,
-            typst_title=typst_title,
+            typst_title=typst_string(args.title),
+            typst_author=typst_string(args.author),
             theme=relative(shared / "theme.typ", report),
             figures=relative(report / "build/figures", shared),
         ),
