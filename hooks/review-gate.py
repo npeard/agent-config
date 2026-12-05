@@ -142,71 +142,36 @@ def not_evaluated(data, event, why, key):
 
 
 def on_feature_branch(cwd):
-    """Plain git, for when the recorder cannot load: a load failure blocks only
-    where the gate would apply, on a branch other than the default that
-    gitutil.default_branch picks (origin/HEAD, else main, else master; none
-    means no gate). No branch (detached HEAD, not a repo) means no gate; once
-    a branch is named, a stall or a failed default-branch query counts as
-    yes, since the gate cannot rule itself out."""
-
-    def ask(*args):
-        result = subprocess.run(
-            ["git", *args],
-            cwd=cwd,
-            capture_output=True,
-            # Not the locale codec: cp1252 cannot decode every byte.
-            encoding="utf-8",
-            errors="replace",
-            timeout=PROBE_TIMEOUT,
-            check=False,
+    """Whether the gate would apply, for when the recorder cannot load: a
+    branch other than the default gitutil.default_branch picks (origin/HEAD,
+    else main, else master; none means no gate). gitutil is stdlib-only, so
+    it loads without the recorder. No branch (detached HEAD, not a repo)
+    means no gate; any other failure, a stall or a failed default-branch
+    query counts as yes, since the gate cannot rule itself out."""
+    try:
+        gitutil = sys.modules.get("gitutil") or load_script("gitutil")
+        branch = gitutil.git(
+            cwd, "symbolic-ref", "--short", "HEAD", timeout=PROBE_TIMEOUT, strict=True
         )
-        return result.returncode, result.stdout.strip()
-
-    local = ("refs/heads/main", "refs/heads/master")
-    try:
-        code, branch = ask("symbolic-ref", "--short", "HEAD")
-    except OSError:
-        return False
-    except subprocess.TimeoutExpired:
+        if not branch:
+            return False
+        default = gitutil.default_branch(
+            cwd, gitutil.LOCAL_DEFAULTS, PROBE_TIMEOUT, strict=True
+        )
+    except Exception:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
         return True
-    if code or not branch:
-        return False
-    try:
-        # symbolic-ref, as gitutil.default_branch reads it: it names a
-        # dangling origin/HEAD, which for-each-ref would skip. -q exits 1 when
-        # origin/HEAD is unset; anything else is a failure.
-        code, origin = ask("symbolic-ref", "-q", "refs/remotes/origin/HEAD")
-        if code not in (0, 1):
-            return True
-        if origin:
-            return branch != origin.removeprefix("refs/remotes/origin/")
-        code, refs = ask("for-each-ref", "--format=%(refname)", *local)
-    except (OSError, subprocess.TimeoutExpired):
-        return True
-    if code:
-        return True
-    found = refs.splitlines()
-    default = next((ref for ref in local if ref in found), None)
-    return default is not None and branch != default.removeprefix("refs/heads/")
+    return default is not None and branch != default
 
 
-# Three probe calls stay well inside the hosts' 10 s hook timeout.
-PROBE_TIMEOUT = 2
+# Up to four probe calls, 6 s in all, stay well inside the hosts' 10 s hook
+# timeout.
+PROBE_TIMEOUT = 1.5
 
 
-def evaluate(data, event, cwd, recorder, seen):
-    # Two cheap git calls first: most prompts follow no review, and the
-    # snapshot keys every path that differs from the merge base.
-    deadline = time.monotonic() + recorder.GIT_BUDGET
-    git_dir = recorder.git(cwd, deadline, "rev-parse", "--absolute-git-dir")
-    branch = recorder.git(cwd, deadline, "symbolic-ref", "--short", "HEAD")
-    if not (git_dir and branch):
-        return
-    events = recorder.branch_events(Path(git_dir), branch)
-    seen.append(cycle(branch, events))
+def evaluate(data, event, recorder, where, events, deadline):
     if event == "UserPromptSubmit" and not recorder.since_handoff(events):
         return
-    state = recorder.snapshot(cwd, deadline)
+    state = recorder.snapshot_of(where, deadline)
     if not state or state.branch == state.default:
         return
     required = recorder.required_kinds(state.changed)
@@ -225,6 +190,20 @@ def evaluate(data, event, cwd, recorder, seen):
         prompt_submit(data, recorder, state, required, events)
 
 
+def unevaluated_reason(recorder, error):
+    """A fixed reason for a gate that could not run, or None for a broken
+    hook, which must not trap the user at Stop. Fixed, because the errors
+    name repo paths; Unreviewable before its base class."""
+    for kind, why in (
+        (subprocess.TimeoutExpired, "could not read git state in time"),
+        (recorder.Unreviewable, "the worktree holds an untracked nested repository"),
+        (recorder.SnapshotError, "the worktree state could not be read"),
+    ):
+        if isinstance(error, kind):
+            return why
+    return None
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -241,18 +220,17 @@ def main():
             why = f"recorder failed to load: {type(err).__name__}"
             not_evaluated(data, event, why, "")
         return
-    seen = []  # the cycle, once git has named the branch
+    key = ""  # the cycle, once git has named the branch
     try:
-        evaluate(data, event, cwd, recorder, seen)
-    except subprocess.TimeoutExpired:
-        not_evaluated(data, event, "could not read git state in time", "".join(seen))
-    except recorder.Unreviewable:
-        # Fixed reasons: the errors name repo paths.
-        why = "the worktree holds an untracked nested repository"
-        not_evaluated(data, event, why, "".join(seen))
-    except recorder.SnapshotError:
-        why = "the worktree state could not be read"
-        not_evaluated(data, event, why, "".join(seen))
+        # Two cheap git calls first: most prompts follow no review, and the
+        # snapshot keys every path that differs from the merge base.
+        deadline = time.monotonic() + recorder.GIT_BUDGET
+        where = recorder.checkout(cwd, deadline)
+        if not where:
+            return
+        events = recorder.branch_events(where.git_dir, where.branch)
+        key = cycle(where.branch, events)
+        evaluate(data, event, recorder, where, events, deadline)
     except (
         ValueError,
         KeyError,
@@ -260,9 +238,10 @@ def main():
         AttributeError,
         OSError,
         subprocess.SubprocessError,
-    ):
-        # A broken hook must not trap the user at Stop.
-        return
+    ) as error:
+        why = unevaluated_reason(recorder, error)
+        if why:
+            not_evaluated(data, event, why, key)
 
 
 if __name__ == "__main__":

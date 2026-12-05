@@ -43,19 +43,8 @@ def _load_platform_paths():
     return mod
 
 
-def _load_installation_contract():
-    """Import the required sibling contract without relying on sys.path."""
-    spec = importlib.util.spec_from_file_location(
-        "installation_contract",
-        Path(__file__).resolve().parent / "scripts" / "installation_contract.py",
-    )
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 platform_paths = _load_platform_paths()
-installation_contract = _load_installation_contract()
+installation_contract = platform_paths.load_sibling("installation_contract")
 gitutil = installation_contract.load_gitutil()
 
 REPO = Path(__file__).resolve().parent

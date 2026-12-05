@@ -90,6 +90,13 @@ class Snapshot:
     untracked: list[str]
 
 
+@dataclass
+class Checkout:
+    branch: str
+    git_dir: Path
+    root: Path
+
+
 class SnapshotError(ValueError):
     """Git or the filesystem could not report the state; the hook must say so
     rather than pass."""
@@ -109,31 +116,24 @@ def seconds_left(deadline, share):
     return left / share
 
 
-def run_git(cwd, deadline, *args, stdin):
-    # Raw bytes preserve non-UTF-8 paths and patches. As in gitutil.run: no
-    # optional index lock or fsmonitor, so a query never writes to the repo.
-    return subprocess.run(
-        ["git", "-c", "core.fsmonitor=false", *args],
-        cwd=cwd,
-        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
-        input=stdin,
-        capture_output=True,
-        timeout=seconds_left(deadline, 1),
-        check=False,
-    )
+def run_git(cwd, deadline, *args, stdin, ok_codes, why):
+    """gitutil.run_bytes before the deadline; an exit outside `ok_codes` is
+    a SnapshotError saying `why`."""
+    try:
+        return gitutil.run_bytes(
+            cwd,
+            *args,
+            timeout=seconds_left(deadline, 1),
+            stdin=stdin,
+            ok_codes=ok_codes,
+        )
+    except subprocess.CalledProcessError as error:
+        raise SnapshotError(why) from error
 
 
 def git_bytes(cwd, deadline, *args, stdin):
-    result = run_git(cwd, deadline, *args, stdin=stdin)
-    if result.returncode:
-        raise SnapshotError(f"Git could not read the review diff ({args[0]})")
-    return result.stdout
-
-
-def git(cwd, deadline, *args):
-    """gitutil.git before the deadline, strict: a timeout read as "not a repo"
-    would silently disable the gate, here and in the hook."""
-    return gitutil.git(cwd, *args, timeout=seconds_left(deadline, 1), strict=True)
+    why = f"Git could not read the review diff ({args[0]})"
+    return run_git(cwd, deadline, *args, stdin=stdin, ok_codes=(0,), why=why)
 
 
 def names(output):
@@ -159,10 +159,19 @@ def directory_key(full, deadline):
     repository (an uninitialised submodule, a file replaced by a directory)
     git walks up to the parent's HEAD, which every commit moves. A failure is
     a submodule git cannot read, whose edits would otherwise go unseen."""
-    result = run_git(full, deadline, "rev-parse", "--show-toplevel", "HEAD", stdin=None)
-    lines = result.stdout.splitlines()
-    if result.returncode or len(lines) != 2:
-        raise SnapshotError(f"cannot read the checkout at {full.name}")
+    why = f"cannot read the checkout at {full.name}"
+    lines = run_git(
+        full,
+        deadline,
+        "rev-parse",
+        "--show-toplevel",
+        "HEAD",
+        stdin=None,
+        ok_codes=(0,),
+        why=why,
+    ).splitlines()
+    if len(lines) != 2:
+        raise SnapshotError(why)
     if Path(os.fsdecode(lines[0])).resolve() != full.resolve():
         return "directory"
     return f"160000:{lines[1].decode()}"
@@ -171,12 +180,17 @@ def directory_key(full, deadline):
 def trusts_exec_bit(root, deadline):
     """core.filemode: when false (Windows' default) a commit takes a tracked
     file's mode from the index and gives a new file 100644."""
-    result = run_git(
-        root, deadline, "config", "--type=bool", "core.filemode", stdin=None
+    value = run_git(
+        root,
+        deadline,
+        "config",
+        "--type=bool",
+        "core.filemode",
+        stdin=None,
+        ok_codes=(0, 1),  # 1: unset, which means true
+        why="Git could not read core.filemode",
     )
-    if result.returncode not in (0, 1):  # 1: unset, which means true
-        raise SnapshotError("Git could not read core.filemode")
-    return result.stdout.strip() != b"false"
+    return value.strip() != b"false"
 
 
 def content_keys(root, paths, deadline):
@@ -254,24 +268,39 @@ def content_keys(root, paths, deadline):
     return keys
 
 
-def snapshot(cwd, deadline):
-    branch = git(cwd, deadline, "symbolic-ref", "--short", "HEAD")
-    ids = git(cwd, deadline, "rev-parse", "--absolute-git-dir", "--show-toplevel")
-    # default_branch makes up to three calls with one timeout each.
-    default = gitutil.default_branch(
-        cwd, gitutil.LOCAL_DEFAULTS, seconds_left(deadline, 3), strict=True
+def checkout(cwd, deadline):
+    """The branch, git dir and worktree root, or None on a detached HEAD or
+    outside a worktree. Cheap: the hook asks this before deciding whether a
+    snapshot, which keys every changed path, is needed at all."""
+    # Strict: a timeout read as "not a repo" would silently disable the gate.
+    branch, ids = (
+        gitutil.git(cwd, *args, timeout=seconds_left(deadline, 1), strict=True)
+        for args in (
+            ("symbolic-ref", "--short", "HEAD"),
+            ("rev-parse", "--absolute-git-dir", "--show-toplevel"),
+        )
     )
-    if not (branch and ids and default):
+    if not (branch and ids):
         return None
     git_dir, root = ids.splitlines()
-    git_dir, root = Path(git_dir), Path(root)
-    base_ref = default
-    base = git(cwd, deadline, "merge-base", base_ref, "HEAD")
-    if not base:
-        base_ref = f"refs/remotes/origin/{default}"
-        base = git(cwd, deadline, "merge-base", base_ref, "HEAD")
-    if not base:
+    return Checkout(branch, Path(git_dir), Path(root))
+
+
+def snapshot(cwd, deadline):
+    where = checkout(cwd, deadline)
+    return snapshot_of(where, deadline) if where else None
+
+
+def snapshot_of(where, deadline):
+    branch, git_dir, root = where.branch, where.git_dir, where.root
+    # default_base makes up to five calls with one timeout each.
+    found = gitutil.default_base(
+        root, gitutil.LOCAL_DEFAULTS, seconds_left(deadline, 5), strict=True
+    )
+    if not found:
         return None
+    base_ref, base = found
+    default = base_ref.removeprefix("refs/remotes/origin/")
 
     untracked = git_bytes(
         root,
@@ -338,20 +367,21 @@ def patch(current, deadline):
     ]
     for path in current.untracked:
         # --no-index exits 1 when the sides differ, as they always do here.
-        result = run_git(
-            current.root,
-            deadline,
-            "diff",
-            "--no-index",
-            *PATCH_FLAGS,
-            "--",
-            "/dev/null",
-            path,
-            stdin=None,
+        parts.append(
+            run_git(
+                current.root,
+                deadline,
+                "diff",
+                "--no-index",
+                *PATCH_FLAGS,
+                "--",
+                "/dev/null",
+                path,
+                stdin=None,
+                ok_codes=(0, 1),
+                why="Git could not diff an untracked file",
+            )
         )
-        if result.returncode not in (0, 1):
-            raise SnapshotError("Git could not diff an untracked file")
-        parts.append(result.stdout)
     return b"".join(parts)
 
 

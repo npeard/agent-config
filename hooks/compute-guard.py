@@ -218,9 +218,8 @@ def run_targets(words):
     return [words[0]]
 
 
-def uncapped_xdist(command):
+def uncapped_xdist(raw):
     # Raw words: unwrap() strips the assignments this looks for.
-    raw = hook_lib.shell_commands(command)
     # Accelerate on macOS ignores OMP_NUM_THREADS and reads its own variable.
     required = ["OMP_NUM_THREADS"]
     if sys.platform == "darwin":
@@ -308,7 +307,7 @@ LONE_AMP = re.compile(r"(?<![&|;>])&(?![&>])")
 SHELL_KEYWORDS = frozenset({"do", "then", "else", "elif", "!", "(", "{"})
 
 
-def detached_launches(command, background=False):
+def detached_launches(command, raw, background):
     """Whether the command launches a long job detached.
 
     Over-inclusive on purpose: a background flag or lone `&` anywhere makes
@@ -316,7 +315,7 @@ def detached_launches(command, background=False):
     slip through a parser that is never going to be exact.
     """
     detached_form = background or bool(LONE_AMP.search(command))
-    for words in hook_lib.shell_commands(command):
+    for words in raw:
         while words and words[0] in SHELL_KEYWORDS:
             words = words[1:]
         pilot = False
@@ -445,13 +444,14 @@ def record_author(path, agent, cwd):
 
 
 def pre(command, cwd, background, agent):
-    if detached_launches(command, background) and not gate_recorded(cwd, agent):
+    raw = hook_lib.shell_commands(command)
+    if detached_launches(command, raw, background) and not gate_recorded(cwd, agent):
         if agent:
             hook_lib.deny(GATE + " Report back to the orchestrator.")
         else:
             hook_lib.ask(GATE + " Approve only if the gate was passed.")
         return
-    if uncapped_xdist(command):
+    if uncapped_xdist(raw):
         hook_lib.deny(
             "pytest with xdist and no thread caps: each worker would start a "
             "thread per core in numpy/torch, oversubscribing the machine "
@@ -461,10 +461,7 @@ def pre(command, cwd, background, agent):
             + f"export {CAPS}; {command.strip()}"
         )
         return
-    if any(
-        is_benchmark(words, timed)
-        for words, timed in map(unwrap, hook_lib.shell_commands(command))
-    ):
+    if any(is_benchmark(words, timed) for words, timed in map(unwrap, raw)):
         report = load_report()
         if not report:
             return

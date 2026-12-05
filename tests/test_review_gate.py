@@ -640,7 +640,7 @@ def test_prompt_with_no_records_takes_no_snapshot(repo, prompt, monkeypatch):
         module = real(name)
         if name == "review_gate_record":
             monkeypatch.setattr(
-                module, "snapshot", lambda *args: pytest.fail("snapshot")
+                module, "snapshot_of", lambda *args: pytest.fail("snapshot")
             )
         return module
 
