@@ -37,26 +37,30 @@ jobs:
       - run: pixi run thresholds
       - run: pixi run audit
   release:
+    # needs only orders this after the run's own jobs; release_check.py is
+    # what authorizes, from the check runs GitHub recorded for the tagged SHA.
     needs: [test, quality]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.test.result == 'success' && needs.quality.result == 'success'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
+      checks: read
       contents: write
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Verify release tag
+      - name: Verify release eligibility
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "Tag $GITHUB_REF_NAME must match package version v$version" >&2
-            exit 1
-          fi
-          git merge-base --is-ancestor HEAD origin/main
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+            --jq '.check_runs[] | tojson' > "$RUNNER_TEMP/check-runs.jsonl"
+          python3 scripts/release_check.py --repo . --tag "$GITHUB_REF_NAME" \
+            --sha "$GITHUB_SHA" --main origin/main --check-runs "$RUNNER_TEMP/check-runs.jsonl"
       - name: Publish release notes
         env:
           GH_TOKEN: ${{ github.token }}
+        # A retry after a successful publication finds the release and stops.
         run: |
           if ! gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes

@@ -190,6 +190,11 @@ Codex usage carries no prices, so it never estimates a cost.
   command.
 - `scripts/workflow_procedure.py` -- prints the pinned file for a named
   workflow procedure, the same on Claude and Codex.
+- `scripts/release_check.py` -- decides in CI whether a pushed `vX.Y.Z`
+  tag may become a GitHub Release: version match, ancestry on `main`,
+  and a successful latest attempt of every required check for the tagged
+  commit. It reads the check runs from a file so tests can feed it fake
+  API responses without publishing anything.
 - `hooks/` -- invoked by `~/.claude/settings.json`. Each hook declares
   its own event in a marker comment near the top
   (`# claude-hook: PostToolUse Write|Edit`) and the installer registers
