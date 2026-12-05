@@ -75,6 +75,31 @@ def stop(repo, monkeypatch, capsys):
     return call
 
 
+def log_text(repo):
+    path = repo / ".git" / "review-gate.log"
+    return path.read_text() if path.exists() else ""
+
+
+@pytest.fixture
+def prompt(repo, monkeypatch, capsys):
+    def call(text="looks good, thanks", **extra):
+        reply = hook(
+            {"hook_event_name": "UserPromptSubmit", "prompt": text, **extra},
+            repo,
+            monkeypatch,
+            capsys,
+        )
+        assert reply is None  # never blocks, never prints
+        return log_text(repo)
+
+    return call
+
+
+def review(repo):
+    gate.record(repo, "code-review")
+    gate.record(repo, "simplify")
+
+
 def test_record_appends_branch_kind_sha(repo):
     gate.record(repo, "simplify")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
@@ -171,12 +196,13 @@ def test_new_commits_do_not_reblock_within_a_cycle(repo, stop):
     assert stop() is None
 
 
-def test_next_cycle_blocks_once_after_handoff(repo, stop):
+def test_next_cycle_blocks_once_after_handoff(repo, stop, prompt):
     commit(repo, "a.py")
     assert stop()["decision"] == "block"
     gate.record(repo, "code-review")
     gate.record(repo, "simplify")
     assert stop() is None
+    prompt()
     commit(repo, "b.py")
     assert stop()["decision"] == "block"
     commit(repo, "c.py")
@@ -224,11 +250,8 @@ def test_stop_passes_when_active_or_complete(repo, stop, reviewed, active):
         gate.record(repo, "code-review")
         gate.record(repo, "simplify")
     assert stop(stop_hook_active=active) is None
-    # A complete cycle logs its hand-off even under stop_hook_active.
-    log = repo / ".git" / "review-gate.log"
-    assert log.exists() == reviewed
-    if reviewed:
-        assert log_lines(repo)[-1].split("\t")[1] == "handoff"
+    # Stop never logs a hand-off, whatever the reviews say.
+    assert "handoff" not in log_text(repo)
 
 
 def test_subagent_stop_passes(repo, stop):
@@ -237,12 +260,13 @@ def test_subagent_stop_passes(repo, stop):
 
 
 @pytest.mark.parametrize("dirty", [False, True])
-def test_stop_after_handoff_at_same_head_passes(repo, stop, dirty):
+def test_stop_after_handoff_at_same_head_passes(repo, stop, prompt, dirty):
     commit(repo, "a.py")
     if dirty:  # the hand-off fingerprint then includes the uncommitted edit
         (repo / "a.py").write_text("edited before review")
     gate.record(repo, "code-review")
     gate.record(repo, "simplify")
+    prompt()
     assert stop() is None
     assert stop() is None  # nothing changed since the hand-off
     commit(repo, "b.py")
@@ -302,21 +326,21 @@ def test_plugin_code_review_applies_the_effort_check(
     assert (repo / ".git" / "review-gate.log").exists() == recorded
 
 
-def test_dirty_worktree_at_the_handed_off_head_blocks_once(repo, stop):
+def test_dirty_worktree_at_the_handed_off_head_blocks_once(repo, stop, prompt):
     commit(repo, "a.py")
     gate.record(repo, "code-review")
     gate.record(repo, "simplify")
-    assert stop() is None  # hand-off logged
+    prompt()  # hand-off logged
     (repo / "a.py").write_text("edited")
     assert stop()["decision"] == "block"
     assert stop() is None
 
 
-def test_untracked_file_does_not_block_after_handoff(repo, stop):
+def test_untracked_file_does_not_block_after_handoff(repo, stop, prompt):
     commit(repo, "a.py")
     gate.record(repo, "code-review")
     gate.record(repo, "simplify")
-    assert stop() is None
+    prompt()
     (repo / "notes.txt").write_text("x")
     assert stop() is None
 
@@ -372,3 +396,73 @@ def test_branch_changed_files_falls_back_to_remote_default(repo, tmp_path, monke
 
 def gitutil_changed(repo):
     return gate.gitutil.branch_changed_files(repo, (), 5)
+
+
+def test_progress_stop_with_complete_reviews_logs_no_handoff(repo, stop):
+    commit(repo, "a.py")
+    review(repo)
+    assert stop() is None
+    assert "handoff" not in log_text(repo)
+
+
+def test_typed_prompt_after_complete_reviews_logs_handoff(repo, prompt):
+    commit(repo, "a.py")
+    review(repo)
+    last = prompt().splitlines()[-1].split("\t")
+    assert last[1] == "handoff"
+    assert last[2].startswith(gate.git(repo, "rev-parse", "HEAD", timeout=5) + ":")
+    assert len(prompt().splitlines()) == len(log_text(repo).splitlines())  # once
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<task-notification>done</task-notification>",
+        "<system-reminder>x</system-reminder>",
+        "<command-name>/foo</command-name>",
+        "Base directory for this skill: /x",
+        "",
+    ],
+)
+def test_injected_prompt_logs_no_handoff(repo, prompt, text):
+    commit(repo, "a.py")
+    review(repo)
+    assert "handoff" not in prompt(text)
+
+
+def test_prompt_with_reviews_missing_logs_no_handoff(repo, prompt):
+    commit(repo, "a.py")
+    assert "handoff" not in prompt()
+
+
+def test_prompt_in_subagent_or_on_default_branch_logs_nothing(
+    repo, git_repo, prompt, monkeypatch, capsys
+):
+    commit(repo, "a.py")
+    review(repo)
+    assert "handoff" not in prompt(agent_id="a1")
+    run_git(repo, "checkout", "-q", "main")
+    assert "handoff" not in prompt()
+
+
+def test_prompt_on_docs_only_branch_logs_nothing(repo, prompt):
+    commit(repo, "notes.md")
+    assert prompt() == ""
+
+
+def test_follow_up_commit_after_handoff_blocks_once(repo, stop, prompt):
+    commit(repo, "a.py")
+    review(repo)
+    prompt()
+    commit(repo, "b.py")
+    assert stop()["decision"] == "block"
+    assert stop() is None
+
+
+def test_recorder_handoff_matches_the_form_the_gate_compares(repo, prompt, capsys):
+    commit(repo, "a.py")
+    review(repo)
+    recorder.main(["-C", str(repo), "handoff"])
+    capsys.readouterr()
+    before = log_text(repo)
+    assert prompt() == before  # same state: the hook adds nothing

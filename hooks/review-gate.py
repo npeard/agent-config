@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # claude-hook: PostToolUse Skill
 # claude-hook: Stop
+# claude-hook: UserPromptSubmit
 """Hand off a branch only after an independent review, keyed by a log in the git dir.
 
 Seven of 14 orchestrated deliveries in transcript mining reached the user
@@ -19,13 +20,16 @@ stores no sha comparison: the Skill call marks a review *starting*, and the
 hand-off rule rather than sha arithmetic is what makes that sufficient.
 Codex has no Skill tool, so there records come from `review-gate-record <kind>`.
 
+A hand-off is marked by the user's next typed message (UserPromptSubmit), not
+by Stop: a mid-task progress turn also stops, and logging a hand-off there
+consumed the reviews before the real hand-off, which then blocked again.
+
 Stop (main session only): when the branch is ahead of the default branch and
 records are missing, block once per (session, branch, review cycle) and never when
 `stop_hook_active`, so a user who says "stop" is not trapped. Detached HEAD, no
 default branch, not a repo, or a diff of only docs/superpowers/ all pass.
 """
 
-import hashlib
 import importlib.util
 import json
 import sys
@@ -59,11 +63,16 @@ def load_script(name):
 
 def load_recorder():
     """Bind git/append/record from the recorder script."""
-    global gitutil, git, append, record, GIT_SECONDS
+    global gitutil, friction, git, append, record, fingerprint, GIT_SECONDS, SCRATCH
     gitutil = load_script("gitutil")
     recorder = load_script("review_gate_record")
+    friction = load_script("friction")  # the one definition of typed text
     git, append, record = gitutil.git, recorder.append, recorder.record
-    GIT_SECONDS = recorder.GIT_SECONDS
+    fingerprint, GIT_SECONDS, SCRATCH = (
+        recorder.fingerprint,
+        recorder.GIT_SECONDS,
+        recorder.SCRATCH,
+    )
 
 
 CODE_SUFFIXES = (
@@ -71,7 +80,6 @@ CODE_SUFFIXES = (
 )  # fmt: skip
 PROSE_SUFFIXES = (".typ", ".tex")
 LOW_EFFORT = ("low", "medium")
-SCRATCH = ":(top,exclude)docs/superpowers/"
 CODE_REVIEWS = ("code-review", "simplify")
 # Exact skill names only: a prefix strip would also record a skill such as
 # "code-review:simplify" that is not the review it names.
@@ -110,16 +118,6 @@ def branch_state(cwd):
     if not head or changed is None:
         return None
     return branch, head, Path(git_dir), changed
-
-
-def fingerprint(cwd):
-    """Hash of the tracked changes against HEAD. Untracked files are not seen:
-    a new file alone does not re-demand the reviews."""
-    diff = (
-        git(cwd, "diff", "HEAD", "--binary", "--", ":/", SCRATCH, timeout=GIT_SECONDS)
-        or ""
-    )
-    return hashlib.sha256(diff.encode()).hexdigest()
 
 
 def required_kinds(changed):
@@ -174,11 +172,6 @@ def stop(data, cwd):
     events = branch_events(git_dir, branch)
     gaps = missing(changed, events)
     if not gaps:
-        # Only a branch with requirements has a review cycle to close; logging
-        # a hand-off for every Stop on a docs-only branch would grow the log
-        # without bound.
-        if required_kinds(changed):
-            append(git_dir, branch, "handoff", f"{head}:{fingerprint(cwd)}")
         return
     if data.get("stop_hook_active"):
         return
@@ -205,6 +198,30 @@ def stop(data, cwd):
         )
 
 
+def prompt_submit(data, cwd):
+    """Close the review cycle when the user types after complete reviews.
+
+    Only a typed prompt counts: a task notification or injected reminder also
+    arrives as a prompt but is no reply to a hand-off.
+    """
+    if not friction.human_text({"content": data["prompt"]}):
+        return
+    state = branch_state(cwd)
+    if not state:
+        return
+    branch, head, git_dir, changed = state
+    events = branch_events(git_dir, branch)
+    # Only a branch with requirements has a review cycle to close; logging a
+    # hand-off for every prompt on a docs-only branch would grow the log
+    # without bound.
+    if not required_kinds(changed) or missing(changed, events):
+        return
+    mark = f"{head}:{fingerprint(cwd)}"
+    handoffs = [sha for kind, sha in events if kind == "handoff"]
+    if not handoffs or handoffs[-1] != mark:
+        append(git_dir, branch, "handoff", mark)
+
+
 def high_effort(args):
     """Whether a code-review call's args leave it at high effort or above.
 
@@ -229,7 +246,7 @@ def main():
                 kind == "code-review" and not high_effort(tool_input.get("args"))
             ):
                 return
-        elif event != "Stop" or data.get("agent_id"):
+        elif event not in ("Stop", "UserPromptSubmit") or data.get("agent_id"):
             return
         # After the cheap filters: most Skill calls are not reviews, and
         # loading execs two scripts.
@@ -239,8 +256,10 @@ def main():
             return
         if event == "PostToolUse":
             record(cwd, kind)
-        else:
+        elif event == "Stop":
             stop(data, cwd)
+        else:
+            prompt_submit(data, cwd)
     except (ValueError, KeyError, TypeError, AttributeError, OSError):
         # Fail open: a hook that tracebacks is noisier than one that declines.
         return

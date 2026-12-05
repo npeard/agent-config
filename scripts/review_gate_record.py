@@ -10,6 +10,7 @@ shares this module, so the log format has one writer.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from pathlib import Path
 
@@ -19,6 +20,18 @@ KINDS = ("code-review", "simplify", "narrative-review", "results-review", "hando
 LOG_NAME = "review-gate.log"
 # A hook runs on every Stop, so a hung git must not stall it.
 GIT_SECONDS = 5
+# Review scaffolding, never part of what a review judges.
+SCRATCH = ":(top,exclude)docs/superpowers/"
+
+
+def fingerprint(cwd):
+    """Hash of the tracked changes against HEAD. Untracked files are not seen:
+    a new file alone does not re-demand the reviews."""
+    diff = (
+        git(cwd, "diff", "HEAD", "--binary", "--", ":/", SCRATCH, timeout=GIT_SECONDS)
+        or ""
+    )
+    return hashlib.sha256(diff.encode()).hexdigest()
 
 
 def append(git_dir, branch, kind, head):
@@ -32,6 +45,8 @@ def record(cwd, kind):
     dirs = git(cwd, "rev-parse", "--absolute-git-dir", "HEAD", timeout=GIT_SECONDS)
     if branch and dirs:
         git_dir, head = dirs.splitlines()
+        if kind == "handoff":
+            head = f"{head}:{fingerprint(cwd)}"  # the form the gate compares
         append(Path(git_dir), branch, kind, head)
         return branch
     return None
