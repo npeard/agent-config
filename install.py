@@ -7,10 +7,13 @@ that would never track another edit. Every link written here is verified
 afterwards for that reason.
 
 The ordering below is load-bearing and was arrived at by fixing real
-failures: directories, then the instruction adapters, then skill links, then the
-prune, then the pixi environment, and only then hook registration. Hooks
-name the dev interpreter in their command, so registering before that
-interpreter exists writes hooks that cannot start and reports success.
+failures. Dependencies come first: the pinned workflow checkout is fetched and
+verified, and the pixi environment materialized, before anything active changes,
+so a failure leaves the previous registrations working. Then directories, the
+instruction adapters, skill links and the prune, and only last hook
+registration. Hooks name the dev interpreter in their command, so registering
+before that interpreter exists writes hooks that cannot start and reports
+success.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import importlib.util
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -66,7 +70,7 @@ def back_up(dest: Path) -> None:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     backup = dest.with_name(f"{dest.name}.{stamp}.bak")
     serial = 0
-    while backup.exists():
+    while backup.exists() or platform_paths.is_link(backup):
         serial += 1
         backup = dest.with_name(f"{dest.name}.{stamp}-{serial}.bak")
     print(f"Backing up existing {dest} to {backup}")
@@ -84,7 +88,7 @@ def clear(dest: Path) -> None:
     """
     if platform_paths.is_link(dest):
         # A junction is removed as a directory, a symlink as a file.
-        if dest.is_dir() and not dest.is_symlink():
+        if not dest.is_symlink():
             dest.rmdir()
         else:
             dest.unlink()
@@ -171,6 +175,82 @@ def prune(installed: Path) -> None:
             print(f"Pruned {p} -> {target} (skill no longer exists)")
 
 
+def prepare_workflow(home: Path) -> Path:
+    contract = installation_contract
+    checkout = contract.workflow_pin(home)
+    problem = contract.workflow_pin_problem(checkout)
+    if problem is None:
+        return checkout
+    if checkout.exists() or platform_paths.is_link(checkout):
+        raise OSError(f"{checkout} {problem}. Move it aside and rerun the installer.")
+
+    checkout.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=checkout.parent) as temp:
+        candidate = Path(temp) / "checkout"
+        candidate.mkdir()
+        git = contract.workflow_git
+        git(candidate, "init", "--quiet", timeout=15)
+        git(
+            candidate,
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--depth=1",
+            contract.SUPERPOWERS_URL,
+            contract.SUPERPOWERS_REV,
+            timeout=120,
+        )
+        git(candidate, "checkout", "--quiet", "--detach", "FETCH_HEAD", timeout=30)
+        if problem := contract.workflow_pin_problem(candidate):
+            raise OSError(
+                f"Fetched checkout {problem}; expected {contract.SUPERPOWERS_REV}."
+            )
+        try:
+            candidate.rename(checkout)
+        except OSError:
+            # A concurrent install may have published the same verified pin.
+            if contract.workflow_pin_problem(checkout) is not None:
+                raise
+    return checkout
+
+
+def owns_workflow_link(home: Path, dest: Path) -> bool:
+    target = platform_paths.link_target(dest)
+    store = installation_contract.workflow_pin(home).parent.resolve()
+    if target is None or store not in target.parents:
+        return False
+    parts = target.relative_to(store).parts
+    return (
+        len(parts) == 3
+        and len(parts[0]) == 40
+        and all(char in "0123456789abcdef" for char in parts[0])
+        and parts[1] == "skills"
+        and dest.name == installation_contract.WORKFLOW_PREFIX + parts[2]
+    )
+
+
+def prune_workflow(home: Path, installed: Path, keep: dict[str, Path]) -> None:
+    for dest in sorted(installed.glob(f"{installation_contract.WORKFLOW_PREFIX}*")):
+        if dest.name not in keep and owns_workflow_link(home, dest):
+            clear(dest)
+            print(f"Pruned managed workflow link {dest}")
+
+
+def install_workflow(
+    home: Path, installed: Path, sources: dict[str, Path]
+) -> list[str]:
+    problems = []
+    for name, source in sources.items():
+        dest = installed / name
+        if platform_paths.is_link(dest) and not owns_workflow_link(home, dest):
+            back_up(dest)
+        if problem := install_link(source, dest):
+            problems.append(f"{name}: {problem}")
+    if not problems:
+        prune_workflow(home, installed, sources)
+    return problems
+
+
 def materialize_env() -> int:
     if shutil.which("pixi") is None:
         print(
@@ -198,18 +278,49 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--skip-env",
         action="store_true",
-        help="do not run pixi install or register hooks",
+        help="do not run pixi install or register hooks (the workflow pin is still fetched)",
+    )
+    parser.add_argument(
+        "--remove-workflow",
+        action="store_true",
+        help="remove only managed upstream skill links before selecting an older release",
     )
     args = parser.parse_args(argv)
+    args.home = args.home.resolve()
+    destinations = installation_contract.skill_destinations(args.home)
+    if args.remove_workflow:
+        for installed in destinations:
+            prune_workflow(args.home, installed, {})
+        return 0
 
-    claude_dir = args.home / ".claude"
-    claude_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        workflow = prepare_workflow(args.home)
+    except (OSError, subprocess.SubprocessError) as exc:
+        detail = getattr(exc, "stderr", None) or str(exc)
+        print(
+            f"error: could not prepare the pinned Superpowers checkout: {detail.strip()}",
+            file=sys.stderr,
+        )
+        return 1
+
+    py = platform_paths.interpreter(REPO)
+    if not args.skip_env:
+        if (rc := materialize_env()) != 0:
+            return rc
+        if not py.exists():
+            print(f"error: expected {py} after pixi install", file=sys.stderr)
+            return 1
 
     install_instructions(args.home)
+    sources = installation_contract.workflow_sources(workflow)
     problems = []
-    for installed in installation_contract.skill_destinations(args.home):
+    for installed in destinations:
         problems.extend(
             f"{installed}: {problem}" for problem in install_skills(installed)
+        )
+        problems.extend(
+            f"{installed}: {problem}"
+            for problem in install_workflow(args.home, installed, sources)
         )
         prune(installed)
     # The one stable path hooks and prose use to find this checkout, wherever
@@ -223,18 +334,6 @@ def main(argv=None) -> int:
 
     if args.skip_env:
         return 0
-
-    if (rc := materialize_env()) != 0:
-        return rc
-
-    py = platform_paths.interpreter(REPO)
-    if not py.exists():
-        print(
-            f"error: expected {py} after pixi install; aborting rather than",
-            file=sys.stderr,
-        )
-        print("       registering hooks that cannot start.", file=sys.stderr)
-        return 1
 
     # --settings is passed explicitly because each registrar defaults to the
     # real home, which would make --home write hooks outside the home named.

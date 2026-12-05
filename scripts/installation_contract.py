@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 
 GUIDANCE_NAME = "AGENTS.md"
@@ -83,3 +85,80 @@ def skill_destinations(home: Path) -> tuple[Path, Path]:
 def repo_link(home: Path) -> Path:
     """The stable locator for the checkout the installer ran from."""
     return home / ".agents" / "agent-config"
+
+
+# Pinned so every machine runs the same reviewed procedures. To bump, change
+# URL, REV and VERSION together; confirm the commit exists upstream with
+# `git ls-remote <url> <rev>` and that its package version matches.
+SUPERPOWERS_URL = "https://github.com/obra/superpowers.git"
+SUPERPOWERS_REV = "22f0b463e7a5e579904dd6211a520321035526f7"
+SUPERPOWERS_VERSION = "7.0.2"
+WORKFLOW_PREFIX = "agent-config-superpowers-"
+
+
+def workflow_pin(home: Path) -> Path:
+    return (
+        home / ".agents" / "agent-config-dependencies" / "superpowers" / SUPERPOWERS_REV
+    )
+
+
+def workflow_git(checkout: Path, *args: str, timeout: int) -> str:
+    return subprocess.run(
+        ["git", "-c", "core.fsmonitor=false", "-C", str(checkout), *args],
+        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        check=True,
+    ).stdout.strip()
+
+
+def workflow_sources(checkout: Path) -> dict[str, Path]:
+    return {
+        WORKFLOW_PREFIX + path.parent.name: path.parent
+        for path in sorted((checkout / "skills").glob("*/SKILL.md"))
+        if path.is_file()
+    }
+
+
+def workflow_pin_problem(checkout: Path) -> str | None:
+    """Check the exact revision and working files without contacting upstream."""
+    if not checkout.exists():
+        return "missing"
+    try:
+        if (checkout / ".git").is_dir():
+            revision = workflow_git(checkout, "rev-parse", "HEAD", timeout=5)
+            if revision != SUPERPOWERS_REV:
+                return f"has revision {revision}"
+            dirty = workflow_git(
+                checkout,
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--ignored",
+                timeout=5,
+            )
+            if not dirty and workflow_sources(checkout):
+                return None
+    except (OSError, subprocess.SubprocessError):
+        return "cannot verify checkout with Git"
+    return "has missing or modified files"
+
+
+def workflow_procedure(home: Path, name: str) -> Path:
+    """Resolve `superpowers:NAME` or `NAME` to the pinned SKILL.md.
+
+    Resolving by path, not by host registration, keeps the answer the same
+    whether or not Claude also has the upstream plugin installed.
+    """
+    short = name.removeprefix("superpowers:")
+    if not short or short in (".", "..") or any(c in short for c in "/\\:"):
+        raise LookupError(f"invalid procedure name {name!r}")
+    pin = workflow_pin(home)
+    if problem := workflow_pin_problem(pin):
+        raise LookupError(f"pinned checkout {pin} {problem}; run install.py to repair")
+    skill = pin / "skills" / short / "SKILL.md"
+    if not skill.is_file():
+        raise LookupError(f"no pinned procedure named {short!r} under {pin}")
+    return skill

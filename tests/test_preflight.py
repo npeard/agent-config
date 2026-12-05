@@ -7,7 +7,6 @@ in review, rather than to a restatement of the implementation.
 from __future__ import annotations
 
 import importlib.util
-import json
 import os
 import re
 import shutil
@@ -1029,47 +1028,81 @@ def write_expected_adapters(root: Path, home: Path) -> None:
         dest.write_text(expected, encoding="utf-8")
 
 
-class TestPlugins:
-    """The workflow names superpowers skills at every step, but the
-    installer cannot install a plugin, so nothing else notices it missing."""
+class TestWorkflow:
+    label = "pinned Superpowers workflow"
 
-    def _write_registry(self, home: Path, names: list[str]) -> None:
+    def test_missing_pin_requires_installer_even_with_plugins(self, tmp_path: Path):
+        root = make_installable_project(tmp_path)
+        home = tmp_path / "home"
         registry = home / ".claude" / "plugins" / "installed_plugins.json"
         registry.parent.mkdir(parents=True)
         registry.write_text(
-            json.dumps({"version": 2, "plugins": {n: [{}] for n in names}}),
+            '{"plugins":{"superpowers@claude-plugins-official":[{}],'
+            '"code-review@claude-plugins-official":[{}]}}',
             encoding="utf-8",
         )
-
-    def test_an_installed_superpowers_is_ok(self, tmp_path: Path):
-        root = make_installable_project(tmp_path)
-        home = tmp_path / "home"
-        self._write_registry(home, ["superpowers@claude-plugins-official"])
         report = preflight.Report()
-        preflight.check_plugins(report, root, home)
-        assert statuses(report, "Claude plugins") == [OK]
+        preflight.check_workflow(report, root, home)
+        assert statuses(report, self.label) == [WARN]
+        assert "missing" in details(report, self.label)
+        assert preflight._install_hint() in details(report, self.label)
 
-    def test_a_missing_superpowers_warns_with_the_install_command(self, tmp_path: Path):
-        root = make_installable_project(tmp_path)
-        home = tmp_path / "home"
-        self._write_registry(home, ["code-review@claude-plugins-official"])
-        report = preflight.Report()
-        preflight.check_plugins(report, root, home)
-        assert statuses(report, "Claude plugins") == [WARN]
-        assert "/plugin install superpowers@claude-plugins-official" in details(
-            report, "Claude plugins"
+    def test_usable_pin_requires_both_registrations(self, git_repo: Path, monkeypatch):
+        root = make_installable_project(git_repo)
+        home = root / "home"
+        contract = preflight.installation_contract
+        pin = contract.workflow_pin(home)
+        pin.mkdir(parents=True)
+        run_git(pin, "init", "-q")
+        source = pin / "skills" / "brainstorming"
+        source.mkdir(parents=True)
+        procedure = source / "SKILL.md"
+        procedure.write_text("pinned procedure", encoding="utf-8")
+        run_git(pin, "add", "skills")
+        run_git(
+            pin,
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "pin",
         )
+        revision = contract.workflow_git(pin, "rev-parse", "HEAD", timeout=5)
+        new_path = pin.with_name(revision)
+        pin.rename(new_path)
+        monkeypatch.setattr(contract, "SUPERPOWERS_REV", revision)
+        procedure = new_path / "skills" / "brainstorming" / "SKILL.md"
+        for installed in contract.skill_destinations(home):
+            installed.mkdir(parents=True)
+            dest = installed / "agent-config-superpowers-brainstorming"
+            platform_paths.link_dir(procedure.parent, dest)
 
-    def test_no_registry_at_all_warns(self, tmp_path: Path):
-        root = make_installable_project(tmp_path)
         report = preflight.Report()
-        preflight.check_plugins(report, root, tmp_path / "home")
-        assert statuses(report, "Claude plugins") == [WARN]
+        preflight.check_workflow(report, root, home)
+        assert statuses(report, self.label) == [OK]
+
+        # Files can go stale while the local revision and linked paths stay put.
+        procedure.write_text("modified procedure", encoding="utf-8")
+        report = preflight.Report()
+        preflight.check_workflow(report, root, home)
+        assert statuses(report, self.label) == [WARN]
+        assert "move" in details(report, self.label)
+        run_git(new_path, "checkout", "--", "skills")
+        if platform_paths.WINDOWS:
+            dest.rmdir()
+        else:
+            dest.unlink()
+        report = preflight.Report()
+        preflight.check_workflow(report, root, home)
+        assert statuses(report, self.label) == [WARN]
+        assert "1 missing or stale links" in details(report, self.label)
 
     def test_silent_outside_the_installer_repo(self, tmp_path: Path):
         report = preflight.Report()
-        preflight.check_plugins(report, tmp_path, tmp_path / "home")
-        assert statuses(report, "Claude plugins") == []
+        preflight.check_workflow(report, tmp_path, tmp_path / "home")
+        assert statuses(report, self.label) == []
 
 
 class TestInstructionAdapters:

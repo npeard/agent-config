@@ -185,6 +185,8 @@ Codex usage carries no prices, so it never estimates a cost.
   generated adapter formats and host destination tuples used by the
   installer and preflight. It is an import-only contract module, not a
   command.
+- `scripts/workflow_procedure.py` -- prints the pinned file for a named
+  workflow procedure, the same on Claude and Codex.
 - `hooks/` -- invoked by `~/.claude/settings.json`. Each hook declares
   its own event in a marker comment near the top
   (`# claude-hook: PostToolUse Write|Edit`) and the installer registers

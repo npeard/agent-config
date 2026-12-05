@@ -72,17 +72,19 @@ waste the most time and money.
 
 ## Install
 
-You need [Pixi](https://pixi.sh),
-[Claude Code](https://claude.com/claude-code) or Codex, and the
-superpowers plugin, which the workflow names at every step. In Claude
-Code:
+You need [Pixi](https://pixi.sh), [Git](https://git-scm.com), and
+[Claude Code](https://claude.com/claude-code) or Codex. The installer
+fetches the workflow procedures from obra/superpowers at one pinned
+commit (`SUPERPOWERS_REV` in `scripts/installation_contract.py`) into
+`~/.agents/agent-config-dependencies/`, verifies it, and links each
+skill as `agent-config-superpowers-<name>` for both hosts. No
+marketplace plugin is needed; an installed Claude plugin is left alone.
+Resolve a procedure name to its pinned file with
+`scripts/workflow_procedure.py superpowers:<name>`.
 
-```
-/plugin install superpowers@claude-plugins-official
-```
-
-The `code-review` plugin from the same marketplace is recommended for
-the review step.
+Local review needs no plugin: Claude Code's bundled `/code-review`, or
+on Codex `review-gate-record review`, which runs `codex review` at the
+reviewer role's tier.
 
 Then clone the repo and run the installer. macOS and Linux:
 
@@ -99,8 +101,9 @@ agent-config\install.ps1
 ```
 
 To update, `git pull` and run the installer again. `pixi run preflight`
-reports anything the installer left stale, including a missing
-superpowers plugin, which the installer cannot add itself.
+reports a missing or stale pinned workflow checkout and names the
+repair. A repeat install reuses a verified checkout, so it works
+offline.
 
 On a new machine, also:
 
