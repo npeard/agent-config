@@ -16,10 +16,14 @@ and cannot attest completion or which diff was reviewed.
 A typed prompt after complete records closes the Claude cycle; Codex has no
 prompt hook, so its Stop closes it under --handoff-on-stop. A gap blocks once
 per session and cycle, never under stop_hook_active, so a user who pauses is
-not trapped. The block reason is built from fixed names, never repo text.
-A gate that cannot evaluate (recorder fails to load, git stalls, the tree
-holds content it cannot hash) says so and blocks once per cycle instead of
-passing silently.
+not trapped. A gate that cannot evaluate (recorder fails to load on a
+feature branch, git stalls or fails, the tree holds content it cannot hash)
+says so and blocks once per cycle instead of passing silently.
+
+Trust boundary: git output (branch names, paths, file content) is read only
+to compare states and is never emitted. Every block reason and stderr line is
+built from fixed names, fixed `why` strings and an exception type name, so
+repo text cannot reach the agent's context through this hook.
 """
 
 import importlib.util
@@ -136,6 +140,40 @@ def not_evaluated(data, event, why, key):
         )
 
 
+def on_feature_branch(cwd):
+    """Plain git, for when the recorder cannot load: a load failure blocks only
+    where the gate would apply, on a non-default branch of a repo. A stall
+    counts as yes, since the gate cannot rule itself out."""
+
+    def ask(*args):
+        try:
+            result = subprocess.run(
+                ["git", *args],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=PROBE_TIMEOUT,
+                check=False,
+            )
+        except OSError:
+            return None
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    try:
+        branch = ask("symbolic-ref", "--short", "HEAD")
+        if not branch:
+            return False
+        origin = ask("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    except subprocess.TimeoutExpired:
+        return True
+    defaults = {origin.removeprefix("origin/")} if origin else {"main", "master"}
+    return branch not in defaults
+
+
+# Two probe calls stay well inside the hosts' 10 s hook timeout.
+PROBE_TIMEOUT = 3
+
+
 def evaluate(data, event, cwd, recorder, seen):
     # Two cheap git calls first: most prompts follow no review, and the
     # snapshot hashes the whole worktree.
@@ -148,7 +186,7 @@ def evaluate(data, event, cwd, recorder, seen):
     seen.append(cycle(branch, events))
     if event == "UserPromptSubmit" and not recorder.since_handoff(events):
         return
-    state = recorder.snapshot(cwd)
+    state = recorder.snapshot(cwd, deadline)
     if not state or state.branch == state.default:
         return
     required = recorder.required_kinds(state.changed)
@@ -179,7 +217,9 @@ def main():
     try:
         recorder = load_script("review_gate_record")
     except Exception as err:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
-        not_evaluated(data, event, f"recorder failed to load: {type(err).__name__}", "")
+        if on_feature_branch(cwd):
+            why = f"recorder failed to load: {type(err).__name__}"
+            not_evaluated(data, event, why, "")
         return
     seen = []  # the cycle, once git has named the branch
     try:
@@ -187,8 +227,11 @@ def main():
     except subprocess.TimeoutExpired:
         not_evaluated(data, event, "could not read git state in time", "".join(seen))
     except recorder.Unreviewable:
-        # A fixed reason: the error names a repo path.
+        # Fixed reasons: the errors name repo paths.
         why = "the worktree holds an untracked nested repository"
+        not_evaluated(data, event, why, "".join(seen))
+    except recorder.SnapshotError:
+        why = "git could not read the worktree state"
         not_evaluated(data, event, why, "".join(seen))
     except (
         ValueError,
