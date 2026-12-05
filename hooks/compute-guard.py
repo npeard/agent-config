@@ -301,6 +301,7 @@ GATE = (
 PILOT = "COMPUTE_PILOT=1"
 REVIEW_DIR = "compute-reviews"
 AUTHORS = ".authors"
+MAIN = "main"
 REVIEW_LINES = (r"sha: (\S+)", r"pilot_wall_s: [\d.]+", r"projected_wall_s: [\d.]+")
 
 
@@ -357,6 +358,7 @@ def review_complete(path, head):
 
 def git_ids(cwd):
     """(git dir, HEAD sha) of cwd, or None outside a repo."""
+    # Own subprocess call: this hook is not wired to scripts/gitutil (review-gate loads it by path).
     import subprocess
 
     try:
@@ -417,29 +419,36 @@ def gate_recorded(cwd, agent):
         return False
     return review_complete(review, head) and authored_by(review) not in (
         None,
-        "main",
+        MAIN,
         agent,
     )
+
+
+def review_dir_entry(path):
+    """(in the review dir, is its author log), compared casefolded as the
+    filesystem may be."""
+    in_dir = path.parent.name.casefold() == REVIEW_DIR
+    return in_dir, path.name.casefold() == AUTHORS
 
 
 def record_author(path, agent, cwd):
     """Append the author and content hash of the review file at `path`, just
     written."""
     target = Path(cwd, path).resolve()
-    if target.parent.name.casefold() != REVIEW_DIR or target.name.casefold() == AUTHORS:
+    in_dir, is_log = review_dir_entry(target)
+    if not in_dir or is_log:
         return
     # The file's own repo, not the hook's cwd: a subagent may run elsewhere.
     ids = git_ids(target.parent)
     if ids and same_file(target.parent, ids[0] / REVIEW_DIR):
-        entry = f"{target}\t{agent or 'main'}\t{hashlib.sha256(target.read_bytes()).hexdigest()}\n"
+        entry = f"{target}\t{agent or MAIN}\t{hashlib.sha256(target.read_bytes()).hexdigest()}\n"
         with (target.parent / AUTHORS).open("a", encoding="utf-8") as log:
             log.write(entry)
 
 
 def pre(command, cwd, background, agent):
-    in_subagent = bool(agent)
     if detached_launches(command, background) and not gate_recorded(cwd, agent):
-        if in_subagent:
+        if agent:
             hook_lib.deny(GATE + " Report back to the orchestrator.")
         else:
             hook_lib.ask(GATE + " Approve only if the gate was passed.")
@@ -458,7 +467,7 @@ def pre(command, cwd, background, agent):
         report = load_report()
         if not report:
             return
-        if in_subagent:
+        if agent:
             # notify.py silences subagent permission prompts, so an ask there
             # would block with nobody told; deny and hand the decision back.
             hook_lib.deny(
@@ -501,9 +510,7 @@ def main():
             path = data["tool_input"]["file_path"]
             if data["hook_event_name"] == "PostToolUse":
                 record_author(path, data.get("agent_id"), cwd)
-            elif (p := Path(cwd, path).resolve()).name.casefold() == AUTHORS and (
-                p.parent.name.casefold() == REVIEW_DIR
-            ):
+            elif all(review_dir_entry(Path(cwd, path).resolve())):
                 hook_lib.deny(
                     "The review author log is written by this hook only; "
                     "write the review file itself."

@@ -209,6 +209,14 @@ def prompt_submit(data, cwd):
     Only a typed prompt counts: a task notification or injected reminder also
     arrives as a prompt but is no reply to a hand-off.
     """
+    # Cheap exit first: most prompts follow no review, and the changed-files
+    # diff and fingerprint below cost several git calls each.
+    git_dir = git(cwd, "rev-parse", "--absolute-git-dir", timeout=GIT_SECONDS)
+    branch = git(cwd, "symbolic-ref", "--short", "HEAD", timeout=GIT_SECONDS)
+    if not (git_dir and branch):
+        return
+    if not since_handoff(branch_events(Path(git_dir), branch)):
+        return
     state = branch_state(cwd)
     if not state:
         return

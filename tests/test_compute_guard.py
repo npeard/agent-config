@@ -573,9 +573,24 @@ def test_a_completed_write_logs_its_author_keyed_by_path(repo, monkeypatch, caps
     ]
 
 
-def test_a_write_before_it_completes_logs_nothing(repo, monkeypatch, capsys):
-    assert write_review(repo, monkeypatch, capsys, "PreToolUse", "sub1") == ""
-    assert not (repo / ".git" / "compute-reviews").exists()
+@pytest.mark.parametrize(
+    ("event", "relpath", "precreate"),
+    [
+        ("PreToolUse", ".git/compute-reviews/r.md", False),
+        ("PostToolUse", "notes.md", False),
+        ("PostToolUse", "compute-reviews/r.md", True),  # outside the git dir
+    ],
+)
+def test_writes_that_are_not_completed_reviews_log_nothing(
+    event, relpath, precreate, repo, monkeypatch, capsys
+):
+    target = repo / relpath
+    if precreate:
+        target.parent.mkdir()
+        target.write_text("x")
+    assert post_write(repo, target, monkeypatch, capsys, event) == ""
+    assert not list(repo.rglob(".authors"))
+    assert precreate or not (repo / ".git" / "compute-reviews").exists()
 
 
 def test_a_non_markdown_review_is_recorded_too(repo, monkeypatch, capsys):
@@ -585,15 +600,6 @@ def test_a_non_markdown_review_is_recorded_too(repo, monkeypatch, capsys):
     assert authors(repo)[0].endswith(
         digest(repo / ".git" / "compute-reviews" / "r.txt")
     )
-
-
-def test_a_review_dir_outside_the_git_dir_logs_nothing(repo, monkeypatch, capsys):
-    (repo / "compute-reviews").mkdir()
-    (repo / "compute-reviews" / "r.md").write_text("x")
-    assert (
-        post_write(repo, repo / "compute-reviews" / "r.md", monkeypatch, capsys) == ""
-    )
-    assert not (repo / "compute-reviews" / ".authors").exists()
 
 
 @pytest.mark.parametrize("elsewhere", ["non-repo", "other-repo"])
@@ -629,12 +635,27 @@ def test_the_name_checks_ignore_case(repo, monkeypatch, capsys):
     assert json.loads(text)["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
-@pytest.mark.parametrize("agent_id", [None, "sub1"])
-def test_writing_the_author_log_is_denied(agent_id, repo, monkeypatch, capsys):
-    text = write_review(
-        repo, monkeypatch, capsys, "PreToolUse", agent_id, name=".authors"
-    )
-    assert json.loads(text)["hookSpecificOutput"]["permissionDecision"] == "deny"
+@pytest.mark.parametrize(
+    ("file_path", "agent_id"),
+    [(None, None), (None, "sub1"), (".authors", None)],
+    ids=["absolute", "absolute-subagent", "relative-from-review-dir"],
+)
+def test_writing_the_author_log_is_denied(
+    file_path, agent_id, repo, monkeypatch, capsys
+):
+    reviews = repo / ".git" / "compute-reviews"
+    reviews.mkdir()
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": file_path or str(reviews / ".authors")},
+        "cwd": str(reviews if file_path else repo),
+        **({"agent_id": agent_id} if agent_id else {}),
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    compute_guard.main()
+    out_text = capsys.readouterr().out
+    assert json.loads(out_text)["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 def post_write(repo, path, monkeypatch, capsys, event="PostToolUse"):
@@ -654,19 +675,6 @@ def test_a_root_authors_file_is_not_denied(repo, monkeypatch, capsys):
     assert capsys.readouterr().out == ""
 
 
-def test_a_relative_authors_path_in_the_review_dir_is_denied(repo, monkeypatch, capsys):
-    payload = {
-        "hook_event_name": "PreToolUse",
-        "tool_name": "Write",
-        "tool_input": {"file_path": ".authors"},
-        "cwd": str(repo / ".git" / "compute-reviews"),
-    }
-    (repo / ".git" / "compute-reviews").mkdir()
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    compute_guard.main()
-    assert "deny" in capsys.readouterr().out
-
-
 def test_a_shell_edit_after_the_subagent_write_voids_authorship(
     repo, monkeypatch, capsys
 ):
@@ -674,18 +682,6 @@ def test_a_shell_edit_after_the_subagent_write_voids_authorship(
     review = next((repo / ".git" / "compute-reviews").glob("*.md"))
     review.write_text(review.read_text().replace("42.5", "1.0"))  # sed -i
     assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
-
-
-def test_a_write_elsewhere_logs_no_author(repo, monkeypatch, capsys):
-    payload = {
-        "hook_event_name": "PostToolUse",
-        "tool_name": "Write",
-        "tool_input": {"file_path": str(repo / "notes.md")},
-        "cwd": str(repo),
-    }
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    compute_guard.main()
-    assert not (repo / ".git" / "compute-reviews").exists()
 
 
 def test_a_review_authored_by_a_subagent_passes_the_main_launch(
