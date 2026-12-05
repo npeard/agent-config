@@ -18,7 +18,7 @@ from gitutil import git
 
 KINDS = ("code-review", "simplify", "narrative-review", "results-review", "handoff")
 LOG_NAME = "review-gate.log"
-# A hook runs on every Stop, so a hung git must not stall it.
+# A hook runs on every Stop and UserPromptSubmit, so a hung git must not stall it.
 GIT_SECONDS = 5
 # Review scaffolding, never part of what a review judges.
 SCRATCH = ":(top,exclude)docs/superpowers/"

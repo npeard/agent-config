@@ -23,6 +23,10 @@ Codex has no Skill tool, so there records come from `review-gate-record <kind>`.
 A hand-off is marked by the user's next typed message (UserPromptSubmit), not
 by Stop: a mid-task progress turn also stops, and logging a hand-off there
 consumed the reviews before the real hand-off, which then blocked again.
+Codex has no UserPromptSubmit, so its Stop hook is registered with
+`--handoff-on-stop`, under which Stop logs the hand-off as the typed message
+does elsewhere; a progress turn there then consumes the reviews, the cost of
+having no better signal.
 
 Stop (main session only): when the branch is ahead of the default branch and
 records are missing, block once per (session, branch, review cycle) and never when
@@ -63,10 +67,9 @@ def load_script(name):
 
 def load_recorder():
     """Bind git/append/record from the recorder script."""
-    global gitutil, friction, git, append, record, fingerprint, GIT_SECONDS, SCRATCH
+    global gitutil, git, append, record, fingerprint, GIT_SECONDS, SCRATCH
     gitutil = load_script("gitutil")
     recorder = load_script("review_gate_record")
-    friction = load_script("friction")  # the one definition of typed text
     git, append, record = gitutil.git, recorder.append, recorder.record
     fingerprint, GIT_SECONDS, SCRATCH = (
         recorder.fingerprint,
@@ -164,7 +167,7 @@ def missing(changed, events):
     return gaps
 
 
-def stop(data, cwd):
+def stop(data, cwd, handoff_on_stop):
     state = branch_state(cwd)
     if not state:
         return
@@ -172,6 +175,8 @@ def stop(data, cwd):
     events = branch_events(git_dir, branch)
     gaps = missing(changed, events)
     if not gaps:
+        if handoff_on_stop and required_kinds(changed):
+            append(git_dir, branch, "handoff", f"{head}:{fingerprint(cwd)}")
         return
     if data.get("stop_hook_active"):
         return
@@ -204,8 +209,6 @@ def prompt_submit(data, cwd):
     Only a typed prompt counts: a task notification or injected reminder also
     arrives as a prompt but is no reply to a hand-off.
     """
-    if not friction.human_text({"content": data["prompt"]}):
-        return
     state = branch_state(cwd)
     if not state:
         return
@@ -216,10 +219,12 @@ def prompt_submit(data, cwd):
     # without bound.
     if not required_kinds(changed) or missing(changed, events):
         return
-    mark = f"{head}:{fingerprint(cwd)}"
-    handoffs = [sha for kind, sha in events if kind == "handoff"]
-    if not handoffs or handoffs[-1] != mark:
-        append(git_dir, branch, "handoff", mark)
+    # Loaded last: friction is a large script and most prompts end above.
+    friction = load_script("friction")  # the one definition of typed text
+    if friction.human_text({"content": data["prompt"]}):
+        # No same-mark dedup: the hand-off empties missing(), so a repeat only
+        # follows reviews rerun since, which must close their own cycle.
+        append(git_dir, branch, "handoff", f"{head}:{fingerprint(cwd)}")
 
 
 def high_effort(args):
@@ -257,7 +262,7 @@ def main():
         if event == "PostToolUse":
             record(cwd, kind)
         elif event == "Stop":
-            stop(data, cwd)
+            stop(data, cwd, "--handoff-on-stop" in sys.argv[1:])
         else:
             prompt_submit(data, cwd)
     except (ValueError, KeyError, TypeError, AttributeError, OSError):

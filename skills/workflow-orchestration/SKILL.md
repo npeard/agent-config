@@ -229,9 +229,9 @@ branch until `code-review` and `simplify` are logged -- and, when a
 too -- since the last hand-off (once per review cycle). A cycle ends
 when the user next types a message after the reviews are complete, not
 at a Stop, so progress turns do not consume them. On Codex, which has no
-Skill tool or registered prompt hook, run `review-gate-record <kind>`
-after each review and `review-gate-record handoff` after the user
-replies. Bounded work runs this step too.
+Skill tool, run `review-gate-record <kind>` after each review; its Stop
+hook logs the hand-off itself (it has no prompt hook), so no manual
+`handoff` record is needed. Bounded work runs this step too.
 
 1. `code-review` at high effort -- correctness bugs. Do not act on the
    output yet.

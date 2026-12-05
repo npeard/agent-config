@@ -36,6 +36,7 @@ class HookSpec:
     event: str
     matcher: str | None
     timeout: int = 10
+    args: tuple[str, ...] = ()
 
 
 CODEX_HOOKS = (
@@ -48,7 +49,8 @@ CODEX_HOOKS = (
     HookSpec("promotion-check.py", "PostToolUse", "apply_patch|Bash"),
     HookSpec("prose-feedback.py", "PostToolUse", "apply_patch|Bash"),
     HookSpec("notify.py", "Stop", None),
-    HookSpec("review-gate.py", "Stop", None),
+    # No UserPromptSubmit in Codex, so Stop marks the hand-off.
+    HookSpec("review-gate.py", "Stop", None, args=("--handoff-on-stop",)),
 )
 _DECLARED_REPO = REPO
 
@@ -60,7 +62,9 @@ def declared_hooks(repo: Path) -> tuple[HookSpec, ...]:
     return CODEX_HOOKS
 
 
-def command_for(repo: Path, filename: str) -> tuple[str, str]:
+def command_for(
+    repo: Path, filename: str, args: tuple[str, ...] = ()
+) -> tuple[str, str]:
     """Return quoted, absolute Unix and Windows command values for a hook.
 
     Both layouts are asked for by name rather than taken from
@@ -73,7 +77,8 @@ def command_for(repo: Path, filename: str) -> tuple[str, str]:
     script = (repo / "hooks" / filename).resolve()
     unix = platform_paths.posix_interpreter(repo)
     windows = platform_paths.windows_interpreter(repo)
-    return f'"{unix}" "{script}"', f'"{windows}" "{script}"'
+    tail = "".join(f" {arg}" for arg in args)
+    return f'"{unix}" "{script}"{tail}', f'"{windows}" "{script}"{tail}'
 
 
 def _paths_in(command: object) -> list[Path]:
@@ -97,7 +102,7 @@ def _owned(handler: object, repo: Path) -> bool:
 
 
 def _handler(repo: Path, spec: HookSpec) -> dict[str, object]:
-    command, command_windows = command_for(repo, spec.filename)
+    command, command_windows = command_for(repo, spec.filename, spec.args)
     return {
         "type": "command",
         "command": command,

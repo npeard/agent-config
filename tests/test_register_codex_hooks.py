@@ -222,3 +222,17 @@ def test_main_moves_legacy_top_level_events_under_hooks(
         registrar.main(["--check", "--settings", str(settings), "--repo", str(repo)])
         == 0
     )
+
+
+def test_codex_review_gate_stop_hook_carries_the_handoff_flag(registrar, repo: Path):
+    """Codex has no UserPromptSubmit, so Stop must mark the hand-off."""
+    config: dict[str, object] = {}
+    specs = [
+        h for h in registrar.declared_hooks(repo) if h.filename == "review-gate.py"
+    ]
+
+    registrar.apply(config, specs)
+
+    handler = config["Stop"][0]["hooks"][0]
+    assert handler["command"].endswith('review-gate.py" --handoff-on-stop')
+    assert handler["commandWindows"].endswith('review-gate.py" --handoff-on-stop')

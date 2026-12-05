@@ -51,10 +51,10 @@ def log_lines(repo):
     return (repo / ".git" / "review-gate.log").read_text().splitlines()
 
 
-def hook(payload, repo, monkeypatch, capsys) -> dict | None:
+def hook(payload, repo, monkeypatch, capsys, flags=()) -> dict | None:
     payload = {"cwd": str(repo), "session_id": "s", **payload}
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    monkeypatch.setattr(sys, "argv", ["review-gate.py"])
+    monkeypatch.setattr(sys, "argv", ["review-gate.py", *flags])
     gate.main()
     text = capsys.readouterr().out.strip()
     return json.loads(text) if text else None
@@ -466,3 +466,52 @@ def test_recorder_handoff_matches_the_form_the_gate_compares(repo, prompt, capsy
     capsys.readouterr()
     before = log_text(repo)
     assert prompt() == before  # same state: the hook adds nothing
+
+
+def test_rerun_reviews_then_new_commit_blocks(repo, stop, prompt):
+    commit(repo, "a.py")
+    review(repo)
+    prompt()
+    review(repo)  # rerun at the same state, the cycle must still close
+    prompt()
+    commit(repo, "b.py")
+    assert stop()["decision"] == "block"
+
+
+def test_stop_logs_a_handoff_only_under_the_codex_flag(repo, monkeypatch, capsys):
+    commit(repo, "a.py")
+    review(repo)
+    stop_event = {"hook_event_name": "Stop"}
+    assert hook(stop_event, repo, monkeypatch, capsys) is None
+    assert "handoff" not in log_text(repo)
+    assert hook(stop_event, repo, monkeypatch, capsys, ["--handoff-on-stop"]) is None
+    assert log_text(repo).splitlines()[-1].split("\t")[1] == "handoff"
+    commit(repo, "b.py")  # the next cycle then blocks as after a typed hand-off
+    stop_event = {**stop_event, "session_id": uuid.uuid4().hex}
+    assert hook(stop_event, repo, monkeypatch, capsys)["decision"] == "block"
+
+
+def test_flagged_stop_with_reviews_missing_blocks_and_logs_no_handoff(
+    repo, monkeypatch, capsys
+):
+    commit(repo, "a.py")
+    reply = hook(
+        {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex},
+        repo,
+        monkeypatch,
+        capsys,
+        ["--handoff-on-stop"],
+    )
+    assert reply["decision"] == "block"
+    assert "handoff" not in log_text(repo)
+
+
+def test_prompt_on_default_branch_never_loads_the_friction_script(
+    repo, prompt, monkeypatch
+):
+    loaded = []
+    real = gate.load_script
+    monkeypatch.setattr(gate, "load_script", lambda n: loaded.append(n) or real(n))
+    run_git(repo, "checkout", "-q", "main")
+    prompt()
+    assert "friction" not in loaded
