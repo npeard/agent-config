@@ -88,3 +88,17 @@ def test_shell_commands_split_on_separators_and_keep_an_empty_argument():
 )
 def test_shell_commands_handle_compound_punctuation_and_literals(command, expected):
     assert hook_lib.shell_commands(command) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("cp a CLAUDE.md 2>/dev/null", ["CLAUDE.md", "/dev/null"]),
+        ("cp a CLAUDE.md 2>&1", ["CLAUDE.md"]),
+        ("mv x y < /dev/null", ["y"]),
+        ("cp a CLAUDE.md >&2", ["CLAUDE.md"]),
+        ("cp a b > log", ["log", "b"]),
+    ],
+)
+def test_destinations_ignore_fd_numbers_and_input_redirects(command, expected):
+    assert sorted(hook_lib.destinations(hook_lib.tokenize(command))) == sorted(expected)

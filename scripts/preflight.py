@@ -97,8 +97,9 @@ def _load_sibling(name: str):
 
 
 platform_paths = _load_sibling("platform_paths")
-installation_contract = _load_sibling("installation_contract")
 gitutil = _load_sibling("gitutil")
+# The contract runs its git through gitutil, so it is usable only beside it.
+installation_contract = _load_sibling("installation_contract") if gitutil else None
 # Both load platform_paths themselves, so they are only usable beside it.
 dep_updates = _load_sibling("dep_updates") if platform_paths else None
 vscode_extensions = _load_sibling("vscode_extensions") if platform_paths else None
@@ -1132,7 +1133,7 @@ def check_workflow(report: Report, root: Path, home: Path) -> None:
     repair = f"run {_install_hint()} from {root}"
     pin = contract.workflow_pin(home)
     if problem := contract.workflow_pin_problem(pin):
-        if problem != "missing" or platform_paths.is_link(pin):
+        if platform_paths.is_link(pin) or (pin.exists() and not pin.is_dir()):
             repair = f"move {pin} aside, then {repair}"
         report.add(WARN, label, f"{pin} {problem} ({repair})")
         return

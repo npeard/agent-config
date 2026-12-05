@@ -2,9 +2,26 @@
 
 from __future__ import annotations
 
-import os
+import importlib.util
 import subprocess
+import sys
 from pathlib import Path
+
+
+def _load_gitutil():
+    """The sibling by path: install.py loads this file by path too, so the
+    scripts directory is not on sys.path there."""
+    if "gitutil" not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            "gitutil", Path(__file__).resolve().parent / "gitutil.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["gitutil"] = module
+        spec.loader.exec_module(module)
+    return sys.modules["gitutil"]
+
+
+gitutil = _load_gitutil()
 
 GUIDANCE_NAME = "AGENTS.md"
 CODEX_HEADER = "<!-- Generated from {source}; rerun this repository's installer to refresh. -->\n\n"
@@ -102,18 +119,6 @@ def workflow_pin(home: Path) -> Path:
     )
 
 
-def workflow_git(checkout: Path, *args: str, timeout: int) -> str:
-    return subprocess.run(
-        ["git", "-c", "core.fsmonitor=false", "-C", str(checkout), *args],
-        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-        check=True,
-    ).stdout.strip()
-
-
 def workflow_sources(checkout: Path) -> dict[str, Path]:
     return {
         WORKFLOW_PREFIX + path.parent.name: path.parent
@@ -123,20 +128,21 @@ def workflow_sources(checkout: Path) -> dict[str, Path]:
 
 
 def workflow_pin_problem(checkout: Path) -> str | None:
-    """Check the exact revision and working files without contacting upstream."""
+    """Check the exact revision and tracked files without contacting upstream."""
     if not checkout.exists():
         return "missing"
     try:
         if (checkout / ".git").is_dir():
-            revision = workflow_git(checkout, "rev-parse", "HEAD", timeout=5)
+            revision = gitutil.run(checkout, "rev-parse", "HEAD", timeout=5)
             if revision != SUPERPOWERS_REV:
                 return f"has revision {revision}"
-            dirty = workflow_git(
+            # Tracked content only: a pinned skill's own script may write a
+            # cache or log beside it, which must not condemn the pin forever.
+            dirty = gitutil.run(
                 checkout,
                 "status",
                 "--porcelain",
-                "--untracked-files=all",
-                "--ignored",
+                "--untracked-files=no",
                 timeout=5,
             )
             if not dirty and workflow_sources(checkout):

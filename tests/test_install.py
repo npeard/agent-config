@@ -90,10 +90,46 @@ class TestWorkflowPin:
         )
         assert run(home) == 0
 
+    def test_files_a_pinned_script_writes_do_not_dirty_the_pin(self, tmp_path):
+        contract = install.installation_contract
+        assert run(tmp_path) == 0
+        pin = contract.workflow_pin(tmp_path)
+        (pin / "skills" / "brainstorming" / "__pycache__").mkdir()
+        (pin / "skills" / "brainstorming" / "__pycache__" / "x.pyc").write_bytes(b"0")
+        (pin / "node_modules").mkdir()
+        (pin / "run.log").write_text("x", encoding="utf-8")
+        assert contract.workflow_pin_problem(pin) is None
+
+    def test_install_replaces_a_pin_whose_tracked_content_is_damaged(self, tmp_path):
+        contract = install.installation_contract
+        assert run(tmp_path) == 0
+        pin = contract.workflow_pin(tmp_path)
+        skill = pin / "skills" / "brainstorming" / "SKILL.md"
+        skill.write_text("edited\n", encoding="utf-8")
+        (pin / "skills" / "brainstorming" / "example.md").unlink()
+        assert contract.workflow_pin_problem(pin) is not None
+        assert run(tmp_path) == 0
+        assert contract.workflow_pin_problem(pin) is None
+        assert skill.read_text(encoding="utf-8") == "Read example.md.\n"
+        assert [p.name for p in pin.parent.iterdir()] == [pin.name]
+
+    def test_installer_command_loads_its_sibling_modules(self, tmp_path):
+        """install.py loads the contract by path, so the contract's own
+        sibling import must not rely on scripts/ being on sys.path."""
+        result = subprocess.run(
+            [sys.executable, str(REPO / "install.py"), "--home", str(tmp_path)]
+            + ["--remove-workflow"],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+
     def test_wrong_fetched_revision_is_never_published(self, tmp_path, monkeypatch):
         contract = install.installation_contract
         revision = contract.SUPERPOWERS_REV
-        real_git = contract.workflow_git
+        real_git = contract.gitutil.run
 
         def workflow_git(checkout, *args, timeout):
             if args[0] == "fetch":
@@ -101,7 +137,7 @@ class TestWorkflowPin:
             return real_git(checkout, *args, timeout=timeout)
 
         monkeypatch.setattr(contract, "SUPERPOWERS_REV", "a" * 40)
-        monkeypatch.setattr(contract, "workflow_git", workflow_git)
+        monkeypatch.setattr(contract.gitutil, "run", workflow_git)
         assert run(tmp_path) == 1
         assert not contract.workflow_pin(tmp_path).exists()
         assert not any(p.exists() for p in skill_destinations(tmp_path))
@@ -183,7 +219,10 @@ class TestWorkflowPin:
         for bad in ("../x", "a/b", "..", "superpowers:a:b"):
             with pytest.raises(LookupError, match="invalid"):
                 contract.workflow_procedure(tmp_path, bad)
-        (contract.workflow_pin(tmp_path) / "stray").write_text("x")
+        skill = (
+            contract.workflow_pin(tmp_path) / "skills" / "brainstorming" / "SKILL.md"
+        )
+        skill.write_text("edited\n", encoding="utf-8")
         with pytest.raises(LookupError, match="run install.py"):
             contract.workflow_procedure(tmp_path, "brainstorming")
 

@@ -24,6 +24,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # thresholds diffs against origin/<default>, which a depth-1
+          # checkout does not fetch.
+          fetch-depth: 0
       - uses: prefix-dev/setup-pixi@v0.10.2
         with:
           environments: default dev

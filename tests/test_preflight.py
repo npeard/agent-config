@@ -1069,7 +1069,7 @@ class TestWorkflow:
             "-qm",
             "pin",
         )
-        revision = contract.workflow_git(pin, "rev-parse", "HEAD", timeout=5)
+        revision = contract.gitutil.run(pin, "rev-parse", "HEAD", timeout=5)
         new_path = pin.with_name(revision)
         pin.rename(new_path)
         monkeypatch.setattr(contract, "SUPERPOWERS_REV", revision)
@@ -1088,7 +1088,8 @@ class TestWorkflow:
         report = preflight.Report()
         preflight.check_workflow(report, root, home)
         assert statuses(report, self.label) == [WARN]
-        assert "move" in details(report, self.label)
+        assert "move" not in details(report, self.label)
+        assert "run" in details(report, self.label)
         run_git(new_path, "checkout", "--", "skills")
         if platform_paths.WINDOWS:
             dest.rmdir()
@@ -1279,10 +1280,9 @@ class TestRunsAloneWithoutItsSiblings:
 
     def copy_with_contract(self, tmp_path: Path) -> Path:
         script = self.copy_alone(tmp_path)
-        shutil.copy(
-            REPO_ROOT / "scripts" / "installation_contract.py",
-            tmp_path / "installation_contract.py",
-        )
+        # The contract runs its git through gitutil.
+        for name in ("installation_contract", "gitutil"):
+            shutil.copy(REPO_ROOT / "scripts" / f"{name}.py", tmp_path / f"{name}.py")
         return script
 
     def load_script(self, script: Path):
@@ -1326,6 +1326,15 @@ class TestRunsAloneWithoutItsSiblings:
         )
         assert "skills linked" not in result.stdout
         assert "instructions" not in result.stdout
+
+    def test_a_contract_copied_without_gitutil_is_skipped(self, tmp_path: Path):
+        script = self.copy_alone(tmp_path)
+        shutil.copy(
+            REPO_ROOT / "scripts" / "installation_contract.py",
+            tmp_path / "installation_contract.py",
+        )
+        module = self.load_script(script)
+        assert module.installation_contract is None
 
     def test_instruction_checks_skip_without_platform_paths(self, tmp_path: Path):
         script = self.copy_with_contract(tmp_path)

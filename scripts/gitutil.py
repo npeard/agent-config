@@ -8,6 +8,7 @@ silently switch off a gate (the review gate) has it raise TimeoutExpired.
 
 from __future__ import annotations
 
+import os
 import subprocess
 
 # Local branch names tried when origin/HEAD is unset. A caller opts into more
@@ -16,28 +17,37 @@ import subprocess
 LOCAL_DEFAULTS = ("main", "master")
 
 
+def run(cwd, *args: str, timeout: float) -> str:
+    """Stripped stdout of a git command run in `cwd`; raises on any failure.
+
+    Read-only and non-interactive by construction: no optional index lock, no
+    fsmonitor daemon and no credential prompt, so asking a repo a question
+    neither writes to it nor hangs on it.
+    """
+    return subprocess.run(
+        ["git", "-c", "core.fsmonitor=false", *args],
+        cwd=cwd,
+        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+        capture_output=True,
+        # git emits UTF-8; the locale codepage (cp1252) cannot decode a
+        # branch name like that and leaves stdout None.
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+        timeout=timeout,
+    ).stdout.strip()
+
+
 def git(cwd, *args: str, timeout: float, strict: bool) -> str | None:
-    """Stripped stdout of a git command run in `cwd`, or None on any failure
-    (a timeout raises instead when `strict`)."""
+    """`run`, or None on any failure (a timeout raises instead when `strict`)."""
     try:
-        out = subprocess.run(
-            ["git", *args],
-            cwd=cwd,
-            capture_output=True,
-            # git emits UTF-8; the locale codepage (cp1252) cannot decode a
-            # branch name like that and leaves stdout None.
-            encoding="utf-8",
-            errors="replace",
-            check=True,
-            timeout=timeout,
-        )
+        return run(cwd, *args, timeout=timeout)
     except subprocess.TimeoutExpired:
         if strict:
             raise
         return None
     except (subprocess.SubprocessError, OSError):
         return None
-    return out.stdout.strip()
 
 
 def default_branch(
@@ -101,3 +111,29 @@ def branch_changed_files(
         strict=False,
     )
     return (names or "").splitlines()
+
+
+def default_ref(
+    cwd, local_names: tuple[str, ...], timeout: float, strict: bool
+) -> str | None:
+    """A ref that names the default branch's tip: the local branch if there is
+    one, else `origin/<name>`.
+
+    CI and fresh clones have only the remote-tracking ref, which
+    `default_branch` deliberately ignores (the review gate must not start gating
+    such repos), so a caller that needs something to diff against asks here.
+    """
+    name = default_branch(cwd, local_names, timeout, strict)
+    for candidate in (name,) if name else local_names:
+        for ref in (candidate, f"origin/{candidate}"):
+            if git(
+                cwd,
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                f"refs/{'heads' if ref == candidate else 'remotes'}/{ref}",
+                timeout=timeout,
+                strict=strict,
+            ):
+                return ref
+    return None

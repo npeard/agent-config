@@ -42,6 +42,10 @@ class Operator(str):
     def redirects(self) -> bool:
         return self in REDIRECTS
 
+    @property
+    def redirection(self) -> bool:
+        return self in REDIRECTS or self in NON_WRITING_REDIRECTS
+
 
 def tokenize(line: str) -> "list[str] | None":
     """Tokens for one shell line, or None if it cannot be read at all.
@@ -104,6 +108,9 @@ def shell_commands(text: str) -> "list[list[str]]":
 # `1>>`) tokenize as a separate "2"/"1" word followed by the operator, so they
 # need no entries of their own.
 REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>"})
+# Input and fd duplication name no file this command writes, and their operand
+# is not a command argument either.
+NON_WRITING_REDIRECTS = frozenset({"<", "<&", ">&"})
 # An opening heredoc: `<<EOF`, `<< "EOF"`, `<<-'EOF'`. `<<<` is a herestring
 # with no body and does not match, because `<` cannot start a delimiter.
 # The lookbehind is what stops `<<<` matching at its second angle bracket.
@@ -167,12 +174,27 @@ def destinations(tokens: list[str]) -> list[str]:
     """
     out, words, index = [], [], 0
     while index < len(tokens):
-        if isinstance(tokens[index], Operator) and tokens[index].redirects:
-            if index + 1 < len(tokens) and not isinstance(tokens[index + 1], Operator):
-                out.append(tokens[index + 1])
+        token = tokens[index]
+        following = tokens[index + 1] if index + 1 < len(tokens) else None
+        if (
+            not isinstance(token, Operator)
+            and token.isdigit()
+            and isinstance(following, Operator)
+            and following.redirection
+        ):
+            # The fd number of `2>file`, not an argument.
+            index += 1
+            continue
+        if isinstance(token, Operator) and token.redirection:
+            if (
+                token.redirects
+                and following is not None
+                and not isinstance(following, Operator)
+            ):
+                out.append(following)
             index += 2
             continue
-        words.append(tokens[index])
+        words.append(token)
         index += 1
     if not words:
         return out

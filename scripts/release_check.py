@@ -15,10 +15,11 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+import gitutil
 
 # The check-run names GitHub gives the jobs in .github/workflows/test.yml: a
 # matrix job is named after its matrix value. Renaming a job there without
@@ -30,6 +31,8 @@ REQUIRED_CHECKS = (
     "quality",
 )
 TAG = re.compile(r"v\d+\.\d+\.\d+")
+# A local ancestry check, so a slow answer is a hung one.
+GIT_SECONDS = 20
 
 
 def check_problems(runs: list[dict]) -> list[str]:
@@ -70,13 +73,18 @@ def main(argv=None) -> int:
     version = pyproject["project"]["version"]
     if not TAG.fullmatch(args.tag) or args.tag != f"v{version}":
         problems.append(f"tag {args.tag} does not match package version v{version}")
-    ancestry = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", args.sha, args.main],
-        cwd=args.repo,
-        capture_output=True,
-        check=False,
+    # merge-base --is-ancestor prints nothing and answers by exit status, so
+    # gitutil's None (any failure) is the "not an ancestor" case.
+    ancestry = gitutil.git(
+        args.repo,
+        "merge-base",
+        "--is-ancestor",
+        args.sha,
+        args.main,
+        timeout=GIT_SECONDS,
+        strict=False,
     )
-    if ancestry.returncode != 0:
+    if ancestry is None:
         problems.append(f"{args.sha} is not an ancestor of {args.main}")
     lines = args.check_runs.read_text(encoding="utf-8").splitlines()
     problems += check_problems([json.loads(line) for line in lines if line.strip()])

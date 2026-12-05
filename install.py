@@ -181,14 +181,19 @@ def prepare_workflow(home: Path) -> Path:
     problem = contract.workflow_pin_problem(checkout)
     if problem is None:
         return checkout
-    if checkout.exists() or platform_paths.is_link(checkout):
+    # The pin directory is named by its revision under the installer's own
+    # store, so damaged content in a real directory is ours to replace; only
+    # a link or a file there is somebody else's and is left alone.
+    if platform_paths.is_link(checkout) or (
+        checkout.exists() and not checkout.is_dir()
+    ):
         raise OSError(f"{checkout} {problem}. Move it aside and rerun the installer.")
 
     checkout.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=checkout.parent) as temp:
         candidate = Path(temp) / "checkout"
         candidate.mkdir()
-        git = contract.workflow_git
+        git = contract.gitutil.run
         git(candidate, "init", "--quiet", timeout=15)
         git(
             candidate,
@@ -205,6 +210,10 @@ def prepare_workflow(home: Path) -> Path:
             raise OSError(
                 f"Fetched checkout {problem}; expected {contract.SUPERPOWERS_REV}."
             )
+        if checkout.exists():
+            # Only after the replacement verified, so a failed fetch leaves the
+            # damaged pin where it was; the temp dir removes it on exit.
+            checkout.rename(Path(temp) / "damaged")
         try:
             candidate.rename(checkout)
         except OSError:
