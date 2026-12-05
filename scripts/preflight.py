@@ -1139,7 +1139,7 @@ def check_workflow(report: Report, root: Path, home: Path) -> None:
         return
     try:
         sources = contract.workflow_sources(pin)
-    except LookupError as exc:
+    except contract.WorkflowError as exc:
         report.add(WARN, label, f"{exc} ({repair})")
         return
     stale = [

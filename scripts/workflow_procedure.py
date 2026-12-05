@@ -21,7 +21,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         print(installation_contract.workflow_procedure(args.home, args.name))
-    except LookupError as exc:
+    except installation_contract.WorkflowError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0

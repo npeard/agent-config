@@ -256,6 +256,55 @@ class TestWorkflowPin:
         ]
         assert [k.read_text(encoding="utf-8") for k in kept] == ["mine\n"]
 
+    def test_losing_the_swap_to_a_verified_pin_names_the_backup(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        contract = install.installation_contract
+        assert run(tmp_path) == 0
+        pin = contract.workflow_pin(tmp_path)
+        (pin / "skills" / "brainstorming" / "SKILL.md").write_text("mine\n")
+        real_rename = Path.rename
+
+        def racing(self, target):
+            if self.name == "checkout":
+                # A concurrent install publishes the same verified pin first.
+                shutil.copytree(self, target, symlinks=True)
+                raise OSError("rename refused")
+            return real_rename(self, target)
+
+        monkeypatch.setattr(Path, "rename", racing)
+        capsys.readouterr()
+        assert run(tmp_path) == 0
+        (backup,) = [p for p in pin.parent.iterdir() if p != pin]
+        assert f"stays at {backup}" in capsys.readouterr().out
+
+    def test_a_failed_skill_listing_reports_gits_stderr(self, tmp_path, monkeypatch):
+        contract = install.installation_contract
+
+        def failing(checkout, *args, timeout):
+            raise subprocess.CalledProcessError(
+                128, ["git", *args], stderr="fatal: index file corrupt\n"
+            )
+
+        monkeypatch.setattr(contract.gitutil, "run", failing)
+        with pytest.raises(LookupError) as info:
+            contract.workflow_sources(tmp_path)
+        assert isinstance(info.value, contract.WorkflowError)
+        assert "index file corrupt" in str(info.value)
+
+    def test_an_unrelated_lookup_bug_is_not_reported_as_a_checkout_problem(
+        self, tmp_path, monkeypatch
+    ):
+        contract = install.installation_contract
+        assert run(tmp_path) == 0
+
+        def buggy(checkout):
+            raise KeyError("bug")
+
+        monkeypatch.setattr(contract, "workflow_sources", buggy)
+        with pytest.raises(KeyError):
+            run(tmp_path)
+
     def test_a_failed_gitutil_load_leaves_no_half_initialised_module(
         self, tmp_path, monkeypatch
     ):

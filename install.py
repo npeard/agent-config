@@ -235,6 +235,11 @@ def prepare_workflow(home: Path) -> Path:
                     with contextlib.suppress(OSError):
                         displaced.rename(checkout)
                 raise
+            if displaced is not None:
+                print(
+                    f"A concurrent install published the verified pin first; "
+                    f"the previous checkout stays at {displaced}"
+                )
     return checkout
 
 
@@ -320,7 +325,11 @@ def main(argv=None) -> int:
     try:
         workflow = prepare_workflow(args.home)
         sources = installation_contract.workflow_sources(workflow)
-    except (OSError, LookupError, subprocess.SubprocessError) as exc:
+    except (
+        OSError,
+        installation_contract.WorkflowError,
+        subprocess.SubprocessError,
+    ) as exc:
         detail = getattr(exc, "stderr", None) or str(exc)
         print(
             f"error: could not prepare the pinned Superpowers checkout: {detail.strip()}",

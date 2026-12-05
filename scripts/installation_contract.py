@@ -118,6 +118,12 @@ SUPERPOWERS_VERSION = "7.0.2"
 WORKFLOW_PREFIX = "agent-config-superpowers-"
 
 
+class WorkflowError(LookupError):
+    """The pinned checkout or a procedure in it cannot be resolved. Its own
+    class, so callers that report it as a checkout problem do not also
+    swallow an unrelated KeyError or IndexError."""
+
+
 def workflow_pin(home: Path) -> Path:
     return (
         home / ".agents" / "agent-config-dependencies" / "superpowers" / SUPERPOWERS_REV
@@ -135,7 +141,11 @@ def workflow_sources(checkout: Path) -> dict[str, Path]:
             checkout, "ls-files", "-z", "--", "skills/*/SKILL.md", timeout=5
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise LookupError(f"cannot list skills in {checkout}: {exc}") from exc
+        stderr = getattr(exc, "stderr", None)
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", "replace")
+        detail = f"{exc}: {stderr.strip()}" if stderr and stderr.strip() else exc
+        raise WorkflowError(f"cannot list skills in {checkout}: {detail}") from exc
     return {
         WORKFLOW_PREFIX + parts[1]: checkout / "skills" / parts[1]
         for name in sorted(listed.split("\0"))
@@ -167,7 +177,7 @@ def workflow_pin_problem(checkout: Path) -> str | None:
             )
             if not dirty and workflow_sources(checkout):
                 return None
-    except (OSError, LookupError, subprocess.SubprocessError):
+    except (OSError, WorkflowError, subprocess.SubprocessError):
         return CANNOT_VERIFY
     return MODIFIED
 
@@ -180,11 +190,13 @@ def workflow_procedure(home: Path, name: str) -> Path:
     """
     short = name.removeprefix("superpowers:")
     if not short or short in (".", "..") or any(c in short for c in "/\\:"):
-        raise LookupError(f"invalid procedure name {name!r}")
+        raise WorkflowError(f"invalid procedure name {name!r}")
     pin = workflow_pin(home)
     if problem := workflow_pin_problem(pin):
-        raise LookupError(f"pinned checkout {pin} {problem}; run install.py to repair")
+        raise WorkflowError(
+            f"pinned checkout {pin} {problem}; run install.py to repair"
+        )
     skill = pin / "skills" / short / "SKILL.md"
     if WORKFLOW_PREFIX + short not in workflow_sources(pin):
-        raise LookupError(f"no pinned procedure named {short!r} under {pin}")
+        raise WorkflowError(f"no pinned procedure named {short!r} under {pin}")
     return skill
