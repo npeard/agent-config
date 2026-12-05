@@ -590,8 +590,43 @@ def test_a_non_markdown_review_is_recorded_too(repo, monkeypatch, capsys):
 def test_a_review_dir_outside_the_git_dir_logs_nothing(repo, monkeypatch, capsys):
     (repo / "compute-reviews").mkdir()
     (repo / "compute-reviews" / "r.md").write_text("x")
-    assert post_write(repo, repo / "compute-reviews" / "r.md", monkeypatch) == ""
+    assert (
+        post_write(repo, repo / "compute-reviews" / "r.md", monkeypatch, capsys) == ""
+    )
     assert not (repo / "compute-reviews" / ".authors").exists()
+
+
+@pytest.mark.parametrize("elsewhere", ["non-repo", "other-repo"])
+def test_the_git_dir_comes_from_the_file_not_the_hook_cwd(
+    elsewhere, repo, tmp_path_factory, monkeypatch, capsys
+):
+    other = tmp_path_factory.mktemp("elsewhere")
+    if elsewhere == "other-repo":
+        subprocess.run(["git", "init", "-q"], cwd=other, check=True)
+    reviews = repo / ".git" / "compute-reviews"
+    reviews.mkdir()
+    (reviews / "r.md").write_text("x")
+    payload = {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": str(reviews / "r.md")},
+        "cwd": str(other),
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    compute_guard.main()
+    assert authors(repo)[0].endswith(digest(reviews / "r.md"))
+
+
+def test_the_name_checks_ignore_case(repo, monkeypatch, capsys):
+    (repo / ".git" / "COMPUTE-REVIEWS").mkdir(exist_ok=True)
+    text = post_write(
+        repo,
+        repo / ".git" / "COMPUTE-REVIEWS" / ".AUTHORS",
+        monkeypatch,
+        capsys,
+        "PreToolUse",
+    )
+    assert json.loads(text)["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 @pytest.mark.parametrize("agent_id", [None, "sub1"])
@@ -602,7 +637,7 @@ def test_writing_the_author_log_is_denied(agent_id, repo, monkeypatch, capsys):
     assert json.loads(text)["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
-def post_write(repo, path, monkeypatch, event="PostToolUse"):
+def post_write(repo, path, monkeypatch, capsys, event="PostToolUse"):
     payload = {
         "hook_event_name": event,
         "tool_name": "Write",
@@ -611,11 +646,11 @@ def post_write(repo, path, monkeypatch, event="PostToolUse"):
     }
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
     compute_guard.main()
-    return ""
+    return capsys.readouterr().out
 
 
 def test_a_root_authors_file_is_not_denied(repo, monkeypatch, capsys):
-    post_write(repo, repo / ".authors", monkeypatch, "PreToolUse")
+    post_write(repo, repo / ".authors", monkeypatch, capsys, "PreToolUse")
     assert capsys.readouterr().out == ""
 
 

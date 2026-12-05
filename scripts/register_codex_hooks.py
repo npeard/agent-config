@@ -35,22 +35,22 @@ class HookSpec:
     filename: str
     event: str
     matcher: str | None
+    args: tuple[str, ...]
     timeout: int = 10
-    args: tuple[str, ...] = ()
 
 
 CODEX_HOOKS = (
-    HookSpec("task-list.py", "SessionStart", None),
+    HookSpec("task-list.py", "SessionStart", None, ()),
     # Codex applies a SessionStart matcher to `source`, as Claude Code does, so
     # resume and compact do not re-inject what cannot change mid-session.
-    HookSpec("environment-drift.py", "SessionStart", "startup"),
-    HookSpec("prose-writing.py", "PreToolUse", "apply_patch|Bash"),
-    HookSpec("spawn-agent-model.py", "PreToolUse", ".*spawn_agent"),
-    HookSpec("promotion-check.py", "PostToolUse", "apply_patch|Bash"),
-    HookSpec("prose-feedback.py", "PostToolUse", "apply_patch|Bash"),
-    HookSpec("notify.py", "Stop", None),
+    HookSpec("environment-drift.py", "SessionStart", "startup", ()),
+    HookSpec("prose-writing.py", "PreToolUse", "apply_patch|Bash", ()),
+    HookSpec("spawn-agent-model.py", "PreToolUse", ".*spawn_agent", ()),
+    HookSpec("promotion-check.py", "PostToolUse", "apply_patch|Bash", ()),
+    HookSpec("prose-feedback.py", "PostToolUse", "apply_patch|Bash", ()),
+    HookSpec("notify.py", "Stop", None, ()),
     # No UserPromptSubmit in Codex, so Stop marks the hand-off.
-    HookSpec("review-gate.py", "Stop", None, args=("--handoff-on-stop",)),
+    HookSpec("review-gate.py", "Stop", None, ("--handoff-on-stop",)),
 )
 _DECLARED_REPO = REPO
 

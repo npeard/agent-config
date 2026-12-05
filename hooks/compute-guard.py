@@ -426,14 +426,14 @@ def record_author(path, agent, cwd):
     """Append the author and content hash of the review file at `path`, just
     written."""
     target = Path(cwd, path).resolve()
-    if target.parent.name != REVIEW_DIR or target.name == AUTHORS:
+    if target.parent.name.casefold() != REVIEW_DIR or target.name.casefold() == AUTHORS:
         return
-    ids = git_ids(cwd)
+    # The file's own repo, not the hook's cwd: a subagent may run elsewhere.
+    ids = git_ids(target.parent)
     if ids and same_file(target.parent, ids[0] / REVIEW_DIR):
+        entry = f"{target}\t{agent or 'main'}\t{hashlib.sha256(target.read_bytes()).hexdigest()}\n"
         with (target.parent / AUTHORS).open("a", encoding="utf-8") as log:
-            log.write(
-                f"{target}\t{agent or 'main'}\t{hashlib.sha256(target.read_bytes()).hexdigest()}\n"
-            )
+            log.write(entry)
 
 
 def pre(command, cwd, background, agent):
@@ -501,8 +501,8 @@ def main():
             path = data["tool_input"]["file_path"]
             if data["hook_event_name"] == "PostToolUse":
                 record_author(path, data.get("agent_id"), cwd)
-            elif (p := Path(cwd, path).resolve()).name == AUTHORS and (
-                p.parent.name == REVIEW_DIR
+            elif (p := Path(cwd, path).resolve()).name.casefold() == AUTHORS and (
+                p.parent.name.casefold() == REVIEW_DIR
             ):
                 hook_lib.deny(
                     "The review author log is written by this hook only; "

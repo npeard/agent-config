@@ -222,7 +222,11 @@ def prompt_submit(data, cwd):
     # Loaded last: friction is a large script and most prompts end above.
     try:
         friction = load_script("friction")  # the one definition of typed text
-    except Exception:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
+    except Exception as err:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
+        print(
+            f"review-gate: friction script failed to load ({err}); hand-off not logged",
+            file=sys.stderr,
+        )
         return
     if friction.human_text({"content": data["prompt"]}):
         # No same-mark dedup: the hand-off empties missing(), so a repeat only

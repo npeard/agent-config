@@ -517,7 +517,7 @@ def test_prompt_on_default_branch_never_loads_the_friction_script(
     assert "friction" not in loaded
 
 
-def test_unloadable_friction_script_exits_silently(repo, prompt, monkeypatch):
+def test_unloadable_friction_script_notes_it_on_stderr(repo, prompt, monkeypatch):
     commit(repo, "a.py")
     review(repo)
     real = gate.load_script
@@ -528,5 +528,7 @@ def test_unloadable_friction_script_exits_silently(repo, prompt, monkeypatch):
         return real(name)
 
     monkeypatch.setattr(gate, "load_script", load)
-    prompt()  # raises if the failure escapes
-    assert "handoff" not in log_text(repo)
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", err)
+    assert "handoff" not in prompt()  # raises if the failure escapes
+    assert "friction script failed to load" in err.getvalue()
