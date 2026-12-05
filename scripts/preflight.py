@@ -145,7 +145,7 @@ def git(*args: str) -> str | None:
     since this file must run alone and every check below is a git check.
     """
     if gitutil:
-        return gitutil.git(None, *args, timeout=GIT_SECONDS)
+        return gitutil.git(None, *args, timeout=GIT_SECONDS, strict=False)
     try:
         out = subprocess.run(
             ["git", *args],
@@ -174,7 +174,7 @@ def check_branch(report: Report) -> None:
     # "main" when no remote or local branch names the default: the report
     # then warns rather than going silent.
     target = (
-        gitutil.default_branch(None, gitutil.LOCAL_DEFAULTS, GIT_SECONDS)
+        gitutil.default_branch(None, gitutil.LOCAL_DEFAULTS, GIT_SECONDS, strict=False)
         if gitutil
         else None
     ) or "main"

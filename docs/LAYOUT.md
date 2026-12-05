@@ -124,6 +124,9 @@ Codex usage carries no prices, so it never estimates a cost.
 - `skills/standards-and-spec-review/CODING_STANDARDS.md` -- the single
   definition of the house coding rules. The canonical `AGENTS.md` names
   them as triggers and points here; nothing restates them.
+- `skills/simplify-changes/` -- the simplify step for both hosts: four
+  independent quality reviews of one diff, reconciled and applied. It
+  consumes the reviewed state that local review recorded.
 - `skills/compute-job-safety/` -- interruption and restart safety for
   long-running GPU, cluster, batch, and simulation jobs. It keeps
   process identity, cleanup, and output protection mechanisms in each
@@ -390,9 +393,10 @@ Codex usage carries no prices, so it never estimates a cost.
   machine, and notes a test run over 120 s (the docstring has the
   measured case).
 - `hooks/review-gate.py` -- blocks a main-session Stop on a branch ahead
-  of the default until the required reviews (code-review, simplify;
-  narrative and results reviews for `.typ`/`.tex`) are logged since the
-  last hand-off (the docstring has the measured case).
+  of the default until a local review, a simplification starting from
+  the reviewed state and a verification of its result (narrative and
+  results reviews for `.typ`/`.tex`) are logged since the last hand-off
+  for the current tree (the docstring has the measured case).
 - `hooks/notify.py` -- plays a sound and posts a desktop banner when the
   turn genuinely comes back to you: the work finished (`Stop`), a tool
   wants permission (`Notification`), or Claude is asking a question
@@ -477,10 +481,13 @@ Codex usage carries no prices, so it never estimates a cost.
 - `scripts/report_check.py` -- `report-check`, the scaffold's gate for
   the figure registry, the `#fig` calls and (with `--compile`) the Typst
   build; see its module docstring.
-- `scripts/review_gate_record.py` -- `review-gate-record`, which logs a
-  review or hand-off for the review-gate hook, from any project, where
-  the host (Codex) has no Skill tool to log it; the hook imports it so
-  the log has one writer.
+- `scripts/review_gate_record.py` -- `review-gate-record`, which logs
+  each review step against the tree state it covered, from any project
+  and either host, and runs Codex's local review at the tier in the
+  installed `$CODEX_HOME/agents/reviewer.toml` (generated from
+  `codex/agents/reviewer.toml`); the hook imports it so the log has one
+  writer. `code-review` and `simplify` records require `--from`, and the
+  command is on PATH only where a project pins agent-config.
 - `scripts/gitutil.py` -- `git`, `default_branch` and
   `branch_changed_files`, the shared git calls for preflight, thresholds
   and the review gate (preflight inlines `git` as a fallback so it still

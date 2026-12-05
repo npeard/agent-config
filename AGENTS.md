@@ -27,66 +27,31 @@ Weigh that cost against the value a line provides:
 ## General Workflow
 
 When orchestrating a task -- as opposed to executing one phase of a plan
-someone else owns -- invoke the `workflow-orchestration` skill; it
-carries the detail behind each step below, including how to brief a
-subagent and when to stop. A subagent running a single phase should not
-load it. `superpowers:brainstorming` classifies the task as spike,
-bounded, or architectural; ceremony scales with it, but step 6 never
-does.
-
-**Two deliverable kinds share this spine:** code, whose correctness a
-test asserts, and prose -- LaTeX, Markdown, a paper or chapter -- whose
-correctness a reader judges. `workflow-orchestration` carries the code
-spine, `writing-orchestration` the prose substitutions. Classification
+someone else owns -- invoke the `workflow-orchestration` skill before
+anything else; it carries the spine from preflight to integration, how
+to brief a subagent, and when to stop. A subagent running a single phase
+should not load it. Code, whose correctness a test asserts, follows that
+spine; prose -- LaTeX, Markdown, a paper or chapter -- whose correctness
+a reader judges, substitutes `writing-orchestration`. Classification
 picks the spine, not the toolbox: invoke a skill by the pattern you are
 fixing, not by file extension.
 
-0. **Preflight.** `pixi run preflight` (or the project equivalent):
-   pre-commit installed and current, tests green, on the default branch,
-   clean tree.
-1. **Understand.** `superpowers:brainstorming`. Establish a quantifiable
-   success metric -- a number and a baseline, or a named artifact.
-   Surface conceptual and implementation gaps early.
-2. **Specify.** `superpowers:writing-plans`, with
-   `superpowers:test-driven-development` fixing each phase's tests.
-   Specify intent and interfaces, not source code. Specs stay
-   gitignored, so hand subagents absolute paths.
-3. **Isolate.** Commit any pre-existing WIP on the current branch before
-   branching -- never carry it silently onto the new branch. Feature
-   branch always; `superpowers:using-git-worktrees` when phases run in
-   parallel.
-4. **Implement.** `superpowers:subagent-driven-development` (this
-   session) or `superpowers:executing-plans` (a separate session).
-   `superpowers:dispatching-parallel-agents` for independent phases;
-   `superpowers:systematic-debugging` the moment anything breaks. Commit
-   per logical change as you go. Review each phase before the next with
-   a fresh cheap reviewer running `standards-and-spec-review` in `phase`
-   mode -- never the subagent that wrote it.
-5. **Verify.** `superpowers:verification-before-completion` -- run the
-   command and read the output before claiming anything. Before any job
-   over about an hour, review, simplify and profile at production size
-   first (the compute gate in `workflow-orchestration`).
-6. **Review.** Before every hand-off, follow-ups included: `code-review`
-   at high effort, filtered through `superpowers:receiving-code-review`,
-   then fix; `standards-and-spec-review` in `branch` mode; `simplify`;
-   then re-verify. Only these skills count, and the `review-gate` hook
-   blocks a hand-off without them. Results and report prose get a fresh
-   reviewer too (see the orchestration skills). Loop on correctness
-   findings over the fix diff; findings massed in the last fix mean a
-   subsystem was added: re-enter at step 4.
-7. **Integrate.** `superpowers:finishing-a-development-branch`. Once I
-   approve the final report: merge locally with --no-ff, push, confirm
-   CI, delete local and remote branches; open a PR only when asked.
-   Follow any README release step.
+This repository's installer pins the named `superpowers:` procedures. On
+a host without the superpowers plugin (Codex), run
+`python scripts/workflow_procedure.py <name>` in this agent-config
+checkout and follow the SKILL.md whose path it prints.
 
-Stop for me at only two points: the finished spec (step 2) and the final
-report (step 7). Between them act autonomously, overriding the
-per-section gates in `brainstorming` and the checkpoints in
-`executing-plans`. Break out early only for a genuine design
-bifurcation, a spec proven unmeetable, or an irreversible or
-outward-facing action. Neither uncertainty nor a question with a viable
-"ship as-is" answer qualifies: state the assumption, continue, raise it
-at step 7.
+Before every hand-off, follow-ups included: local code review at high
+effort, then `simplify-changes`, then verification of the resulting
+tree. The `review-gate` hook blocks a hand-off that lacks them.
+
+Stop for me at only two points: the finished spec and the final report.
+Between them act autonomously, overriding the per-section gates in
+`brainstorming` and the checkpoints in `executing-plans`. Break out
+early only for a genuine design bifurcation, a spec proven unmeetable,
+or an irreversible or outward-facing action. Neither uncertainty nor a
+question with a viable "ship as-is" answer qualifies: state the
+assumption, continue, raise it in the final report.
 
 ## Agent evolution
 

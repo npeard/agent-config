@@ -11,7 +11,7 @@ Two axes that nothing else in the review chain covers:
 - **Standards** -- does the change obey this project's documented rules?
 - **Spec** -- does it actually implement what the spec asked for?
 
-Built-in `code-review` finds correctness bugs and `simplify` finds
+Local code review finds correctness bugs and `simplify-changes` finds
 quality issues. Neither knows the house rules, and nothing else checks
 spec fulfillment at all. Spec divergence is the failure mode most likely
 to survive every other lens, because each individual line can look

@@ -202,8 +202,16 @@ That installs the five gates above as commands, plus
 - `jupyter-mcp --port PORT --token TOKEN --timeout SECONDS --root DIR`
   -- starts JupyterLab and prints the `claude mcp add` command that
   connects Claude Code to it.
-- `review-gate-record [-C DIR] KIND` -- logs a review (or a hand-off)
-  for the review-gate hook where the host has no Skill tool to log it.
+- `review-gate-record [-C DIR] [--from STATE] KIND` -- records a
+  completed local review, simplification, verification or hand-off
+  against the tree state it covered, for the review-gate hook on either
+  host; `review` runs Codex's local review at the tier in the installed
+  `$CODEX_HOME/agents/reviewer.toml` (generated from the repo's
+  `codex/agents/reviewer.toml`) and records it. `code-review`,
+  `simplify` and `verify` records require `--from` the state the step
+  saw (`review-gate-record snapshot`). Outside a project that pins
+  agent-config, run it as
+  `pixi run --manifest-path ~/.agents/agent-config/pixi.toml review-gate-record -C "$PWD" ...`.
 
 Every command takes `--help`. Its name and options are the compatibility
 promise; anything else in `scripts/` may change between versions. To

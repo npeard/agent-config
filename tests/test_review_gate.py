@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,7 @@ HOOK = Path(__file__).resolve().parent.parent / "hooks" / "review-gate.py"
 _spec = importlib.util.spec_from_file_location("review_gate", HOOK)
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
-gate.load_recorder()
+gitutil = gate.load_script("gitutil")
 recorder = gate.load_script("review_gate_record")
 
 
@@ -34,10 +35,14 @@ def repo(git_repo):
 
 
 def missing(cwd):
-    state = gate.branch_state(cwd)
-    if not state:
+    current = recorder.snapshot(cwd)
+    if not current or current.branch == current.default:
         return []
-    return gate.missing(state[3], gate.branch_events(state[2], state[0]))
+    return recorder.missing(
+        recorder.required_kinds(current.changed),
+        current.state,
+        recorder.branch_events(current.git_dir, current.branch),
+    )
 
 
 def commit(repo, name):
@@ -95,65 +100,72 @@ def prompt(repo, monkeypatch, capsys):
     return call
 
 
+def record(repo, kind, *, from_state=None):
+    current = recorder.snapshot(repo)
+    recorder.record(current, kind, from_state=from_state or current.state)
+
+
 def review(repo):
-    gate.record(repo, "code-review")
-    gate.record(repo, "simplify")
-
-
-def test_record_appends_branch_kind_sha(repo):
-    gate.record(repo, "simplify")
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
-    assert log_lines(repo) == [f"feature\tsimplify\t{head.strip()}"]
+    record(repo, "code-review")
+    record(repo, "simplify")
+    record(repo, "verify")
 
 
 def test_required_kinds_code_and_prose():
-    assert gate.required_kinds(["a.py"]) == ("code-review", "simplify")
-    assert gate.required_kinds(["p.tex", "README.md"]) == (
+    assert recorder.required_kinds(["a.py"]) == ("code-review", "simplify", "verify")
+    assert recorder.required_kinds(["p.tex", "README.md"]) == (
         "narrative-review",
         "results-review",
     )
-    assert gate.required_kinds(["README.md"]) == ()
+    assert recorder.required_kinds(["README.md"]) == ()
 
 
-def test_missing_none_when_both_recorded_in_order(repo):
+def test_missing_none_when_reviewed_simplified_and_verified(repo):
     commit(repo, "a.py")
-    gate.record(repo, "code-review")
-    gate.record(repo, "simplify")
+    record(repo, "code-review")
+    assert missing(repo) == ["simplify", "verify"]
+    record(repo, "simplify")
+    assert missing(repo) == ["verify"]
+    record(repo, "verify")
     assert missing(repo) == []
 
 
-def test_missing_simplify_before_code_review_counts_as_missing(repo):
+def test_simplify_before_code_review_is_refused(repo):
     commit(repo, "a.py")
-    gate.record(repo, "simplify")
-    gate.record(repo, "code-review")
-    assert missing(repo) == ["simplify"]
+    with pytest.raises(ValueError, match="completed local review"):
+        record(repo, "simplify")
+    record(repo, "code-review")
+    assert "simplify" in missing(repo)
+
+
+def test_legacy_code_events_and_pr_reviews_do_not_count(repo):
+    commit(repo, "a.py")
+    current = recorder.snapshot(repo)
+    head = current.state.split(":")[0]
+    for kind, state in (
+        ("code-review", head),
+        ("simplify", head),
+        ("pr-review", current.state),
+    ):
+        recorder.append(current.git_dir, current.branch, kind, state)
+    assert missing(repo) == list(recorder.CODE_REVIEWS)
+    with pytest.raises(ValueError, match="completed local review"):
+        record(repo, "simplify", from_state=head)
 
 
 def test_records_before_last_handoff_do_not_count(repo):
     commit(repo, "a.py")
-    gate.record(repo, "code-review")
-    gate.record(repo, "simplify")
-    gate.record(repo, "handoff")
-    assert missing(repo) == ["code-review", "simplify"]
+    review(repo)
+    record(repo, "handoff")
+    assert missing(repo) == list(recorder.CODE_REVIEWS)
 
 
-def test_skill_post_hook_records_code_review(repo, monkeypatch, capsys):
-    for skill in ("code-review:code-review", "code-review", "simplify", "other"):
-        hook(
-            {
-                "hook_event_name": "PostToolUse",
-                "tool_name": "Skill",
-                "tool_input": {"skill": skill},
-            },
-            repo,
-            monkeypatch,
-            capsys,
-        )
-    assert [ln.split("\t")[1] for ln in log_lines(repo)] == [
-        "code-review",
-        "code-review",
-        "simplify",
-    ]
+def test_claude_skill_launch_never_attests_completion(repo, monkeypatch, capsys):
+    for args in ("high", "high 123", "high --comment"):
+        skill_call(repo, monkeypatch, capsys, "code-review", args=args)
+    skill_call(repo, monkeypatch, capsys, "code-review:code-review", args="high")
+    skill_call(repo, monkeypatch, capsys, "simplify-changes")
+    assert not log_text(repo)
 
 
 def test_not_a_repo_missing_empty(tmp_path):
@@ -179,12 +191,12 @@ def test_detached_head_passes(repo):
 
 def test_records_are_scoped_per_branch(repo):
     commit(repo, "a.py")
-    gate.record(repo, "code-review")
-    gate.record(repo, "simplify")
+    review(repo)
     run_git(repo, "checkout", "-qb", "other", "main")
     commit(repo, "b.py")
-    assert missing(repo) == ["code-review", "simplify"]
-    gate.record(repo, "handoff")
+    assert missing(repo) == list(recorder.CODE_REVIEWS)
+    with pytest.raises(ValueError, match="completed review"):
+        record(repo, "handoff")
     run_git(repo, "checkout", "-q", "feature")
     assert missing(repo) == []
 
@@ -199,8 +211,7 @@ def test_new_commits_do_not_reblock_within_a_cycle(repo, stop):
 def test_next_cycle_blocks_once_after_handoff(repo, stop, prompt):
     commit(repo, "a.py")
     assert stop()["decision"] == "block"
-    gate.record(repo, "code-review")
-    gate.record(repo, "simplify")
+    review(repo)
     assert stop() is None
     prompt()
     commit(repo, "b.py")
@@ -223,8 +234,8 @@ def test_unknown_kind_exits_2(repo):
 
 def test_recorder_records_in_the_dir_given_by_C(repo, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # not a repo: only -C can find one
-    assert recorder.main(["-C", str(repo), "simplify"]) == 0
-    assert log_lines(repo)[0].split("\t")[:2] == ["feature", "simplify"]
+    assert recorder.main(["-C", str(repo), "results-review"]) == 0
+    assert log_lines(repo)[0].split("\t")[:2] == ["feature", "results-review"]
 
 
 def test_stop_blocks_once_when_missing(repo, stop):
@@ -247,8 +258,7 @@ def test_stop_on_default_branch_passes(git_repo, monkeypatch, capsys):
 def test_stop_passes_when_active_or_complete(repo, stop, reviewed, active):
     commit(repo, "a.py")
     if reviewed:
-        gate.record(repo, "code-review")
-        gate.record(repo, "simplify")
+        review(repo)
     assert stop(stop_hook_active=active) is None
     # Stop never logs a hand-off, whatever the reviews say.
     assert "handoff" not in log_text(repo)
@@ -264,8 +274,7 @@ def test_stop_after_handoff_at_same_head_passes(repo, stop, prompt, dirty):
     commit(repo, "a.py")
     if dirty:  # the hand-off fingerprint then includes the uncommitted edit
         (repo / "a.py").write_text("edited before review")
-    gate.record(repo, "code-review")
-    gate.record(repo, "simplify")
+    review(repo)
     prompt()
     assert stop() is None
     assert stop() is None  # nothing changed since the hand-off
@@ -273,11 +282,39 @@ def test_stop_after_handoff_at_same_head_passes(repo, stop, prompt, dirty):
     assert stop()["decision"] == "block"
 
 
+@pytest.mark.parametrize("event", ["Stop", "UserPromptSubmit"])
+def test_git_timeout_is_not_a_silent_pass(repo, monkeypatch, capsys, event):
+    commit(repo, "a.py")
+    review(repo)
+    real_run = subprocess.run
+
+    def stalled(cmd, *args, **kwargs):
+        if cmd[0] == "git":
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", stalled)
+    payload = {
+        "cwd": str(repo),
+        "hook_event_name": event,
+        "prompt": "thanks",
+        "session_id": uuid.uuid4().hex,
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    monkeypatch.setattr(sys, "argv", ["review-gate.py"])
+    gate.main()
+    out, err = capsys.readouterr()
+    assert "gate not evaluated" in err
+    if event == "Stop":
+        assert "could not read git state" in json.loads(out)["reason"]
+    assert "handoff" not in log_text(repo)
+
+
 def test_malformed_log_line_does_not_disable_the_gate(repo):
     commit(repo, "a.py")
     log = repo / ".git" / "review-gate.log"
     log.write_text("garbage\nfeature\tcode-review\n")
-    assert missing(repo) == ["code-review", "simplify"]
+    assert missing(repo) == list(recorder.CODE_REVIEWS)
 
 
 def skill_call(repo, monkeypatch, capsys, skill, **tool_input):
@@ -293,56 +330,21 @@ def skill_call(repo, monkeypatch, capsys, skill, **tool_input):
     )
 
 
-@pytest.mark.parametrize(
-    ("tool_input", "recorded"),
-    [
-        ({"args": "low"}, False),
-        ({"args": "medium src/"}, False),
-        ({"args": "high"}, True),
-        ({"args": "xhigh 12"}, True),
-        ({"args": "max"}, True),
-        ({"args": "ultra"}, True),
-        ({"args": ""}, True),
-        ({"args": "123"}, True),
-        ({"args": "--comment"}, True),
-        ({"args": "src/"}, True),
-        ({"args": "medium"}, False),
-        ({}, True),
-    ],
-)
-def test_code_review_refuses_only_low_and_medium_effort(
-    repo, monkeypatch, capsys, tool_input, recorded
-):
-    skill_call(repo, monkeypatch, capsys, "code-review", **tool_input)
-    log = repo / ".git" / "review-gate.log"
-    assert log.exists() == recorded
-
-
-@pytest.mark.parametrize(("args", "recorded"), [("low", False), ("high", True)])
-def test_plugin_code_review_applies_the_effort_check(
-    repo, monkeypatch, capsys, args, recorded
-):
-    skill_call(repo, monkeypatch, capsys, "code-review:code-review", args=args)
-    assert (repo / ".git" / "review-gate.log").exists() == recorded
-
-
 def test_dirty_worktree_at_the_handed_off_head_blocks_once(repo, stop, prompt):
     commit(repo, "a.py")
-    gate.record(repo, "code-review")
-    gate.record(repo, "simplify")
+    review(repo)
     prompt()  # hand-off logged
     (repo / "a.py").write_text("edited")
     assert stop()["decision"] == "block"
     assert stop() is None
 
 
-def test_untracked_file_does_not_block_after_handoff(repo, stop, prompt):
+def test_untracked_code_invalidates_handoff(repo, stop, prompt):
     commit(repo, "a.py")
-    gate.record(repo, "code-review")
-    gate.record(repo, "simplify")
+    review(repo)
     prompt()
-    (repo / "notes.txt").write_text("x")
-    assert stop() is None
+    (repo / "b.py").write_text("x")
+    assert stop()["decision"] == "block"
 
 
 @pytest.mark.parametrize(
@@ -360,23 +362,12 @@ def test_unloadable_recorder_script_exits_silently(
     assert hook({"hook_event_name": "Stop"}, repo, monkeypatch, capsys) is None
 
 
-def test_simplify_records_whatever_its_args(repo, monkeypatch, capsys):
-    skill_call(repo, monkeypatch, capsys, "simplify", args="low")
-    assert log_lines(repo)[0].split("\t")[1] == "simplify"
-
-
 def test_failed_script_load_leaves_nothing_registered(tmp_path, monkeypatch):
     (tmp_path / "broken_script.py").write_text("def (:\n")
     monkeypatch.setattr(gate, "SCRIPTS", tmp_path)
     with pytest.raises(SyntaxError):
         gate.load_script("broken_script")
     assert "broken_script" not in sys.modules
-
-
-def test_prefixed_non_review_skill_records_nothing(repo, monkeypatch, capsys):
-    commit(repo, "a.py")
-    skill_call(repo, monkeypatch, capsys, "code-review:simplify")
-    assert not (repo / ".git" / "review-gate.log").exists()
 
 
 def test_branch_changed_files_falls_back_to_remote_default(repo, tmp_path, monkeypatch):
@@ -395,7 +386,7 @@ def test_branch_changed_files_falls_back_to_remote_default(repo, tmp_path, monke
 
 
 def gitutil_changed(repo):
-    return gate.gitutil.branch_changed_files(repo, (), 5)
+    return gitutil.branch_changed_files(repo, (), 5)
 
 
 def test_progress_stop_with_complete_reviews_logs_no_handoff(repo, stop):
@@ -410,7 +401,9 @@ def test_typed_prompt_after_complete_reviews_logs_handoff(repo, prompt):
     review(repo)
     last = prompt().splitlines()[-1].split("\t")
     assert last[1] == "handoff"
-    assert last[2].startswith(gate.git(repo, "rev-parse", "HEAD", timeout=5) + ":")
+    assert last[2].startswith(
+        gitutil.git(repo, "rev-parse", "HEAD", timeout=5, strict=False) + ":"
+    )
     assert len(prompt().splitlines()) == len(log_text(repo).splitlines())  # once
 
 
@@ -532,3 +525,231 @@ def test_unloadable_friction_script_notes_it_on_stderr(repo, prompt, monkeypatch
     monkeypatch.setattr(sys, "stderr", err)
     assert "handoff" not in prompt()  # raises if the failure escapes
     assert "friction script failed to load" in err.getvalue()
+
+
+def test_same_review_snapshot_detects_staged_and_unstaged_cancellation(repo):
+    commit(repo, "a.py")
+    current = recorder.snapshot(repo)
+    (repo / "a.py").write_text("staged\n")
+    run_git(repo, "add", "a.py")
+    (repo / "a.py").write_text("a.py")
+    state = recorder.snapshot(repo)
+    assert state.state != current.state
+    assert b"+staged" in state.patch
+    assert b"-staged" in state.patch
+    with pytest.raises(ValueError, match="snapshot it reviewed"):
+        record(repo, "code-review", from_state=current.state)
+
+
+def test_verification_covers_simplifications_and_later_edit_reopens_gate(repo, stop):
+    commit(repo, "a.py")
+    assert stop()["decision"] == "block"
+    reviewed = recorder.snapshot(repo).state
+    record(repo, "code-review", from_state=reviewed)
+    (repo / "a.py").write_text("simplified\n")
+    record(repo, "simplify", from_state=reviewed)
+    assert missing(repo) == ["verify"]
+    with pytest.raises(ValueError, match="Verification must cover"):
+        record(repo, "verify", from_state=reviewed)
+    record(repo, "verify")
+    assert stop() is None
+    (repo / "a.py").write_text("new edit\n")
+    assert stop()["decision"] == "block"
+
+
+def test_recording_commands_feed_both_host_handoffs(repo, monkeypatch, capsys, prompt):
+    (repo / "new.py").write_text("untracked\n")
+    path = Path(__file__).resolve().parent.parent / "scripts" / "review_gate_record.py"
+
+    def cli(*args, returncode=0):
+        result = subprocess.run(
+            [sys.executable, str(path), *args],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == returncode, result.stderr
+        return result.stdout.strip()
+
+    snapshot = cli("snapshot")
+    assert "+untracked" in cli("diff")
+    cli("simplify-input", returncode=1)
+    cli("code-review", returncode=1)
+    cli("code-review", "--from", snapshot)
+    assert cli("simplify-input") == snapshot
+    cli("simplify", "--from", snapshot)
+    cli("handoff", returncode=1)
+    cli("verify", "--from", snapshot)
+    assert "handoff" in prompt()
+
+    (repo / "new.py").write_text("new untracked content\n")
+    snapshot = cli("snapshot")
+    cli("code-review", "--from", snapshot)
+    cli("simplify", "--from", cli("simplify-input"))
+    cli("verify", "--from", snapshot)
+    assert (
+        hook(
+            {"hook_event_name": "Stop"},
+            repo,
+            monkeypatch,
+            capsys,
+            ["--handoff-on-stop"],
+        )
+        is None
+    )
+    assert log_lines(repo)[-1] == f"feature\thandoff\t{snapshot}"
+
+
+def test_prompt_with_no_records_takes_no_snapshot(repo, prompt, monkeypatch):
+    # Most prompts follow no review; the snapshot diffs every layer of the tree.
+    commit(repo, "a.py")
+    real = gate.load_script
+
+    def load(name):
+        module = real(name)
+        if name == "review_gate_record":
+            monkeypatch.setattr(module, "snapshot", lambda cwd: pytest.fail("snapshot"))
+        return module
+
+    monkeypatch.setattr(gate, "load_script", load)
+    assert prompt() == ""
+
+
+FAKE_CODEX = """
+import json, os, pathlib, sys
+pathlib.Path(os.environ["FAKE_CODEX_ARGS"]).write_text(json.dumps(sys.argv[1:]))
+if os.environ.get("FAKE_CODEX_TOUCH"):
+    pathlib.Path(os.environ["FAKE_CODEX_TOUCH"]).write_text("edited by review")
+sys.stdout.write(os.environ.get("FAKE_CODEX_STDOUT", ""))
+sys.stderr.write(os.environ.get("FAKE_CODEX_STDERR", ""))
+sys.exit(int(os.environ.get("FAKE_CODEX_EXIT", "0")))
+"""
+REVIEW_BODY = (
+    "Reviewing the branch against main.\n"
+    "Review comments:\n\n"
+    "- [P1] Unchecked index -- a.py:3-4\n  The loop reads past the end.\n"
+    "- [P2] Leaked handle -- a.py:9-9\n  The file is never closed.\n"
+)
+
+
+@pytest.fixture
+def codex(tmp_path_factory, monkeypatch):
+    """A fake `codex` on PATH and a reviewer role under CODEX_HOME; no test may
+    reach the real CLI. Outside tmp_path, which holds the repo under review."""
+    tmp_path = tmp_path_factory.mktemp("codex")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "fake_codex.py"
+    script.write_text(FAKE_CODEX)
+    if sys.platform == "win32":
+        (bin_dir / "codex.cmd").write_text(f'@"{sys.executable}" "{script}" %*\n')
+    else:
+        launcher = bin_dir / "codex"
+        launcher.write_text(f"#!{sys.executable}\n{FAKE_CODEX}")
+        launcher.chmod(0o755)
+    home = tmp_path / "codex-home"
+    (home / "agents").mkdir(parents=True)
+    (home / "agents" / "reviewer.toml").write_text(
+        'name = "reviewer"\nmodel = "tier-model"\nmodel_reasoning_effort = "xhigh"\n'
+    )
+    args_file = tmp_path / "codex-args.json"
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setenv("FAKE_CODEX_ARGS", str(args_file))
+    monkeypatch.setenv("FAKE_CODEX_STDOUT", REVIEW_BODY)
+
+    def run(repo, capsys):
+        code = recorder.main(["-C", str(repo), "review"])
+        out = capsys.readouterr()
+        called = json.loads(args_file.read_text()) if args_file.exists() else None
+        return code, out.out, out.err, called
+
+    return run
+
+
+def test_codex_review_uses_the_reviewer_role_and_records_the_snapshot(
+    repo, codex, capsys
+):
+    commit(repo, "a.py")
+    (repo / "a.py").write_text("unstaged edit\n")
+    before = recorder.snapshot(repo).state
+    code, _, _, called = codex(repo, capsys)
+    assert code == 0
+    assert called == [
+        "review",
+        "--base",
+        "main",
+        "-c",
+        'model="tier-model"',
+        "-c",
+        'model_reasoning_effort="xhigh"',
+    ]
+    assert log_lines(repo)[-1] == f"feature\tcode-review\t{before}"
+    assert missing(repo) == ["simplify", "verify"]
+
+
+def test_codex_review_prints_a_summary_not_the_body(repo, codex, capsys):
+    commit(repo, "a.py")
+    _, out, _, _ = codex(repo, capsys)
+    saved = repo / ".git" / "codex-review.txt"
+    assert saved.read_text() == REVIEW_BODY
+    assert str(saved) in out
+    assert "2 findings" in out
+    assert "Unchecked index" not in out and "loop reads" not in out
+    assert len(out.strip().splitlines()) == 3
+
+
+def test_unrecognised_output_is_not_reported_as_zero_findings(
+    repo, codex, capsys, monkeypatch
+):
+    commit(repo, "a.py")
+    monkeypatch.setenv("FAKE_CODEX_STDOUT", "1. Unchecked index (a.py:3)\n")
+    code, out, _, _ = codex(repo, capsys)
+    assert code == 0 and "code-review" in log_text(repo)  # completion is recorded
+    assert "0 findings" not in out
+    assert "unverified" in out and "read the file" in out
+
+
+def test_codex_sandbox_error_is_a_failed_review(repo, codex, capsys, monkeypatch):
+    commit(repo, "a.py")
+    monkeypatch.setenv("FAKE_CODEX_STDOUT", "")
+    monkeypatch.setenv(
+        "FAKE_CODEX_STDERR",
+        "Error: failed to initialize in-process app-server client: "
+        "Operation not permitted (os error 1)\n",
+    )
+    for exit_code in ("1", "0"):
+        monkeypatch.setenv("FAKE_CODEX_EXIT", exit_code)
+        code, out, err, _ = codex(repo, capsys)
+        assert code == 1
+        assert "sandbox" in err and "escalat" in err
+        assert "0 findings" not in out
+        assert "code-review" not in log_text(repo)
+
+
+@pytest.mark.parametrize("failure", ["exit", "edit", "untracked"])
+def test_codex_review_failures_record_nothing(
+    repo, codex, capsys, monkeypatch, failure
+):
+    commit(repo, "a.py")
+    if failure == "exit":
+        monkeypatch.setenv("FAKE_CODEX_EXIT", "2")
+    elif failure == "edit":
+        monkeypatch.setenv("FAKE_CODEX_TOUCH", str(repo / "a.py"))
+    else:
+        (repo / "new.py").write_text("unseen by codex review --base\n")
+    code, _, err, called = codex(repo, capsys)
+    assert code == 1 and err
+    assert "code-review" not in log_text(repo)
+    if failure == "untracked":
+        assert called is None and "git add -N" in err
+
+
+def test_codex_review_without_a_reviewer_role_fails(
+    repo, codex, capsys, tmp_path, monkeypatch
+):
+    commit(repo, "a.py")
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "nowhere"))
+    code, _, err, called = codex(repo, capsys)
+    assert code == 1 and "reviewer.toml" in err and called is None
