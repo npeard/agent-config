@@ -111,7 +111,84 @@ class TestWorkflowPin:
         assert run(tmp_path) == 0
         assert contract.workflow_pin_problem(pin) is None
         assert skill.read_text(encoding="utf-8") == "Read example.md.\n"
+        assert len(list(pin.parent.iterdir())) == 2  # the pin and its backup
+
+    def test_an_untracked_skill_in_the_pin_is_not_a_workflow_source(self, tmp_path):
+        contract = install.installation_contract
+        assert run(tmp_path) == 0
+        pin = contract.workflow_pin(tmp_path)
+        evil = pin / "skills" / "evil"
+        evil.mkdir()
+        (evil / "SKILL.md").write_text("x\n", encoding="utf-8")
+        assert contract.workflow_pin_problem(pin) is None
+        assert list(contract.workflow_sources(pin)) == [
+            "agent-config-superpowers-brainstorming"
+        ]
+        with pytest.raises(LookupError):
+            contract.workflow_procedure(tmp_path, "evil")
+
+    def test_a_pin_with_edited_tracked_files_is_backed_up_not_deleted(self, tmp_path):
+        contract = install.installation_contract
+        assert run(tmp_path) == 0
+        pin = contract.workflow_pin(tmp_path)
+        (pin / "skills" / "brainstorming" / "SKILL.md").write_text(
+            "mine\n", encoding="utf-8"
+        )
+        assert run(tmp_path) == 0
+        assert contract.workflow_pin_problem(pin) is None
+        (backup,) = [p for p in pin.parent.iterdir() if p != pin]
+        assert (backup / "skills" / "brainstorming" / "SKILL.md").read_text(
+            encoding="utf-8"
+        ) == "mine\n"
+
+    def test_an_unverifiable_pin_is_refused_not_refetched(self, tmp_path, monkeypatch):
+        contract = install.installation_contract
+        assert run(tmp_path) == 0
+        pin = contract.workflow_pin(tmp_path)
+        real_git = contract.gitutil.run
+
+        def slow(checkout, *args, timeout):
+            if args[0] == "rev-parse" and checkout == pin:
+                raise subprocess.TimeoutExpired("git", timeout)
+            return real_git(checkout, *args, timeout=timeout)
+
+        monkeypatch.setattr(contract.gitutil, "run", slow)
+        assert run(tmp_path) == 1
         assert [p.name for p in pin.parent.iterdir()] == [pin.name]
+
+    def test_a_failed_swap_restores_the_damaged_pin(self, tmp_path, monkeypatch):
+        contract = install.installation_contract
+        assert run(tmp_path) == 0
+        pin = contract.workflow_pin(tmp_path)
+        skill = pin / "skills" / "brainstorming" / "SKILL.md"
+        skill.write_text("mine\n", encoding="utf-8")
+        real_rename = Path.rename
+
+        def failing(self, target):
+            if self.name == "checkout":
+                raise OSError("rename refused")
+            return real_rename(self, target)
+
+        monkeypatch.setattr(Path, "rename", failing)
+        assert run(tmp_path) == 1
+        assert skill.read_text(encoding="utf-8") == "mine\n"
+
+    def test_a_failed_gitutil_load_leaves_no_half_initialised_module(
+        self, tmp_path, monkeypatch
+    ):
+        contract = install.installation_contract
+        broken = tmp_path / "gitutil.py"
+        broken.write_text("raise RuntimeError('boom')\n", encoding="utf-8")
+        monkeypatch.delitem(sys.modules, "gitutil")
+        real = importlib.util.spec_from_file_location
+        monkeypatch.setattr(
+            importlib.util,
+            "spec_from_file_location",
+            lambda name, path: real(name, broken),
+        )
+        with pytest.raises(RuntimeError):
+            contract.load_gitutil()
+        assert "gitutil" not in sys.modules
 
     def test_installer_command_loads_its_sibling_modules(self, tmp_path):
         """install.py loads the contract by path, so the contract's own

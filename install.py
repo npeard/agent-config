@@ -55,11 +55,12 @@ def _load_installation_contract():
 
 platform_paths = _load_platform_paths()
 installation_contract = _load_installation_contract()
+gitutil = installation_contract.load_gitutil()
 
 REPO = Path(__file__).resolve().parent
 
 
-def back_up(dest: Path) -> None:
+def back_up(dest: Path) -> Path:
     """Move dest aside under a dated name.
 
     Dated rather than a fixed .bak: with one name a second run destroyed the
@@ -75,6 +76,7 @@ def back_up(dest: Path) -> None:
         backup = dest.with_name(f"{dest.name}.{stamp}-{serial}.bak")
     print(f"Backing up existing {dest} to {backup}")
     dest.rename(backup)
+    return backup
 
 
 def clear(dest: Path) -> None:
@@ -181,11 +183,15 @@ def prepare_workflow(home: Path) -> Path:
     problem = contract.workflow_pin_problem(checkout)
     if problem is None:
         return checkout
+    # A slow disk or a broken git says nothing about the pin's content, so it
+    # is not grounds to replace it.
     # The pin directory is named by its revision under the installer's own
-    # store, so damaged content in a real directory is ours to replace; only
+    # store, so a real directory at the wrong revision is ours to replace; only
     # a link or a file there is somebody else's and is left alone.
-    if platform_paths.is_link(checkout) or (
-        checkout.exists() and not checkout.is_dir()
+    if (
+        problem == contract.CANNOT_VERIFY
+        or platform_paths.is_link(checkout)
+        or (checkout.exists() and not checkout.is_dir())
     ):
         raise OSError(f"{checkout} {problem}. Move it aside and rerun the installer.")
 
@@ -193,7 +199,7 @@ def prepare_workflow(home: Path) -> Path:
     with tempfile.TemporaryDirectory(dir=checkout.parent) as temp:
         candidate = Path(temp) / "checkout"
         candidate.mkdir()
-        git = contract.gitutil.run
+        git = gitutil.run
         git(candidate, "init", "--quiet", timeout=15)
         git(
             candidate,
@@ -206,19 +212,27 @@ def prepare_workflow(home: Path) -> Path:
             timeout=120,
         )
         git(candidate, "checkout", "--quiet", "--detach", "FETCH_HEAD", timeout=30)
-        if problem := contract.workflow_pin_problem(candidate):
+        if fetched := contract.workflow_pin_problem(candidate):
             raise OSError(
-                f"Fetched checkout {problem}; expected {contract.SUPERPOWERS_REV}."
+                f"Fetched checkout {fetched}; expected {contract.SUPERPOWERS_REV}."
             )
+        displaced = None
         if checkout.exists():
             # Only after the replacement verified, so a failed fetch leaves the
-            # damaged pin where it was; the temp dir removes it on exit.
-            checkout.rename(Path(temp) / "damaged")
+            # old pin where it was. Edited tracked files are the user's work:
+            # kept beside the store, not in the temp dir that is deleted on exit.
+            if problem == contract.MODIFIED:
+                displaced = back_up(checkout)
+                print(f"Kept the edited pin as {displaced}")
+            else:
+                displaced = checkout.rename(Path(temp) / "damaged")
         try:
             candidate.rename(checkout)
         except OSError:
             # A concurrent install may have published the same verified pin.
             if contract.workflow_pin_problem(checkout) is not None:
+                if displaced is not None:
+                    displaced.rename(checkout)
                 raise
     return checkout
 

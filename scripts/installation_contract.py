@@ -8,20 +8,25 @@ import sys
 from pathlib import Path
 
 
-def _load_gitutil():
+def load_gitutil():
     """The sibling by path: install.py loads this file by path too, so the
-    scripts directory is not on sys.path there."""
+    scripts directory is not on sys.path there. Public so install.py takes the
+    same module object, not a re-export."""
     if "gitutil" not in sys.modules:
         spec = importlib.util.spec_from_file_location(
             "gitutil", Path(__file__).resolve().parent / "gitutil.py"
         )
         module = importlib.util.module_from_spec(spec)
         sys.modules["gitutil"] = module
-        spec.loader.exec_module(module)
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop("gitutil", None)
+            raise
     return sys.modules["gitutil"]
 
 
-gitutil = _load_gitutil()
+gitutil = load_gitutil()
 
 GUIDANCE_NAME = "AGENTS.md"
 CODEX_HEADER = "<!-- Generated from {source}; rerun this repository's installer to refresh. -->\n\n"
@@ -120,11 +125,23 @@ def workflow_pin(home: Path) -> Path:
 
 
 def workflow_sources(checkout: Path) -> dict[str, Path]:
+    """Skill directories the pin tracks.
+
+    Tracked files only, matching workflow_pin_problem: an untracked
+    skills/x/SKILL.md passes verification and must not be linked as a skill.
+    """
+    listed = gitutil.run(
+        checkout, "ls-files", "-z", "--", "skills/*/SKILL.md", timeout=5
+    )
     return {
-        WORKFLOW_PREFIX + path.parent.name: path.parent
-        for path in sorted((checkout / "skills").glob("*/SKILL.md"))
-        if path.is_file()
+        WORKFLOW_PREFIX + parts[1]: checkout / "skills" / parts[1]
+        for name in sorted(listed.split("\0"))
+        if len(parts := name.split("/")) == 3 and (checkout / name).is_file()
     }
+
+
+CANNOT_VERIFY = "cannot verify checkout with Git"
+MODIFIED = "has missing or modified files"
 
 
 def workflow_pin_problem(checkout: Path) -> str | None:
@@ -148,8 +165,8 @@ def workflow_pin_problem(checkout: Path) -> str | None:
             if not dirty and workflow_sources(checkout):
                 return None
     except (OSError, subprocess.SubprocessError):
-        return "cannot verify checkout with Git"
-    return "has missing or modified files"
+        return CANNOT_VERIFY
+    return MODIFIED
 
 
 def workflow_procedure(home: Path, name: str) -> Path:
@@ -165,6 +182,6 @@ def workflow_procedure(home: Path, name: str) -> Path:
     if problem := workflow_pin_problem(pin):
         raise LookupError(f"pinned checkout {pin} {problem}; run install.py to repair")
     skill = pin / "skills" / short / "SKILL.md"
-    if not skill.is_file():
+    if WORKFLOW_PREFIX + short not in workflow_sources(pin):
         raise LookupError(f"no pinned procedure named {short!r} under {pin}")
     return skill

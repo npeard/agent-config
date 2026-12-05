@@ -182,15 +182,18 @@ def destinations(tokens: list[str]) -> list[str]:
             and isinstance(following, Operator)
             and following.redirection
         ):
-            # The fd number of `2>file`, not an argument.
+            # The fd number of `2>file`, not an argument. Tokens carry no
+            # spacing, so `cp a 2 > log` is indistinguishable from `cp a 2>log`
+            # and loses the argument `2`; a dropped digit costs less than
+            # crediting every `2>log` as a write to a file named "2".
             index += 1
             continue
         if isinstance(token, Operator) and token.redirection:
-            if (
-                token.redirects
-                and following is not None
-                and not isinstance(following, Operator)
-            ):
+            # `>&file` writes; `>&2` and `>&-` duplicate or close an fd.
+            writes = token.redirects or (
+                token == ">&" and not (following or "-").isdigit() and following != "-"
+            )
+            if writes and following is not None and not isinstance(following, Operator):
                 out.append(following)
             index += 2
             continue

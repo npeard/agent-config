@@ -119,21 +119,25 @@ def default_ref(
     """A ref that names the default branch's tip: the local branch if there is
     one, else `origin/<name>`.
 
-    CI and fresh clones have only the remote-tracking ref, which
-    `default_branch` deliberately ignores (the review gate must not start gating
-    such repos), so a caller that needs something to diff against asks here.
+    `default_branch` reads origin/HEAD first, so its name may exist only on the
+    remote; it falls back to the local names only when origin/HEAD is unset,
+    which is the actions/checkout case. A caller that needs something to diff
+    against, and so must accept a remote-only branch, asks here.
     """
     name = default_branch(cwd, local_names, timeout, strict)
     for candidate in (name,) if name else local_names:
-        for ref in (candidate, f"origin/{candidate}"):
+        for refname, short in (
+            (f"refs/heads/{candidate}", candidate),
+            (f"refs/remotes/origin/{candidate}", f"origin/{candidate}"),
+        ):
             if git(
                 cwd,
                 "rev-parse",
                 "--verify",
                 "--quiet",
-                f"refs/{'heads' if ref == candidate else 'remotes'}/{ref}",
+                refname,
                 timeout=timeout,
                 strict=strict,
             ):
-                return ref
+                return short
     return None
