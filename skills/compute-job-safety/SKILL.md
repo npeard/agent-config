@@ -29,9 +29,9 @@ until that is resolved.
 - For a job expected to run over about an hour, pass the compute gate in
   `workflow-orchestration` step 5 first (profile at production size,
   then a fresh-subagent review file, written with the Write tool:
-  `compute-guard` records its author and refuses a shell write or a
-  review authored by the launcher), and do not edit the code it imports
-  while it runs.
+  `compute-guard` records its author and refuses a review authored by
+  the launcher; a shell-written review has no author and fails), and do
+  not edit the code it imports while it runs.
 
 ## Long jobs: launch detached and return
 
