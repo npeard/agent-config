@@ -4,7 +4,8 @@
 
 `snapshot` prints the state of the hand-off: the merge base with the default
 branch plus a digest of git blob ids for every path (tracked and untracked)
-that differs from it. Committing reviewed content keeps the state; any edit
+that differs from it, except that a file above HASH_LIMIT is keyed on its
+stat rather than read. Committing reviewed content keeps the state; any edit
 changes it. Take it before a local review or verification and pass it back
 with --from once that step has finished, so a record names the state the
 step saw, not the one that exists afterwards.
@@ -51,7 +52,11 @@ GIT_BUDGET = 7
 # and no call sets it, so a rewrite that restores mtime (`cp -p`) still
 # changes the key. On Windows st_ctime has been the creation time, which an
 # in-place rewrite keeps, and SetFileTime can restore mtime: there such a
-# rewrite goes unseen, a gap accepted for files this large.
+# rewrite goes unseen, a gap accepted for files this large. A committed clean
+# file stays keyed on stat too, so a rebase, stash or branch switch that
+# rewrites it with the same content changes the state once; keying it on its
+# blob once committed would instead change the state on every commit. Both
+# fail closed: a spurious re-review, never a missed change.
 HASH_LIMIT = 16 * 2**20
 SCRATCH = ":(top,exclude)docs/superpowers/"
 PATHS = ("--", ":/", SCRATCH)
@@ -232,7 +237,10 @@ def content_keys(root, paths, deadline):
                 keys[path] = f"link:{os.readlink(full)}"
                 continue
         except (FileNotFoundError, NotADirectoryError):
-            keys[path] = "deleted"
+            # A clean tracked path missing on disk is skip-worktree (outside a
+            # sparse cone): its blob is the content, and keying it "deleted"
+            # would hide a later change to it.
+            keys[path] = key if key and path not in dirty else "deleted"
             continue
         except OSError as error:
             raise SnapshotError(f"cannot read {path}: {error.strerror}") from error

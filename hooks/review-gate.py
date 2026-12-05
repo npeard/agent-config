@@ -7,9 +7,10 @@ Seven of 14 orchestrated deliveries in transcript mining reached the user
 before review ran. `<git-dir>/review-gate.log` holds one
 `<branch>\t<kind>\t<state>` line per completed step, written only by
 review-gate-record, so both hosts share one writer. A state is the merge base
-plus a digest of git blob ids for the content that differs from it, so a review of other content,
-or a PR-only review, never matches the current one, while committing reviewed
-content does.
+plus a digest of git blob ids for the content that differs from it (a file
+above the recorder's HASH_LIMIT is keyed on its stat instead), so a review of
+other content, or a PR-only review, never matches the current one, while
+committing reviewed content does.
 Claude's PostToolUse Skill event is not used: it fires when a review starts,
 and cannot attest completion or which diff was reviewed.
 
@@ -145,9 +146,11 @@ def on_feature_branch(cwd):
     """Whether the gate would apply, for when the recorder cannot load: a
     branch other than the default gitutil.default_branch picks (origin/HEAD,
     else main, else master; none means no gate). gitutil is stdlib-only, so
-    it loads without the recorder. No branch (detached HEAD, not a repo)
-    means no gate; any other failure, a stall or a failed default-branch
-    query counts as yes, since the gate cannot rule itself out."""
+    it loads without the recorder. No gate only when git answers that there
+    is no branch: `symbolic-ref HEAD` exits with an error (detached HEAD, not
+    a repo). Anything else counts as yes, since the gate cannot rule itself
+    out: a stall of that first query, which is no answer, a failed
+    default-branch query, or a load or exec error."""
     try:
         gitutil = sys.modules.get("gitutil") or load_script("gitutil")
         branch = gitutil.git(

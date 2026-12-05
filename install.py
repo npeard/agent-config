@@ -320,6 +320,8 @@ def main(argv=None) -> int:
         subprocess.SubprocessError,
     ) as exc:
         detail = getattr(exc, "stderr", None) or str(exc)
+        if isinstance(detail, bytes):  # TimeoutExpired keeps raw bytes
+            detail = detail.decode("utf-8", "replace")
         print(
             f"error: could not prepare the pinned Superpowers checkout: {detail.strip()}",
             file=sys.stderr,

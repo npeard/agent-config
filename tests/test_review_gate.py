@@ -1159,14 +1159,55 @@ def test_feature_branch_probe_follows_a_dangling_origin_head(repo):
     assert not gate.on_feature_branch(repo)
 
 
-def test_feature_branch_probe_blocks_when_the_ref_query_fails(repo, monkeypatch):
+@pytest.mark.parametrize(
+    "failed",
+    [
+        ("rev-parse", "--verify"),  # origin/HEAD is unset, so this query runs
+        ("refs/remotes/origin/HEAD",),
+    ],
+)
+def test_feature_branch_probe_blocks_when_a_default_query_fails(
+    repo, monkeypatch, failed
+):
     run_git(repo, "branch", "-m", "main", "trunk")  # no default: normally no gate
     real_run = subprocess.run
+    seen = []
 
     def failing(cmd, *args, **kwargs):
-        if cmd[0] == "git" and "HEAD" not in cmd:
-            return subprocess.CompletedProcess(cmd, 128, "", "fatal")
+        if cmd[0] == "git" and all(word in cmd for word in failed):
+            seen.append(cmd)
+            return subprocess.CompletedProcess(cmd, 128, b"", b"fatal")
         return real_run(cmd, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", failing)
     assert gate.on_feature_branch(repo)
+    assert seen
+
+
+def test_feature_branch_probe_blocks_when_the_branch_query_stalls(repo, monkeypatch):
+    run_git(repo, "branch", "-m", "main", "trunk")  # no default: normally no gate
+    real_run = subprocess.run
+
+    def stalled(cmd, *args, **kwargs):
+        if cmd[0] == "git" and "--short" in cmd and "HEAD" in cmd:
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", stalled)
+    assert gate.on_feature_branch(repo)
+
+
+def test_sparse_checkout_change_outside_the_cone_changes_the_state(repo):
+    commit(repo, "kept/a.py")
+    commit(repo, "outside/b.py")
+    run_git(repo, "sparse-checkout", "set", "kept")
+    assert not (repo / "outside").exists()
+    before = snap(repo).state
+    blob = subprocess.check_output(
+        ["git", "hash-object", "-w", "--stdin"], cwd=repo, input="changed\n", text=True
+    ).strip()
+    # --cacheinfo clears skip-worktree, which a merge or cherry-pick keeps.
+    run_git(repo, "update-index", "--cacheinfo", f"100644,{blob},outside/b.py")
+    run_git(repo, "update-index", "--skip-worktree", "outside/b.py")
+    run_git(repo, "commit", "-qm", "change outside the cone")
+    assert snap(repo).state != before

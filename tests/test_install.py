@@ -141,6 +141,20 @@ class TestWorkflowPin:
             encoding="utf-8"
         ) == "mine\n"
 
+    def test_a_timed_out_fetch_reports_its_stderr_as_text(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        real_git = install.gitutil.run
+
+        def slow(checkout, *args, timeout):
+            if args[0] == "fetch":
+                raise subprocess.TimeoutExpired("git", timeout, stderr=b"stalled\n")
+            return real_git(checkout, *args, timeout=timeout)
+
+        monkeypatch.setattr(install.gitutil, "run", slow)
+        assert run(tmp_path) == 1
+        assert "Superpowers checkout: stalled" in capsys.readouterr().err
+
     def test_an_unverifiable_pin_is_refused_not_refetched(self, tmp_path, monkeypatch):
         contract = install.installation_contract
         assert run(tmp_path) == 0
