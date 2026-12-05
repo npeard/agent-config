@@ -173,6 +173,89 @@ class TestWorkflowPin:
         assert run(tmp_path) == 1
         assert skill.read_text(encoding="utf-8") == "mine\n"
 
+    def test_a_pin_at_the_wrong_revision_is_backed_up_not_deleted(self, tmp_path):
+        contract = install.installation_contract
+        assert run(tmp_path) == 0
+        pin = contract.workflow_pin(tmp_path)
+        mine = pin / "skills" / "brainstorming" / "SKILL.md"
+        mine.write_text("mine\n", encoding="utf-8")
+        run_git(pin, "add", "skills")
+        run_git(
+            pin, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+            "commit", "-qm", "mine",
+        )  # fmt: skip
+        assert run(tmp_path) == 0
+        assert contract.workflow_pin_problem(pin) is None
+        (backup,) = [p for p in pin.parent.iterdir() if p != pin]
+        assert (backup / "skills" / "brainstorming" / "SKILL.md").read_text(
+            encoding="utf-8"
+        ) == "mine\n"
+
+    def failing_sources_git(self, contract, monkeypatch):
+        """Git that works until the pin verified, then fails `ls-files`."""
+        real_git = contract.gitutil.run
+        calls = []
+
+        def flaky(checkout, *args, timeout):
+            if args[0] == "ls-files":
+                calls.append(checkout)
+                if len(calls) > 1:
+                    raise subprocess.TimeoutExpired("git", timeout)
+            return real_git(checkout, *args, timeout=timeout)
+
+        monkeypatch.setattr(contract.gitutil, "run", flaky)
+
+    def test_installer_reports_failing_sources_listing_cleanly(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        contract = install.installation_contract
+        assert run(tmp_path) == 0
+        capsys.readouterr()
+        self.failing_sources_git(contract, monkeypatch)
+        assert run(tmp_path) == 1
+        assert "error:" in capsys.readouterr().err
+
+    def test_resolver_reports_failing_sources_listing_cleanly(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        contract = install.installation_contract
+        assert run(tmp_path) == 0
+        for attr in ("SUPERPOWERS_URL", "SUPERPOWERS_REV"):
+            monkeypatch.setattr(
+                workflow_procedure.installation_contract, attr, getattr(contract, attr)
+            )
+        inner = workflow_procedure.installation_contract
+        self.failing_sources_git(inner, monkeypatch)
+        capsys.readouterr()
+        args = ["--home", str(tmp_path), "brainstorming"]
+        assert workflow_procedure.main(args) == 1
+        assert "error:" in capsys.readouterr().err
+
+    def test_a_failed_swap_never_deletes_the_displaced_pin(self, tmp_path, monkeypatch):
+        contract = install.installation_contract
+        assert run(tmp_path) == 0
+        pin = contract.workflow_pin(tmp_path)
+        skill = pin / "skills" / "brainstorming" / "SKILL.md"
+        skill.write_text("mine\n", encoding="utf-8")
+        real_rename = Path.rename
+
+        def racing(self, target):
+            if self.name == "checkout":
+                # A concurrent install publishes something at the pin first.
+                Path(target).mkdir()
+                (Path(target) / "other").write_text("x", encoding="utf-8")
+                raise OSError("rename refused")
+            return real_rename(self, target)
+
+        monkeypatch.setattr(Path, "rename", racing)
+        assert run(tmp_path) == 1
+        kept = [
+            p / "skills" / "brainstorming" / "SKILL.md"
+            for p in pin.parent.iterdir()
+            if p != pin
+        ]
+        assert [k.read_text(encoding="utf-8") for k in kept] == ["mine\n"]
+
     def test_a_failed_gitutil_load_leaves_no_half_initialised_module(
         self, tmp_path, monkeypatch
     ):

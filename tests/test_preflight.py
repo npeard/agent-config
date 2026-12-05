@@ -1100,6 +1100,23 @@ class TestWorkflow:
         assert statuses(report, self.label) == [WARN]
         assert "1 missing or stale links" in details(report, self.label)
 
+    def test_failing_sources_listing_is_a_warning_not_a_traceback(
+        self, git_repo: Path, monkeypatch
+    ):
+        root = make_installable_project(git_repo)
+        home = root / "home"
+        contract = preflight.installation_contract
+        monkeypatch.setattr(contract, "workflow_pin_problem", lambda pin: None)
+        contract.workflow_pin(home).mkdir(parents=True)
+
+        def broken(checkout, *args, timeout):
+            raise subprocess.TimeoutExpired("git", timeout)
+
+        monkeypatch.setattr(contract.gitutil, "run", broken)
+        report = preflight.Report()
+        preflight.check_workflow(report, root, home)
+        assert statuses(report, self.label) == [WARN]
+
     def test_silent_outside_the_installer_repo(self, tmp_path: Path):
         report = preflight.Report()
         preflight.check_workflow(report, tmp_path, tmp_path / "home")

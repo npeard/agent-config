@@ -1137,7 +1137,11 @@ def check_workflow(report: Report, root: Path, home: Path) -> None:
             repair = f"move {pin} aside, then {repair}"
         report.add(WARN, label, f"{pin} {problem} ({repair})")
         return
-    sources = contract.workflow_sources(pin)
+    try:
+        sources = contract.workflow_sources(pin)
+    except LookupError as exc:
+        report.add(WARN, label, f"{exc} ({repair})")
+        return
     stale = [
         str(installed / name)
         for installed in contract.skill_destinations(home)

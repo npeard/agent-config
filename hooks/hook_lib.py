@@ -109,7 +109,8 @@ def shell_commands(text: str) -> "list[list[str]]":
 # need no entries of their own.
 REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>"})
 # Input and fd duplication name no file this command writes, and their operand
-# is not a command argument either.
+# is not a command argument either. `>&` is the exception that destinations()
+# resolves by operand: `>&file` writes, `>&2` and `>&-` (an fd) do not.
 NON_WRITING_REDIRECTS = frozenset({"<", "<&", ">&"})
 # An opening heredoc: `<<EOF`, `<< "EOF"`, `<<-'EOF'`. `<<<` is a herestring
 # with no body and does not match, because `<` cannot start a delimiter.

@@ -19,6 +19,7 @@ success.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
 import shutil
 import subprocess
@@ -219,20 +220,20 @@ def prepare_workflow(home: Path) -> Path:
         displaced = None
         if checkout.exists():
             # Only after the replacement verified, so a failed fetch leaves the
-            # old pin where it was. Edited tracked files are the user's work:
-            # kept beside the store, not in the temp dir that is deleted on exit.
-            if problem == contract.MODIFIED:
-                displaced = back_up(checkout)
-                print(f"Kept the edited pin as {displaced}")
-            else:
-                displaced = checkout.rename(Path(temp) / "damaged")
+            # old pin where it was. Whatever is there is unverified, possibly
+            # with the user's edits or commits: kept beside the store, never
+            # in the temp dir that is deleted on exit.
+            displaced = back_up(checkout)
         try:
             candidate.rename(checkout)
         except OSError:
             # A concurrent install may have published the same verified pin.
             if contract.workflow_pin_problem(checkout) is not None:
-                if displaced is not None:
-                    displaced.rename(checkout)
+                # Restore only into an empty slot; otherwise the backup stays
+                # where it is. The rename's own error is the one reported.
+                if displaced is not None and not checkout.exists():
+                    with contextlib.suppress(OSError):
+                        displaced.rename(checkout)
                 raise
     return checkout
 
@@ -318,7 +319,8 @@ def main(argv=None) -> int:
 
     try:
         workflow = prepare_workflow(args.home)
-    except (OSError, subprocess.SubprocessError) as exc:
+        sources = installation_contract.workflow_sources(workflow)
+    except (OSError, LookupError, subprocess.SubprocessError) as exc:
         detail = getattr(exc, "stderr", None) or str(exc)
         print(
             f"error: could not prepare the pinned Superpowers checkout: {detail.strip()}",
@@ -335,7 +337,6 @@ def main(argv=None) -> int:
             return 1
 
     install_instructions(args.home)
-    sources = installation_contract.workflow_sources(workflow)
     problems = []
     for installed in destinations:
         problems.extend(

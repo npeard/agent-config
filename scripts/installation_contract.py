@@ -130,9 +130,12 @@ def workflow_sources(checkout: Path) -> dict[str, Path]:
     Tracked files only, matching workflow_pin_problem: an untracked
     skills/x/SKILL.md passes verification and must not be linked as a skill.
     """
-    listed = gitutil.run(
-        checkout, "ls-files", "-z", "--", "skills/*/SKILL.md", timeout=5
-    )
+    try:
+        listed = gitutil.run(
+            checkout, "ls-files", "-z", "--", "skills/*/SKILL.md", timeout=5
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise LookupError(f"cannot list skills in {checkout}: {exc}") from exc
     return {
         WORKFLOW_PREFIX + parts[1]: checkout / "skills" / parts[1]
         for name in sorted(listed.split("\0"))
@@ -164,7 +167,7 @@ def workflow_pin_problem(checkout: Path) -> str | None:
             )
             if not dirty and workflow_sources(checkout):
                 return None
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, LookupError, subprocess.SubprocessError):
         return CANNOT_VERIFY
     return MODIFIED
 
