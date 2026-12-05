@@ -220,7 +220,10 @@ def prompt_submit(data, cwd):
     if not required_kinds(changed) or missing(changed, events):
         return
     # Loaded last: friction is a large script and most prompts end above.
-    friction = load_script("friction")  # the one definition of typed text
+    try:
+        friction = load_script("friction")  # the one definition of typed text
+    except Exception:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
+        return
     if friction.human_text({"content": data["prompt"]}):
         # No same-mark dedup: the hand-off empties missing(), so a repeat only
         # follows reviews rerun since, which must close their own cycle.

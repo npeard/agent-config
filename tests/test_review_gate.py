@@ -515,3 +515,18 @@ def test_prompt_on_default_branch_never_loads_the_friction_script(
     run_git(repo, "checkout", "-q", "main")
     prompt()
     assert "friction" not in loaded
+
+
+def test_unloadable_friction_script_exits_silently(repo, prompt, monkeypatch):
+    commit(repo, "a.py")
+    review(repo)
+    real = gate.load_script
+
+    def load(name):
+        if name == "friction":
+            raise SyntaxError("broken")
+        return real(name)
+
+    monkeypatch.setattr(gate, "load_script", load)
+    prompt()  # raises if the failure escapes
+    assert "handoff" not in log_text(repo)
