@@ -129,7 +129,9 @@ def test_a_git_directory_is_the_trace_dir_without_running_git(tmp_path, monkeypa
         raise AssertionError("ran git")
 
     monkeypatch.setattr(subprocess, "run", ran)
-    assert hook_lib.trace_git_dir(tmp_path, probe=True) == str(tmp_path / ".git")
+    assert hook_lib.trace_git_dir(tmp_path, probe=True, timeout=5) == str(
+        tmp_path / ".git"
+    )
 
 
 def test_a_worktree_trace_dir_comes_from_git_only_when_probing(tmp_path):
@@ -138,10 +140,10 @@ def test_a_worktree_trace_dir_comes_from_git_only_when_probing(tmp_path):
         ["git", "init", "-q", "--separate-git-dir", str(git_dir), str(tmp_path / "w")],
         check=True,
     )
-    found = hook_lib.trace_git_dir(tmp_path / "w", probe=True)
+    found = hook_lib.trace_git_dir(tmp_path / "w", probe=True, timeout=5)
     assert Path(found).resolve() == git_dir.resolve()
-    assert hook_lib.trace_git_dir(tmp_path / "w", probe=False) is None
+    assert hook_lib.trace_git_dir(tmp_path / "w", probe=False, timeout=5) is None
 
 
 def test_no_repo_means_no_trace_dir(tmp_path):
-    assert hook_lib.trace_git_dir(tmp_path, probe=True) is None
+    assert hook_lib.trace_git_dir(tmp_path, probe=True, timeout=5) is None

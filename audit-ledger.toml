@@ -134,12 +134,10 @@ cause = "working-as-designed"
 outcome = "tier-0"
 finding_id = "b35d4f409c85"
 note = """
-Re-keyed 2026-12-06 again: the git lookup moved to hook_lib.trace_git_dir, so
-the hook itself no longer runs a subprocess; the decision is unchanged.
-
-Re-keyed 2026-12-06: the hook now also runs `git rev-parse --absolute-git-dir`
-to find the client-smoke trace file. Its output is only a path handed to
-hook_lib.trace and is never emitted, so the decision below is unchanged.
+Re-keyed 2026-12-06: the hook calls hook_lib.trace_git_dir (5 s timeout),
+which runs `git rev-parse --absolute-git-dir` to find the client-smoke trace
+file. The output is only a path handed to hook_lib.trace and is never emitted,
+so the decision below is unchanged.
 
 Re-decided 2026-08-21 after the previous note turned out to be wrong, and the
 way it was wrong is the lesson. It read: "whose payload is capped at 60

@@ -9,6 +9,11 @@ change, then reads what the hooks wrote to the repo's opt-in trace file
 (hook_lib.trace) rather than anything the model said. It needs the user's
 logins and spends a little usage, so it is never part of `pixi run test`
 or CI.
+
+Known limit: a SIGTERM sent to this script alone, or a helper a session leaves
+running after a normal exit, can outlive the run. Each session is bounded by
+--timeout (and Claude's spend cap); a terminal Ctrl-C or hangup reaches the
+session directly.
 """
 
 from __future__ import annotations

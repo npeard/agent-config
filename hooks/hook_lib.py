@@ -311,12 +311,13 @@ TRACE_NAME = "agent-config-hook-trace"
 GIT_PROBE_TIMEOUT = 1.5
 
 
-def trace_git_dir(cwd, *, probe: bool) -> "str | None":
+def trace_git_dir(cwd, *, probe: bool, timeout: float) -> "str | None":
     """Where `trace` should write for a session in `cwd`, or None.
 
     An ordinary checkout's `.git` directory needs no git call; a worktree
     (where `.git` is a file) or a subdirectory asks git, unless `probe` is
-    False because git already stalled. Any failure just means no trace.
+    False because git already stalled;
+    `timeout` bounds that one call, and each hook passes its own budget. Any failure just means no trace.
     """
     plain = Path(cwd) / ".git"
     if plain.is_dir():
@@ -331,7 +332,7 @@ def trace_git_dir(cwd, *, probe: bool) -> "str | None":
             cwd=cwd,
             capture_output=True,
             text=True,
-            timeout=GIT_PROBE_TIMEOUT,
+            timeout=timeout,
             check=True,
         ).stdout.strip()
     except (subprocess.SubprocessError, OSError):

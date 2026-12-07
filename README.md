@@ -124,7 +124,9 @@ git checkout --detach vX.Y.Z
 
 Before tagging, run `pixi run client-smoke` on a machine logged in to
 Claude Code and Codex: it checks that the real CLIs still fire the hooks
-and find the skills.
+and find the skills. A SIGTERM sent to the script alone, or a helper a
+session leaves running, can outlive the run; each session is bounded by
+`--timeout`.
 
 **Upgrade** by selecting the newer tag and installing again. Native
 skill links and hook registrations converge to that release, and your

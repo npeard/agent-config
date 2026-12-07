@@ -145,7 +145,7 @@ def not_evaluated(data, event, why, key, git_dir, probe):
         sys.stdout.flush()
         if not git_dir:
             cwd = data.get("cwd") or Path.cwd()
-            git_dir = hook_lib.trace_git_dir(cwd, probe=probe)
+            git_dir = hook_lib.trace_git_dir(cwd, probe=probe, timeout=PROBE_TIMEOUT)
         if git_dir:
             hook_lib.trace(git_dir, "review-gate", "Stop", "block-unevaluable")
 
@@ -177,8 +177,9 @@ def on_feature_branch(cwd):
     return default is not None and branch != default
 
 
-# Up to four probe calls (the trace lookup among them), 6 s in all, stay well
-# inside the hosts' 10 s hook timeout.
+# On the recorder-load-failure path: symbolic-ref, up to three default-branch
+# queries and the trace lookup, five calls and 7.5 s in all, stay inside the
+# hosts' 10 s hook timeout.
 PROBE_TIMEOUT = hook_lib.GIT_PROBE_TIMEOUT
 
 

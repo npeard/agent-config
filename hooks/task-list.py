@@ -225,7 +225,7 @@ def main():
         # both cite this file as guarding "the identical call"; it did not.
         payload = {}
     root = Path(payload.get("cwd") or Path.cwd())
-    git_dir = hook_lib.trace_git_dir(root, probe=True)
+    git_dir = hook_lib.trace_git_dir(root, probe=True, timeout=5)
     if git_dir:
         hook_lib.trace(
             git_dir,
