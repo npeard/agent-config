@@ -10,10 +10,9 @@ change, then reads what the hooks wrote to the repo's opt-in trace file
 logins and spends a little usage, so it is never part of `pixi run test`
 or CI.
 
-Known limit: a SIGTERM sent to this script alone, or a helper a session leaves
-running after a normal exit, can outlive the run. Each session is bounded by
---timeout (and Claude's spend cap); a terminal Ctrl-C or hangup reaches the
-session directly.
+Known limit: SIGTERM and terminal signals clean up the session tree, but a
+helper a session leaves running after a normal exit is not killed and is
+unbounded (Claude's spend cap applies to Claude only; Codex has none).
 """
 
 from __future__ import annotations
@@ -197,6 +196,12 @@ def run_session(
             )
         except OSError as err:
             return Check("FAIL", name, f"could not start: {err}")
+        # SIGTERM sent to this script alone does not reach the session, so
+        # turn it into SystemExit for the cleanup below; an ignored SIGTERM
+        # (nohup) stays ignored.
+        previous = signal.getsignal(signal.SIGTERM)
+        if previous != signal.SIG_IGN:
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
         try:
             returncode = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -205,6 +210,8 @@ def run_session(
         except BaseException:
             kill_tree(proc)
             raise
+        finally:
+            signal.signal(signal.SIGTERM, previous)
     if returncode:
         return Check("FAIL", name, f"exited {returncode}; see {log}")
     return Check("PASS", name, f"exited 0; log {log}")

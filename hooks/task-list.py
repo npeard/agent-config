@@ -31,6 +31,9 @@ from pathlib import Path
 
 import hook_lib
 
+# Only worktrees and subdirectories pay for the git probe; a shorter timeout
+# made client-smoke report a false task-list FAIL on a cold filesystem.
+PROBE_TIMEOUT = 5
 MAX_TASKS = 20
 MAX_DEF = 60
 # A name longer than this is not a task anyone types, so refusing it bounds
@@ -225,7 +228,7 @@ def main():
         # both cite this file as guarding "the identical call"; it did not.
         payload = {}
     root = Path(payload.get("cwd") or Path.cwd())
-    git_dir = hook_lib.trace_git_dir(root, probe=True, timeout=5)
+    git_dir = hook_lib.trace_git_dir(root, probe=True, timeout=PROBE_TIMEOUT)
     if git_dir:
         hook_lib.trace(
             git_dir,

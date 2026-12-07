@@ -304,6 +304,33 @@ def test_ctrl_c_during_the_wait_kills_the_session_tree(monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process tree")
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_sigterm_during_the_wait_kills_the_session_tree(monkeypatch, tmp_path):
+    pidfile = tmp_path / "child.pid"
+    fake = tmp_path / "fake_claude.py"
+    fake.write_text(FAKE)
+    monkeypatch.setenv("FAKE_CLAUDE_ARGS", str(tmp_path / "args.json"))
+    monkeypatch.setenv("FAKE_CLAUDE_SLEEP", "60")
+    monkeypatch.setenv("FAKE_CLAUDE_CHILD_PID", str(pidfile))
+    real_wait = subprocess.Popen.wait
+
+    def wait(self, timeout=None):
+        if timeout is None:
+            return real_wait(self)
+        wait_for(pidfile)
+        os.kill(os.getpid(), signal.SIGTERM)
+        return real_wait(self, 30)
+
+    monkeypatch.setattr(subprocess.Popen, "wait", wait)
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(SystemExit):
+        client_smoke.run_session(
+            "x", [sys.executable, str(fake)], tmp_path, tmp_path / "log", 60, None
+        )
+    assert signal.getsignal(signal.SIGTERM) == before
+    assert_gone(int(pidfile.read_text()))
+
+
 @pytest.mark.parametrize("error", [ProcessLookupError, PermissionError])
 def test_a_tree_member_that_cannot_be_signalled_is_skipped(monkeypatch, error):
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])

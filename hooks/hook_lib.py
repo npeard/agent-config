@@ -316,8 +316,8 @@ def trace_git_dir(cwd, *, probe: bool, timeout: float) -> "str | None":
 
     An ordinary checkout's `.git` directory needs no git call; a worktree
     (where `.git` is a file) or a subdirectory asks git, unless `probe` is
-    False because git already stalled;
-    `timeout` bounds that one call, and each hook passes its own budget. Any failure just means no trace.
+    False because git already stalled; `timeout` bounds that one call, and
+    each hook passes its own budget. Any failure just means no trace.
     """
     plain = Path(cwd) / ".git"
     if plain.is_dir():

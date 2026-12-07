@@ -118,8 +118,8 @@ handed code transcribes it; one that is handed a clear contract and its
 tests arrives at the implementation and catches spec errors on the way.
 Give every correctness target a tolerance: an unbounded one ("no
 orphaned processes") makes every edge "important". The spec ends with an
-**Accepted limitations** section of fail-closed tolerances decided up
-front.
+**Accepted limitations** section of fail-closed tolerances, grown in
+review.
 
 Specs stay gitignored under `docs/superpowers/`, so **hand subagents
 absolute paths** -- a worktree does not contain the parent checkout's
@@ -316,7 +316,8 @@ prompt hook), so progress turns do not consume them.
 7. **Re-run Verify (step 5)** on the tree `simplify-changes` left, and
    record it: `V=$(review-gate-record snapshot)` before, then
    `review-gate-record verify --from "$V"` after it passes.
-8. Loop only on surviving correctness findings, over the fix diff.
+8. Loop only on surviving findings (correctness, not moved to Accepted
+   limitations), over the fix diff.
 
 **Results reviewer.** Before presenting results, dispatch a fresh
 subagent given only the results, the question and the run config, not
@@ -333,12 +334,11 @@ it, then re-enter at step 4 with tests and a phase review.
 
 **Loop on correctness only, over the fix diff.** High effort surfaces
 uncertain findings, so re-reviews run at medium; quality findings belong
-to `simplify-changes`. Leave when no correctness finding survives and
-verification passes. Escalate, reporting the state plainly, when the
+to `simplify-changes`. Leave when no correctness finding survives
+outside Accepted limitations and verification passes. Escalate when the
 same finding recurs after two fix attempts, a finding implies the spec
 was wrong, or three full rounds have completed. Rounds count per
-hand-off, not per approval: a user "proceed" does not reset the cap, and
-say when you are past it.
+hand-off: a user "proceed" does not reset the cap; say when past it.
 
 **A capacity error is not a round.** A 529 or timeout means the review
 never ran: retry with backoff; it counts as neither round nor thrash.

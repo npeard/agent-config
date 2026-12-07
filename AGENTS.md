@@ -42,8 +42,10 @@ a host without the superpowers plugin (Codex), run
 checkout and follow the SKILL.md whose path it prints.
 
 Before every hand-off, follow-ups included: local code review at high
-effort, then `simplify-changes`, then verification of the resulting
-tree. The `review-gate` hook blocks a hand-off that lacks them.
+effort once over the whole branch (a re-review of a fix diff after it
+runs at medium, correctness only), then `simplify-changes`, then
+verification of the resulting tree. The `review-gate` hook blocks a
+hand-off that lacks them.
 
 Stop for me at only two points: the finished spec and the final report.
 Between them act autonomously, overriding the per-section gates in

@@ -178,8 +178,9 @@ def on_feature_branch(cwd):
 
 
 # On the recorder-load-failure path: symbolic-ref, up to three default-branch
-# queries and the trace lookup, five calls and 7.5 s in all, stay inside the
-# hosts' 10 s hook timeout.
+# queries and the trace lookup, five calls and 7.5 s in all. The 7.5 s sums
+# subprocess timeouts only, leaving roughly 2.5 s for interpreter start-up and
+# loads inside the hosts' 10 s hook timeout.
 PROBE_TIMEOUT = hook_lib.GIT_PROBE_TIMEOUT
 
 
