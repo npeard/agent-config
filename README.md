@@ -122,6 +122,10 @@ git checkout --detach vX.Y.Z
 ./install.sh
 ```
 
+Before tagging, run `pixi run client-smoke` on a machine logged in to
+Claude Code and Codex: it checks that the real CLIs still fire the hooks
+and find the skills.
+
 **Upgrade** by selecting the newer tag and installing again. Native
 skill links and hook registrations converge to that release, and your
 own skills, roles and hooks are left in place.

@@ -252,6 +252,24 @@ def test_stop_blocks_once_when_missing(repo, stop):
     assert stop() is None
 
 
+def test_block_is_traced_only_where_a_trace_file_opts_in(repo, monkeypatch, capsys):
+    """The client-smoke observable: a block appends one line to an existing
+    trace file, and a repo without one never gains it."""
+    commit(repo, "a.py")
+    trace = repo / ".git" / "agent-config-hook-trace"
+
+    def block():
+        # A fresh session each time, since a session is blocked only once.
+        payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
+        return hook(payload, repo, monkeypatch, capsys)["decision"]
+
+    assert block() == "block"
+    assert not trace.exists()
+    trace.write_text("")
+    assert block() == "block"
+    assert trace.read_text() == "review-gate\tStop\tblock\n"
+
+
 def test_stop_on_default_branch_passes(git_repo, monkeypatch, capsys):
     commit(git_repo, "a.py")
     assert hook({"hook_event_name": "Stop"}, git_repo, monkeypatch, capsys) is None

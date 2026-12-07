@@ -94,6 +94,7 @@ def stop(data, recorder, state, required, events, handoff_on_stop):
         return
     key = cycle(state.branch, events)
     if hook_lib.claim_for("review-gate", data.get("session_id"), None, key):
+        hook_lib.trace(state.git_dir, "review-gate", "Stop", "block")
         print(
             json.dumps(
                 {

@@ -70,6 +70,8 @@ review-gate-record = "python scripts/review_gate_record.py"
 register-hooks = "python scripts/register_hooks.py"
 audit = "python scripts/audit_assets.py"
 capture-codex = "python scripts/capture_codex_exec.py"
+# Manual and pre-release only: drives the real CLIs, so never in test or CI.
+client-smoke = "python scripts/client_smoke.py"
 
 [feature.dev.tasks]
 # default-environment because the report env includes dev, which otherwise

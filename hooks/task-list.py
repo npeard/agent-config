@@ -29,6 +29,8 @@ import re
 import sys
 from pathlib import Path
 
+import hook_lib
+
 MAX_TASKS = 20
 MAX_DEF = 60
 # A name longer than this is not a task anyone types, so refusing it bounds
@@ -223,6 +225,7 @@ def main():
         # both cite this file as guarding "the identical call"; it did not.
         payload = {}
     root = Path(payload.get("cwd") or Path.cwd())
+    hook_lib.trace(root / ".git", "task-list", "SessionStart", "ran")
 
     discovered = discover(root)
     if not discovered:

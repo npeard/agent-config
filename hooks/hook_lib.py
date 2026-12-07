@@ -305,6 +305,28 @@ def claim_for(name: str, session, agent, scope: str) -> bool:
     return claim(name, f"{session}\0{agent or ''}\0{scope}")
 
 
+TRACE_NAME = "agent-config-hook-trace"
+
+
+def trace(git_dir, hook: str, event: str, outcome: str) -> None:
+    """Append `hook event outcome` to <git_dir>/agent-config-hook-trace, if it exists.
+
+    The observable `pixi run client-smoke` reads to tell that a real host ran
+    a hook, without trusting model wording. Opt-in by the file's existence,
+    not an environment variable, because whether a host passes its
+    environment to hooks is itself host behaviour the smoke check must not
+    depend on. Opened without O_CREAT, so no ordinary repo ever gains one.
+    """
+    try:
+        handle = os.open(Path(git_dir) / TRACE_NAME, os.O_WRONLY | os.O_APPEND)
+    except OSError:
+        return
+    try:
+        os.write(handle, f"{hook}\t{event}\t{outcome}\n".encode())
+    finally:
+        os.close(handle)
+
+
 def permission(decision: str, reason: str) -> None:
     """Print the PreToolUse output that answers the tool call with `decision`."""
     print(

@@ -56,6 +56,17 @@ def test_codex_session_start_payload_emits_session_start(tmp_path: Path):
     )
 
 
+def test_session_start_is_traced_where_a_trace_file_opts_in(tmp_path: Path):
+    """The client-smoke observable fires even with no tasks to report."""
+    (tmp_path / ".git").mkdir()
+    trace = tmp_path / ".git" / "agent-config-hook-trace"
+    assert run(tmp_path) == ""
+    assert not trace.exists()
+    trace.write_text("")
+    assert run(tmp_path) == ""
+    assert trace.read_text() == "task-list\tSessionStart\tran\n"
+
+
 class TestSilence:
     def test_no_manifest_emits_nothing(self, tmp_path: Path):
         """A project with no runner should pay nothing, and an empty section
