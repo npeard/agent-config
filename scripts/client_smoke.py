@@ -13,10 +13,11 @@ or CI.
 Known limits (manual tool; accepted): a session is killed with its
 descendants on --timeout or when the wait is interrupted (terminal Ctrl-C
 also reaches it directly, sharing the terminal's process group). A SIGTERM
-to the script alone, an interruption during cleanup, a child reparented
-before cleanup snapshots the tree, or a helper left running after a normal
-exit can outlive the run unbounded (Claude's spend cap covers Claude only;
-Codex has none).
+to the script alone, a SIGHUP (terminal closed while the script runs in the
+background), an interruption during cleanup, a child reparented before
+cleanup snapshots the tree, or a helper left running after a normal exit
+can outlive the run unbounded (Claude's spend cap covers Claude only; Codex
+has none).
 """
 
 from __future__ import annotations
@@ -107,11 +108,8 @@ def workflow_skills() -> tuple[str, ...]:
 def check_skills(host: str, directory: Path) -> Check:
     """Only that each SKILL.md exists in the install directory; whether the
     host discovers them is not observed."""
-    missing = [
-        name
-        for name in workflow_skills()
-        if not (directory / name / "SKILL.md").is_file()
-    ]
+    names = workflow_skills()
+    missing = [name for name in names if not (directory / name / "SKILL.md").is_file()]
     if missing:
         return Check(
             "FAIL",
@@ -121,7 +119,7 @@ def check_skills(host: str, directory: Path) -> Check:
     return Check(
         "PASS",
         f"{host} skills installed",
-        f"{len(workflow_skills())} in {directory}",
+        f"{len(names)} in {directory}",
     )
 
 

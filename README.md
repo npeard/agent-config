@@ -124,13 +124,8 @@ git checkout --detach vX.Y.Z
 
 Before tagging, run `pixi run client-smoke` on a machine logged in to
 Claude Code and Codex: it checks that the real CLIs still fire the hooks
-and find the skills. A session is killed with its descendants on
-`--timeout` or when the wait is interrupted (terminal Ctrl-C also
-reaches it directly, sharing the terminal's process group). A SIGTERM to
-the script alone, an interruption during cleanup, a child reparented
-before cleanup snapshots the tree, or a helper left running after a
-normal exit can outlive the run unbounded (Claude's spend cap covers
-Claude only; Codex has none). Manual tool; accepted.
+and find the skills. Its accepted process-cleanup limits are listed in
+the `scripts/client_smoke.py` docstring.
 
 **Upgrade** by selecting the newer tag and installing again. Native
 skill links and hook registrations converge to that release, and your
