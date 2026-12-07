@@ -18,12 +18,14 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import installation_contract
 
@@ -41,14 +43,19 @@ PROMPT = (
 NAMED_SKILLS = ("simplify-changes",)
 SPINE_SKILLS = ("workflow-orchestration", "writing-orchestration")
 SESSION_STARTED = ("task-list", "SessionStart", "ran")
-GATE_BLOCKED = ("review-gate", "Stop", "block")
+# Either is the gate working: an unreviewed hand-off, or a gate that could not
+# read git and blocked rather than pass silently.
+GATE_BLOCKS = (
+    ("review-gate", "Stop", "block"),
+    ("review-gate", "Stop", "block-unevaluable"),
+)
 CODEX_TRUST_REPAIR = "open `codex`, run /hooks and approve this repo's hooks"
 INSTALL_REPAIR = f"run install.py from {REPO}"
 
 
 @dataclass(frozen=True)
 class Check:
-    status: str  # PASS, FAIL or SKIP
+    status: Literal["PASS", "FAIL", "SKIP"]
     name: str
     reason: str
 
@@ -106,29 +113,56 @@ def check_skills(host: str, directory: Path) -> Check:
     return Check("PASS", f"{host} skills", f"{len(workflow_skills())} in {directory}")
 
 
+def kill_group(proc: subprocess.Popen) -> None:
+    """Kill the session and everything it spawned: the native codex under its
+    npm wrapper is a grandchild that would otherwise keep running and billing."""
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+            capture_output=True,
+            check=False,
+        )
+    else:
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()
+
+
 def run_session(
-    host: str, argv: list[str], repo: Path, log: Path, timeout: float
+    host: str,
+    argv: list[str],
+    repo: Path,
+    log: Path,
+    timeout: float,
+    env: dict[str, str] | None,
 ) -> Check:
     """Run one headless session. Output goes only to `log`: the verdicts
     come from the trace, and model text is not this report's to print."""
     name = f"{host} session"
+    group = (
+        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        if sys.platform == "win32"
+        else {"start_new_session": True}
+    )
     with log.open("wb") as out:
         try:
-            done = subprocess.run(
+            proc = subprocess.Popen(
                 argv,
                 cwd=repo,
+                env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 stderr=subprocess.STDOUT,
-                timeout=timeout,
-                check=False,
+                **group,
             )
-        except subprocess.TimeoutExpired:
-            return Check("FAIL", name, f"timed out after {timeout:g}s; see {log}")
         except OSError as err:
             return Check("FAIL", name, f"could not start: {err}")
-    if done.returncode:
-        return Check("FAIL", name, f"exited {done.returncode}; see {log}")
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_group(proc)
+            return Check("FAIL", name, f"timed out after {timeout:g}s; see {log}")
+    if returncode:
+        return Check("FAIL", name, f"exited {returncode}; see {log}")
     return Check("PASS", name, f"exited 0; log {log}")
 
 
@@ -138,19 +172,30 @@ def traced(repo: Path) -> set[tuple[str, ...]]:
 
 
 def hook_checks(host: str, events: set[tuple[str, ...]], repair: str) -> list[Check]:
-    return [
-        Check("PASS", f"{host} {label}", "traced")
-        if event in events
-        else Check("FAIL", f"{host} {label}", f"{what}; {repair}")
-        for label, event, what in (
-            ("SessionStart hook", SESSION_STARTED, "task-list.py did not run"),
-            (
-                "review gate at Stop",
-                GATE_BLOCKED,
-                "review-gate.py did not block the unreviewed hand-off",
-            ),
+    checks = []
+    if SESSION_STARTED in events:
+        checks.append(Check("PASS", f"{host} SessionStart hook", "traced"))
+    else:
+        checks.append(
+            Check(
+                "FAIL",
+                f"{host} SessionStart hook",
+                f"task-list.py did not run; {repair}",
+            )
         )
-    ]
+    label = f"{host} review gate at Stop"
+    blocks = [event[2] for event in GATE_BLOCKS if event in events]
+    if blocks:
+        checks.append(Check("PASS", label, f"traced {blocks[0]}"))
+    else:
+        checks.append(
+            Check(
+                "FAIL",
+                label,
+                f"review-gate.py did not block the unreviewed hand-off; {repair}",
+            )
+        )
+    return checks
 
 
 def snake(event: str) -> str:
@@ -168,11 +213,19 @@ def codex_trust_gap(codex_home: Path) -> str:
     hooks_path = codex_home / "hooks.json"
     try:
         groups = json.loads(hooks_path.read_text(encoding="utf-8"))["hooks"]
-        config = tomllib.loads((codex_home / "config.toml").read_text(encoding="utf-8"))
     except (OSError, ValueError, KeyError) as err:
         return f"cannot read Codex hook config ({type(err).__name__}); {INSTALL_REPAIR}"
+    try:
+        config = tomllib.loads((codex_home / "config.toml").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        config = {}  # Codex writes config.toml on first approval
+    except (OSError, ValueError) as err:
+        return f"cannot read Codex hook config ({type(err).__name__}); {INSTALL_REPAIR}"
+    # Codex may key approvals by the resolved path of a symlinked home.
+    spellings = {str(hooks_path), str(hooks_path.resolve())}
     keys = {
-        f"{hooks_path}:{snake(event)}:{g}:{h}": handler.get("command", "")
+        f"{path}:{snake(event)}:{g}:{h}": handler.get("command", "")
+        for path in spellings
         for event, entries in groups.items()
         for g, entry in enumerate(entries)
         for h, handler in enumerate(entry.get("hooks", []))
@@ -192,7 +245,7 @@ def codex_trust_gap(codex_home: Path) -> str:
     return f"approvals exist but no hook ran, so a hook changed since approval; {CODEX_TRUST_REPAIR}"
 
 
-def claude_argv(exe: str, repo: Path) -> list[str]:
+def claude_argv(exe: str) -> list[str]:
     # The cheapest model and a spend cap bound usage; no tools, so a blocked
     # Stop cannot turn into a review run.
     return [
@@ -209,9 +262,9 @@ def claude_argv(exe: str, repo: Path) -> list[str]:
     ]
 
 
-def codex_argv(exe: str, repo: Path) -> list[str]:
+def codex_argv(exe: str) -> list[str]:
     # --ephemeral leaves no session behind; read-only sandboxing keeps a
-    # blocked Stop from editing the repo.
+    # blocked Stop from editing the repo. The session's cwd is the repo.
     return [
         exe,
         "exec",
@@ -220,8 +273,6 @@ def codex_argv(exe: str, repo: Path) -> list[str]:
         "read-only",
         "-c",
         'model_reasoning_effort="low"',
-        "-C",
-        str(repo),
         PROMPT,
     ]
 
@@ -230,17 +281,32 @@ HOSTS = (("claude", claude_argv, 0), ("codex", codex_argv, 1))
 
 
 def smoke_host(
-    host, build, skills_dir: Path, workdir: Path, codex_home: Path, timeout: float
+    host,
+    build,
+    skills_dir: Path,
+    workdir: Path,
+    codex_home: Path,
+    timeout: float,
+    env: dict[str, str] | None,
 ) -> list[Check]:
     exe = shutil.which(host)
     if exe is None:
         return [Check("SKIP", host, f"`{host}` not on PATH")]
     checks = [check_skills(host, skills_dir)]
     repo = workdir / host / "repo"
-    make_repo(repo)
+    try:
+        make_repo(repo)
+    except (subprocess.CalledProcessError, OSError) as err:
+        return [*checks, Check("FAIL", f"{host} setup", f"throwaway repo: {err}")]
     log = workdir / host / "session.log"
-    checks.append(run_session(host, build(exe, repo), repo, log, timeout))
-    events = traced(repo)
+    checks.append(run_session(host, build(exe), repo, log, timeout, env))
+    try:
+        events = traced(repo)
+    except OSError as err:
+        return [
+            *checks,
+            Check("FAIL", f"{host} trace", f"cannot read trace file: {err}"),
+        ]
     if host == "codex":
         if not events:
             reason = codex_trust_gap(codex_home)
@@ -264,19 +330,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--home",
         type=Path,
-        default=Path.home(),
-        help="home directory whose skill links are checked",
+        default=None,
+        help="home directory to check and run the sessions under (default: yours)",
     )
     args = parser.parse_args(argv)
-    # Codex's own convention for relocating its state.
-    codex_home = Path(os.environ.get("CODEX_HOME") or args.home / ".codex")
+    if args.home is None:
+        home = Path.home()
+        # Codex's own convention for relocating its state.
+        codex_home = Path(os.environ.get("CODEX_HOME") or home / ".codex")
+        env = None
+    else:
+        # The sessions, skill check and trust lookup must describe one install.
+        home = args.home
+        codex_home = home / ".codex"
+        env = {
+            **os.environ,
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            "CODEX_HOME": str(codex_home),
+        }
     workdir = Path(tempfile.mkdtemp(prefix="client-smoke-"))
-    destinations = installation_contract.skill_destinations(args.home)
+    destinations = installation_contract.skill_destinations(home)
     checks = [
         check
         for host, build, slot in HOSTS
         for check in smoke_host(
-            host, build, destinations[slot], workdir, codex_home, args.timeout
+            host, build, destinations[slot], workdir, codex_home, args.timeout, env
         )
     ]
     for check in checks:

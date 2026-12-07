@@ -128,7 +128,7 @@ NOT_EVALUATED = (
 )
 
 
-def not_evaluated(data, event, why, key):
+def not_evaluated(data, event, why, key, git_dir):
     """Say so: a gate that could not run must not read as a passed one."""
     print(f"review-gate: {why}; gate not evaluated", file=sys.stderr)
     if (
@@ -138,6 +138,8 @@ def not_evaluated(data, event, why, key):
             "review-gate", data.get("session_id"), None, f"unevaluated\0{key}"
         )
     ):
+        if git_dir:
+            hook_lib.trace(git_dir, "review-gate", "Stop", "block-unevaluable")
         print(
             json.dumps({"decision": "block", "reason": NOT_EVALUATED.format(why=why)})
         )
@@ -222,9 +224,10 @@ def main():
     except Exception as err:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
         if on_feature_branch(cwd):
             why = f"recorder failed to load: {type(err).__name__}"
-            not_evaluated(data, event, why, "")
+            not_evaluated(data, event, why, "", None)
         return
     key = ""  # the cycle, once git has named the branch
+    git_dir = None  # where to trace, once git has named it
     try:
         # Two cheap git calls first: most prompts follow no review, and the
         # snapshot keys every path that differs from the merge base.
@@ -232,6 +235,7 @@ def main():
         where = recorder.checkout(cwd, deadline)
         if not where:
             return
+        git_dir = where.git_dir
         events = recorder.branch_events(where.git_dir, where.branch)
         key = cycle(where.branch, events)
         evaluate(data, event, recorder, where, events, deadline)
@@ -245,7 +249,7 @@ def main():
     ) as error:
         why = unevaluated_reason(recorder, error)
         if why:
-            not_evaluated(data, event, why, key)
+            not_evaluated(data, event, why, key, git_dir)
 
 
 if __name__ == "__main__":

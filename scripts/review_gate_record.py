@@ -537,10 +537,12 @@ def codex_review(directory, current):
     record(current, "code-review", from_state=current.state)
     # codex 0.174 prints the final review to stdout and a transcript repeating it
     # to stderr, so counting both double-counts. A clean review is a summary
-    # paragraph with no `Review comment:` section; a header with no matching
-    # bullet means the format changed, which must never pass as clean.
+    # paragraph with no review-comments section; a header with no matching
+    # bullet, or no stdout at all (bullets then only in the stderr transcript),
+    # means the format changed, which must never pass as clean.
     findings = len(FINDING.findall(result.stdout))
-    if not findings and "Review comment" not in result.stdout:
+    header = re.search(r"review comments?:", result.stdout, re.IGNORECASE)
+    if not findings and result.stdout.strip() and not header:
         print("0 findings (codex printed no review comments)")
         print(f"verdict: clean; recorded code-review on {current.branch}")
     elif findings:

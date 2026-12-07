@@ -10,8 +10,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -24,13 +26,22 @@ HOOKS = REPO_ROOT / "hooks"
 MODEL_TEXT = "model text that must stay in the log"
 
 # Appends FAKE_<HOST>_TRACE's lines to the repo's trace file, as the real
-# hooks would, records argv, and exits FAKE_<HOST>_EXIT after FAKE_<HOST>_SLEEP.
+# hooks would, records argv and env, optionally leaves a long-lived child
+# behind (the npm-wrapper shape), and exits FAKE_<HOST>_EXIT after FAKE_<HOST>_SLEEP.
 FAKE = """
 import json, os, sys, time
 from pathlib import Path
 host = Path(sys.argv[0]).stem.removeprefix("fake_").upper()
 env = lambda key: os.environ.get(f"FAKE_{host}_{key}", "")
-Path(env("ARGS")).write_text(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}))
+Path(env("ARGS")).write_text(json.dumps({
+    "argv": sys.argv[1:],
+    "cwd": os.getcwd(),
+    "env": {k: os.environ.get(k) for k in ("HOME", "CODEX_HOME")},
+}))
+if env("CHILD_PID"):
+    import subprocess
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    Path(env("CHILD_PID")).write_text(str(child.pid))
 time.sleep(float(env("SLEEP") or 0))
 trace = env("TRACE")
 if trace:
@@ -190,6 +201,84 @@ def test_a_stalled_session_times_out(hosts, capsys):
     assert "timed out after 1s" in lines["FAIL  claude session"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_a_timeout_kills_the_whole_process_group(hosts, tmp_path, capsys):
+    pidfile = tmp_path / "child.pid"
+    hosts(capsys, timeout="2", claude={"sleep": "30", "child_pid": str(pidfile)})
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.1)
+    os.kill(pid, signal.SIGKILL)
+    pytest.fail("the grandchild outlived the timed-out session")
+
+
+def test_a_setup_failure_is_a_fail_check_and_the_other_host_still_runs(
+    hosts, capsys, monkeypatch
+):
+    real = client_smoke.make_repo
+
+    def broken(repo):
+        if "claude" in repo.parts:
+            raise subprocess.CalledProcessError(128, ["git", "init"])
+        real(repo)
+
+    monkeypatch.setattr(client_smoke, "make_repo", broken)
+    code, _, lines, _ = hosts(capsys, claude={}, codex={"trace": ALL_HOOKS})
+    assert code == 1
+    assert "git" in lines["FAIL  claude setup"]
+    assert statuses(lines)["codex review gate at Stop"] == "PASS"
+
+
+def test_an_unwritten_trace_file_is_a_fail_check(hosts, capsys, monkeypatch):
+    monkeypatch.setattr(
+        client_smoke, "traced", lambda repo: (repo / "gone").read_text()
+    )
+    code, _, lines, _ = hosts(capsys, claude={})
+    assert code == 1
+    assert "trace" in lines["FAIL  claude trace"]
+
+
+def test_the_unevaluable_block_also_passes_and_is_named(hosts, capsys):
+    unevaluable = "task-list|SessionStart|ran;review-gate|Stop|block-unevaluable"
+    code, _, lines, _ = hosts(capsys, claude={"trace": unevaluable})
+    assert code == 0
+    assert "block-unevaluable" in lines["PASS  claude review gate at Stop"]
+
+
+def test_missing_codex_config_means_no_approvals_yet(hosts, home, capsys):
+    (home / ".codex" / "config.toml").unlink()
+    _, _, lines, _ = hosts(capsys, codex={})
+    assert "hooks not trusted" in lines["FAIL  codex hooks trusted"]
+    assert "/hooks" in lines["FAIL  codex hooks trusted"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks")
+def test_a_symlinked_codex_home_matches_approvals_keyed_by_the_real_path(tmp_path):
+    base = tmp_path / "base"
+    trust_codex(base, approved=True)  # keys name the real directory
+    link = tmp_path / "link"
+    link.symlink_to((base / ".codex").resolve())
+    assert "changed since approval" in client_smoke.codex_trust_gap(link)
+
+
+def test_explicit_home_reaches_the_sessions_and_codex_home_follows_it(
+    hosts, home, capsys
+):
+    _, _, _, called = hosts(
+        capsys, claude={"trace": ALL_HOOKS}, codex={"trace": ALL_HOOKS}
+    )
+    for host in ("claude", "codex"):
+        assert called[host]["env"] == {
+            "HOME": str(home),
+            "CODEX_HOME": str(home / ".codex"),
+        }
+
+
 def test_no_host_on_path_skips_and_passes(hosts, capsys):
     code, _, lines, _ = hosts(capsys)
     assert code == 0
@@ -235,5 +324,5 @@ def test_the_real_hooks_trace_what_the_smoke_reads(tmp_path: Path):
     hook("review-gate.py", repo, "Stop")
     assert client_smoke.traced(repo) == {
         client_smoke.SESSION_STARTED,
-        client_smoke.GATE_BLOCKED,
+        client_smoke.GATE_BLOCKS[0],
     }

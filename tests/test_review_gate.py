@@ -270,6 +270,22 @@ def test_block_is_traced_only_where_a_trace_file_opts_in(repo, monkeypatch, caps
     assert trace.read_text() == "review-gate\tStop\tblock\n"
 
 
+def test_unevaluable_block_is_traced(repo, monkeypatch, capsys):
+    """The cannot-evaluate block is a block too: client-smoke must see it."""
+    commit(repo, "a.py")
+    (repo / ".git" / "agent-config-hook-trace").write_text("")
+
+    def unreadable(*args):
+        raise recorder.SnapshotError("boom")
+
+    monkeypatch.setattr(recorder, "snapshot_of", unreadable)
+    monkeypatch.setattr(gate, "load_script", lambda name: recorder)
+    payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
+    assert hook(payload, repo, monkeypatch, capsys)["decision"] == "block"
+    trace = repo / ".git" / "agent-config-hook-trace"
+    assert trace.read_text() == "review-gate\tStop\tblock-unevaluable\n"
+
+
 def test_stop_on_default_branch_passes(git_repo, monkeypatch, capsys):
     commit(git_repo, "a.py")
     assert hook({"hook_event_name": "Stop"}, git_repo, monkeypatch, capsys) is None
@@ -782,16 +798,36 @@ def test_a_summary_only_review_reports_zero_findings(repo, codex, capsys, monkey
     assert "0 findings" in out and "unverified" not in out
 
 
+@pytest.mark.parametrize(
+    "header", ["Review comment:", "Full review comments:", "REVIEW COMMENTS:"]
+)
 def test_a_review_comment_header_without_bullets_stays_unverified(
-    repo, codex, capsys, monkeypatch
+    repo, codex, capsys, monkeypatch, header
 ):
     commit(repo, "a.py")
     monkeypatch.setenv(
-        "FAKE_CODEX_STDOUT", "Review comment:\n\n1. Unchecked index (a.py:3)\n"
+        "FAKE_CODEX_STDOUT", f"{header}\n\n1. Unchecked index (a.py:3)\n"
     )
-    _, out, _, _ = codex(repo, capsys)
+    code, out, _, _ = codex(repo, capsys)
+    assert code == 0
     assert "0 findings" not in out
     assert "unverified" in out and "read the file" in out
+    assert "verdict: unknown" in out
+    assert "code-review" in log_text(repo)
+
+
+@pytest.mark.parametrize("stdout", ["", "\n  \n"])
+def test_bullets_only_on_stderr_or_empty_stdout_is_never_clean(
+    repo, codex, capsys, monkeypatch, stdout
+):
+    commit(repo, "a.py")
+    monkeypatch.setenv("FAKE_CODEX_STDOUT", stdout)
+    monkeypatch.setenv("FAKE_CODEX_STDERR", "codex\n" + REAL_ONE_FINDING)
+    code, out, _, _ = codex(repo, capsys)
+    assert code == 0
+    assert "verdict: clean" not in out and "0 findings" not in out
+    assert "verdict: unknown" in out and "unverified" in out
+    assert "code-review" in log_text(repo)
 
 
 def test_codex_sandbox_error_is_a_failed_review(repo, codex, capsys, monkeypatch):
