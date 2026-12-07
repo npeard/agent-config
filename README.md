@@ -124,11 +124,13 @@ git checkout --detach vX.Y.Z
 
 Before tagging, run `pixi run client-smoke` on a machine logged in to
 Claude Code and Codex: it checks that the real CLIs still fire the hooks
-and find the skills. A SIGTERM to the script kills the running session
-tree; Ctrl-C and terminal hangup reach the session directly, as it
-shares the terminal's process group. A helper a session leaves running
-after a normal exit is not killed and is unbounded (Claude's spend cap
-covers Claude only).
+and find the skills. A session is killed with its descendants on
+`--timeout` or when the wait is interrupted (terminal Ctrl-C also
+reaches it directly, sharing the terminal's process group). A SIGTERM to
+the script alone, an interruption during cleanup, a child reparented
+before cleanup snapshots the tree, or a helper left running after a
+normal exit can outlive the run unbounded (Claude's spend cap covers
+Claude only; Codex has none). Manual tool; accepted.
 
 **Upgrade** by selecting the newer tag and installing again. Native
 skill links and hook registrations converge to that release, and your

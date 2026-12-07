@@ -307,10 +307,10 @@ prompt hook), so progress turns do not consume them.
    other's output. That skill sanctions this in `branch` mode only;
    `phase` mode is a leaf.
 5. If steps 3-4 changed the tree, run local review once more over the
-   fix diff at medium effort, correctness only, recorded as step 1: the
-   gate requires simplification to start from the tree that was
-   reviewed. A clean first review needs no second. This holds on every
-   host; only the recording command differs.
+   fix diff at medium effort, correctness only, recorded as in step 1:
+   the gate requires simplification to start from the reviewed tree. A
+   clean first review needs no second. This holds on every host; only
+   the recording command differs.
 6. `simplify-changes` -- reuse, complexity, efficiency, altitude. It
    *applies* its own edits rather than reporting them, so it cannot be
    gated by the filter above; read its diff and revert brevity that
@@ -329,7 +329,7 @@ its findings before presenting, then
 `review-gate-record results-review`.
 
 **Findings massed in the last fix mean stop patching.** Spread across
-the branch, review is working; massed in the last fix, it added
+the branch, review is working; massed in the last fix, that fix added
 machinery. Write a short design note (invariants plus Accepted
 limitations), prefer removing the mechanism to hardening it, then
 re-enter at step 4 with tests and a phase review.

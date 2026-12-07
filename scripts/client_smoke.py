@@ -10,10 +10,13 @@ change, then reads what the hooks wrote to the repo's opt-in trace file
 logins and spends a little usage, so it is never part of `pixi run test`
 or CI.
 
-Known limits: a SIGTERM to this script kills the running session tree.
-Ctrl-C and terminal hangup reach the session directly, since it shares the
-terminal's process group. A helper a session leaves running after a normal
-exit is not killed and is unbounded (Claude's spend cap covers Claude only).
+Known limits (manual tool; accepted): a session is killed with its
+descendants on --timeout or when the wait is interrupted (terminal Ctrl-C
+also reaches it directly, sharing the terminal's process group). A SIGTERM
+to the script alone, an interruption during cleanup, a child reparented
+before cleanup snapshots the tree, or a helper left running after a normal
+exit can outlive the run unbounded (Claude's spend cap covers Claude only;
+Codex has none).
 """
 
 from __future__ import annotations
@@ -183,40 +186,28 @@ def run_session(
     come from the trace, and model text is not this report's to print."""
     name = f"{host} session"
     # The session stays in the caller's process group, so a terminal's Ctrl-C
-    # and hangup reach it directly. A session that exits normally is left
-    # alone: once reaped, its pids could be reused by unrelated processes.
-    # SIGTERM sent to this script alone does not reach the session, so turn
-    # it into SystemExit for the cleanup below; an ignored SIGTERM (nohup)
-    # stays ignored. Installed before Popen so no window leaves a started
-    # session unprotected.
-    previous = signal.getsignal(signal.SIGTERM)
-    if previous != signal.SIG_IGN:
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
-    try:
-        with log.open("wb") as out:
-            try:
-                proc = subprocess.Popen(
-                    argv,
-                    cwd=repo,
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                )
-            except OSError as err:
-                return Check("FAIL", name, f"could not start: {err}")
-            try:
-                returncode = proc.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                kill_tree(proc)
-                return Check("FAIL", name, f"timed out after {timeout:g}s; see {log}")
-            except BaseException:
-                # Ignore a second SIGTERM so it cannot interrupt the cleanup.
-                signal.signal(signal.SIGTERM, signal.SIG_IGN)
-                kill_tree(proc)
-                raise
-    finally:
-        signal.signal(signal.SIGTERM, previous)
+    # reaches it directly. A session that exits normally is left alone: once
+    # reaped, its pids could be reused by unrelated processes.
+    with log.open("wb") as out:
+        try:
+            proc = subprocess.Popen(
+                argv,
+                cwd=repo,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+            )
+        except OSError as err:
+            return Check("FAIL", name, f"could not start: {err}")
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+            return Check("FAIL", name, f"timed out after {timeout:g}s; see {log}")
+        except BaseException:
+            kill_tree(proc)
+            raise
     if returncode:
         return Check("FAIL", name, f"exited {returncode}; see {log}")
     return Check("PASS", name, f"exited 0; log {log}")
@@ -439,7 +430,6 @@ def main(argv: list[str] | None = None) -> int:
     ]
     for check in checks:
         print(f"{check.status}  {check.name}: {check.reason}")
-    print(f"logs: {workdir}")
     return 1 if any(check.status == "FAIL" for check in checks) else 0
 
 
