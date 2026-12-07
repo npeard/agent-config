@@ -506,18 +506,3 @@ busy-machine report carries only numeric CPU usage and process IDs. The
 compute gate compares the git HEAD and review-file contents and uses a fixed
 reason.
 """
-
-[[decision]]
-asset = "hooks/review-gate.py"
-principle = 5
-date = "2026-12-06"
-cause = "working-as-designed"
-outcome = "tier-0"
-finding_id = "8411aa0c1814"
-note = """
-The only subprocess is the `git rev-parse --absolute-git-dir` fallback that
-locates the client-smoke trace file for an unevaluable block; its output is a
-path handed to hook_lib.trace and never emitted. Every block reason and stderr
-line is built from fixed names and fixed `why` strings (the hook docstring
-states this trust boundary), so repo text cannot reach agent context.
-"""
