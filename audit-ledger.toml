@@ -132,8 +132,12 @@ principle = 5
 date = "2026-08-27"
 cause = "working-as-designed"
 outcome = "tier-0"
-finding_id = "b35d4f409c85"
+finding_id = "88bd756275c2"
 note = """
+Re-keyed 2026-12-06: the hook now also runs `git rev-parse --absolute-git-dir`
+to find the client-smoke trace file. Its output is only a path handed to
+hook_lib.trace and is never emitted, so the decision below is unchanged.
+
 Re-decided 2026-08-21 after the previous note turned out to be wrong, and the
 way it was wrong is the lesson. It read: "whose payload is capped at 60
 characters ... if the cap is ever raised the sha changes and this returns."
@@ -500,4 +504,19 @@ The thread-cap denial echoes the command the agent itself issued. The
 busy-machine report carries only numeric CPU usage and process IDs. The
 compute gate compares the git HEAD and review-file contents and uses a fixed
 reason.
+"""
+
+[[decision]]
+asset = "hooks/review-gate.py"
+principle = 5
+date = "2026-12-06"
+cause = "working-as-designed"
+outcome = "tier-0"
+finding_id = "8411aa0c1814"
+note = """
+The only subprocess is the `git rev-parse --absolute-git-dir` fallback that
+locates the client-smoke trace file for an unevaluable block; its output is a
+path handed to hook_lib.trace and never emitted. Every block reason and stderr
+line is built from fixed names and fixed `why` strings (the hook docstring
+states this trust boundary), so repo text cannot reach agent context.
 """
