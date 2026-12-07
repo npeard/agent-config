@@ -131,8 +131,10 @@ def kill_group(proc: subprocess.Popen) -> None:
     else:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass  # exited between the timeout and the kill
+        except OSError:
+            # The group may be gone, or empty with its id reused (EPERM);
+            # either way the session's own check must not become a crash.
+            pass
     proc.wait()
 
 
@@ -152,32 +154,39 @@ def run_session(
         if sys.platform == "win32"
         else {"start_new_session": True}
     )
-    with log.open("wb") as out:
-        try:
-            proc = subprocess.Popen(
-                argv,
-                cwd=repo,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                **group,
+    # The group is separate, so Ctrl-C, SIGTERM and SIGHUP no longer reach the
+    # session: kill it on every exit path, normal ones included, or a
+    # wrapper's grandchild outlives it and keeps billing. The handlers go in
+    # before Popen so no signal can land between the start and the guard.
+    signums = [signal.SIGTERM, getattr(signal, "SIGHUP", None)]
+    previous = {}
+    try:
+        for signum in filter(None, signums):
+            previous[signum] = signal.signal(
+                signum, lambda signum, frame: sys.exit(128 + signum)
             )
-        except OSError as err:
-            return Check("FAIL", name, f"could not start: {err}")
-        # The group is separate, so Ctrl-C and SIGTERM no longer reach the
-        # session: kill it on every exit path, normal ones included, or a
-        # wrapper's grandchild outlives it and keeps billing.
-        previous = signal.signal(
-            signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum)
-        )
-        try:
-            returncode = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return Check("FAIL", name, f"timed out after {timeout:g}s; see {log}")
-        finally:
-            kill_group(proc)
-            signal.signal(signal.SIGTERM, previous)
+        with log.open("wb") as out:
+            try:
+                proc = subprocess.Popen(
+                    argv,
+                    cwd=repo,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=out,
+                    stderr=subprocess.STDOUT,
+                    **group,
+                )
+            except OSError as err:
+                return Check("FAIL", name, f"could not start: {err}")
+            try:
+                returncode = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                return Check("FAIL", name, f"timed out after {timeout:g}s; see {log}")
+            finally:
+                kill_group(proc)
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
     if returncode:
         return Check("FAIL", name, f"exited {returncode}; see {log}")
     return Check("PASS", name, f"exited 0; log {log}")
@@ -188,7 +197,12 @@ def traced(repo: Path) -> set[tuple[str, ...]]:
     return {tuple(line.split("\t")) for line in text.splitlines()}
 
 
-def hook_checks(host: str, events: set[tuple[str, ...]], repair: str) -> list[Check]:
+def hook_checks(
+    host: str, events: set[tuple[str, ...]], hint: str, log: Path
+) -> list[Check]:
+    """`hint` is a {hook} template; the log path is appended after formatting,
+    because a path may itself hold braces."""
+    see = f"see {log}"
     checks = []
     if SESSION_STARTED in events:
         checks.append(Check("PASS", f"{host} SessionStart hook", "traced"))
@@ -197,7 +211,7 @@ def hook_checks(host: str, events: set[tuple[str, ...]], repair: str) -> list[Ch
             Check(
                 "FAIL",
                 f"{host} SessionStart hook",
-                "task-list.py did not run; " + repair.format(hook="task-list.py"),
+                "task-list.py did not run; " + hint.format(hook="task-list.py") + see,
             )
         )
     label = f"{host} review gate at Stop"
@@ -211,7 +225,7 @@ def hook_checks(host: str, events: set[tuple[str, ...]], repair: str) -> list[Ch
                 "FAIL",
                 label,
                 f"traced {GATE_UNEVALUABLE[2]}: the gate could not evaluate the "
-                "smoke repo; " + repair.format(hook="review-gate.py"),
+                "smoke repo; " + hint.format(hook="review-gate.py") + see,
             )
         )
     else:
@@ -220,7 +234,8 @@ def hook_checks(host: str, events: set[tuple[str, ...]], repair: str) -> list[Ch
                 "FAIL",
                 label,
                 "review-gate.py did not block the unreviewed hand-off; "
-                + repair.format(hook="review-gate.py"),
+                + hint.format(hook="review-gate.py")
+                + see,
             )
         )
     return checks
@@ -344,12 +359,12 @@ def smoke_host(
                 Check("SKIP", "codex hook checks", "no Codex hook ran"),
             ]
         checks.append(Check("PASS", "codex hooks trusted", "a hook ran"))
-    repair = (
+    hint = (
         "run install.py; check ~/.claude/settings.json registers {hook}; "
         if host == "claude"
         else ""
-    ) + f"see {log}"
-    return checks + hook_checks(host, events, repair)
+    )
+    return checks + hook_checks(host, events, hint, log)
 
 
 def main(argv: list[str] | None = None) -> int:

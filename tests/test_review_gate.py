@@ -286,6 +286,41 @@ def test_unevaluable_block_is_traced(repo, monkeypatch, capsys):
     assert trace.read_text() == "review-gate\tStop\tblock-unevaluable\n"
 
 
+def test_an_ordinary_repo_is_traced_without_probing_git(repo, monkeypatch, capsys):
+    commit(repo, "a.py")
+    trace = repo / ".git" / "agent-config-hook-trace"
+    trace.write_text("")
+
+    def broken(name):
+        raise ImportError(name)
+
+    def probed(cwd):
+        raise AssertionError("probed git")
+
+    monkeypatch.setattr(gate, "load_script", broken)
+    monkeypatch.setattr(gate, "on_feature_branch", lambda cwd: True)
+    monkeypatch.setattr(gate, "probe_git_dir", probed)
+    payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
+    assert hook(payload, repo, monkeypatch, capsys)["decision"] == "block"
+    assert trace.read_text() == "review-gate\tStop\tblock-unevaluable\n"
+
+
+def test_no_probe_after_a_git_timeout(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".git").write_text("gitdir: elsewhere\n")  # a worktree's file
+
+    def stalled(cwd, deadline):
+        raise subprocess.TimeoutExpired("git", 1)
+
+    def probed(cwd):
+        raise AssertionError("probed git")
+
+    monkeypatch.setattr(recorder, "checkout", stalled)
+    monkeypatch.setattr(gate, "load_script", lambda name: recorder)
+    monkeypatch.setattr(gate, "probe_git_dir", probed)
+    payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
+    assert hook(payload, tmp_path, monkeypatch, capsys)["decision"] == "block"
+
+
 def test_trace_failure_never_costs_the_block(repo, monkeypatch, capsys):
     commit(repo, "a.py")
 
@@ -849,6 +884,16 @@ def test_a_review_comment_header_without_bullets_stays_unverified(
     assert "unverified" in out and "read the file" in out
     assert "verdict: unknown" in out
     assert "code-review" in log_text(repo)
+
+
+def test_prose_mentioning_review_comments_is_still_clean(
+    repo, codex, capsys, monkeypatch
+):
+    commit(repo, "a.py")
+    monkeypatch.setenv("FAKE_CODEX_STDOUT", "I have no review comments.\n")
+    code, out, _, _ = codex(repo, capsys)
+    assert code == 0
+    assert "0 findings" in out and "verdict: clean" in out
 
 
 @pytest.mark.parametrize("stdout", ["", "\n  \n"])

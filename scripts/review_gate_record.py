@@ -541,7 +541,12 @@ def codex_review(directory, current):
     # bullet, or no stdout at all (bullets then only in the stderr transcript),
     # means the format changed, which must never pass as clean.
     findings = len(FINDING.findall(result.stdout))
-    header = re.search(r"review comments?\b", result.stdout, re.IGNORECASE)
+    # A header line only: prose such as "I have no review comments." is clean.
+    header = re.search(
+        r"^[\s#*_>]*(?:full\s+)?review comments?\b",
+        result.stdout,
+        re.IGNORECASE | re.MULTILINE,
+    )
     if not findings and result.stdout.strip() and not header:
         print("0 findings (codex printed no review comments)")
         print(f"verdict: clean; recorded code-review on {current.branch}")

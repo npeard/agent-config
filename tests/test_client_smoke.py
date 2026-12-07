@@ -284,12 +284,51 @@ def test_sigterm_kills_the_session_group(interrupted):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
-def test_a_session_gone_before_the_kill_is_tolerated(monkeypatch):
+def test_sighup_kills_the_session_group(interrupted):
+    kind, proc = interrupted(lambda: os.kill(os.getpid(), signal.SIGHUP))
+    assert kind is SystemExit
+    assert proc.poll() is not None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_a_signal_during_the_kill_still_restores_the_handlers(monkeypatch, tmp_path):
+    before = signal.getsignal(signal.SIGTERM)
+    real_kill = client_smoke.kill_group
+
+    def kill_then_signal(proc):
+        real_kill(proc)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    monkeypatch.setattr(client_smoke, "kill_group", kill_then_signal)
+    argv = [sys.executable, "-c", "pass"]
+    with pytest.raises(SystemExit):
+        client_smoke.run_session("x", argv, tmp_path, tmp_path / "log", 60, None)
+    assert signal.getsignal(signal.SIGTERM) is before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_the_handler_is_installed_before_the_session_starts(monkeypatch, tmp_path):
+    seen = []
+    real_popen = subprocess.Popen
+
+    def popen(*args, **kwargs):
+        seen.append(signal.getsignal(signal.SIGTERM))
+        return real_popen(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    argv = [sys.executable, "-c", "pass"]
+    client_smoke.run_session("x", argv, tmp_path, tmp_path / "log", 60, None)
+    assert callable(seen[0])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+@pytest.mark.parametrize("error", [ProcessLookupError, PermissionError])
+def test_a_session_gone_before_the_kill_is_tolerated(monkeypatch, error):
     proc = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
     proc.wait()
 
     def gone(*args):
-        raise ProcessLookupError
+        raise error
 
     monkeypatch.setattr(os, "killpg", gone)
     client_smoke.kill_group(proc)
@@ -371,6 +410,7 @@ def test_explicit_home_reaches_the_sessions_and_codex_home_follows_it(
 
 def test_home_is_expanded_and_resolved(hosts, home, capsys, monkeypatch):
     monkeypatch.setenv("HOME", str(home.parent))
+    monkeypatch.setenv("USERPROFILE", str(home.parent))  # Windows expanduser
     _, _, _, called = hosts(capsys, claude={"trace": ALL_HOOKS}, home_arg="~/home")
     assert called["claude"]["env"]["HOME"] == str(home.resolve())
 
@@ -422,3 +462,10 @@ def test_the_real_hooks_trace_what_the_smoke_reads(tmp_path: Path):
         client_smoke.SESSION_STARTED,
         client_smoke.GATE_BLOCK,
     }
+
+
+def test_a_log_path_with_braces_does_not_break_the_repair_text(tmp_path):
+    log = tmp_path / "{x}" / "}session.log"
+    checks = client_smoke.hook_checks("claude", set(), "check {hook}; ", log)
+    fails = [c for c in checks if c.status == "FAIL"]
+    assert fails and all(str(log) in c.reason for c in fails)

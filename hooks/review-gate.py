@@ -145,7 +145,7 @@ def probe_git_dir(cwd):
         return None
 
 
-def not_evaluated(data, event, why, key, git_dir):
+def not_evaluated(data, event, why, key, git_dir, probe=True):
     """Say so: a gate that could not run must not read as a passed one."""
     print(f"review-gate: {why}; gate not evaluated", file=sys.stderr)
     if (
@@ -159,7 +159,13 @@ def not_evaluated(data, event, why, key, git_dir):
             json.dumps({"decision": "block", "reason": NOT_EVALUATED.format(why=why)})
         )
         sys.stdout.flush()
-        git_dir = git_dir or probe_git_dir(data.get("cwd"))
+        # An ordinary repo's `.git` directory needs no git call; only a
+        # worktree or subdirectory pays for one, and not after git stalled.
+        plain = Path(data.get("cwd") or Path.cwd()) / ".git"
+        if not git_dir and plain.is_dir():
+            git_dir = str(plain)
+        elif not git_dir and probe:
+            git_dir = probe_git_dir(data.get("cwd"))
         if git_dir:
             hook_lib.trace(git_dir, "review-gate", "Stop", "block-unevaluable")
 
@@ -268,7 +274,14 @@ def main():
     ) as error:
         why = unevaluated_reason(recorder, error)
         if why:
-            not_evaluated(data, event, why, key, git_dir)
+            not_evaluated(
+                data,
+                event,
+                why,
+                key,
+                git_dir,
+                probe=not isinstance(error, subprocess.TimeoutExpired),
+            )
 
 
 if __name__ == "__main__":
