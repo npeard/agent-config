@@ -683,6 +683,18 @@ REVIEW_BODY = (
 )
 
 
+REAL_ONE_FINDING = (
+    "The relaxed check changes the behavior for malformed names.\n\n"
+    "Review comment:\n\n"
+    "- [P1] Restore rejection of malformed procedure names -- scripts/x.py:192-192\n"
+    "  A valid pin now reports `..` as an unknown procedure.\n"
+)
+REAL_CLEAN = (
+    "Unknown procedure names now report a sorted list of tracked procedures. "
+    "Targeted smoke checks passed.\n"
+)
+
+
 @pytest.fixture
 def codex(tmp_path_factory, monkeypatch):
     """A fake `codex` on PATH and a reviewer role under CODEX_HOME; no test may
@@ -750,13 +762,34 @@ def test_codex_review_prints_a_summary_not_the_body(repo, codex, capsys):
     assert len(out.strip().splitlines()) == 3
 
 
-def test_unrecognised_output_is_not_reported_as_zero_findings(
+def test_a_transcript_on_stderr_repeating_the_findings_counts_once(
     repo, codex, capsys, monkeypatch
 ):
     commit(repo, "a.py")
-    monkeypatch.setenv("FAKE_CODEX_STDOUT", "1. Unchecked index (a.py:3)\n")
-    code, out, _, _ = codex(repo, capsys)
-    assert code == 0 and "code-review" in log_text(repo)  # completion is recorded
+    # codex 0.174 prints the final review to stdout and repeats it in a stderr transcript.
+    monkeypatch.setenv("FAKE_CODEX_STDOUT", REAL_ONE_FINDING)
+    monkeypatch.setenv("FAKE_CODEX_STDERR", "codex\n" + REAL_ONE_FINDING)
+    _, out, _, _ = codex(repo, capsys)
+    assert "1 findings" in out
+    saved = (repo / ".git" / "codex-review.txt").read_text()
+    assert saved.count("Restore rejection") == 2  # both streams are still saved
+
+
+def test_a_summary_only_review_reports_zero_findings(repo, codex, capsys, monkeypatch):
+    commit(repo, "a.py")
+    monkeypatch.setenv("FAKE_CODEX_STDOUT", REAL_CLEAN)
+    _, out, _, _ = codex(repo, capsys)
+    assert "0 findings" in out and "unverified" not in out
+
+
+def test_a_review_comment_header_without_bullets_stays_unverified(
+    repo, codex, capsys, monkeypatch
+):
+    commit(repo, "a.py")
+    monkeypatch.setenv(
+        "FAKE_CODEX_STDOUT", "Review comment:\n\n1. Unchecked index (a.py:3)\n"
+    )
+    _, out, _, _ = codex(repo, capsys)
     assert "0 findings" not in out
     assert "unverified" in out and "read the file" in out
 

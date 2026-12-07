@@ -535,14 +535,20 @@ def codex_review(directory, current):
     if after is None or after.state != current.state:
         raise ValueError("The tree changed during the review; nothing recorded")
     record(current, "code-review", from_state=current.state)
-    findings = len(FINDING.findall(output))
-    if findings:
+    # codex 0.174 prints the final review to stdout and a transcript repeating it
+    # to stderr, so counting both double-counts. A clean review is a summary
+    # paragraph with no `Review comment:` section; a header with no matching
+    # bullet means the format changed, which must never pass as clean.
+    findings = len(FINDING.findall(result.stdout))
+    if not findings and "Review comment" not in result.stdout:
+        print("0 findings (codex printed no review comments)")
+        print(f"verdict: clean; recorded code-review on {current.branch}")
+    elif findings:
         print(f"{findings} findings")
         print(
             f"verdict: triage the findings, then recorded code-review on {current.branch}"
         )
     else:
-        # FINDING is a guess at codex's format, so zero matches proves nothing.
         print("finding count unverified: no [P#] bullets matched; read the file")
         print(f"verdict: unknown; recorded code-review on {current.branch}")
 
