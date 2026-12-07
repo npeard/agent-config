@@ -2,7 +2,7 @@
 
 Fake `claude` and `codex` executables stand in for the hosts: no test may
 reach a real CLI, since that spends the user's usage. PATH holds only the
-fakes and a git shim, so a real CLI installed beside git cannot leak in.
+fakes and git and ps shims, so a real CLI installed beside git cannot leak in.
 """
 
 from __future__ import annotations
@@ -113,6 +113,7 @@ def hosts(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch):
         path = f"{bin_dir}{os.pathsep}{Path(shutil.which('git')).parent}"
     else:
         launcher(bin_dir, "git", shutil.which("git"), None)
+        launcher(bin_dir, "ps", shutil.which("ps"), None)
         path = str(bin_dir)
     monkeypatch.setenv("PATH", path)
     monkeypatch.delenv("CODEX_HOME", raising=False)
@@ -203,135 +204,121 @@ def test_a_stalled_session_times_out(hosts, capsys):
     assert "timed out after 1s" in lines["FAIL  claude session"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
-def test_a_timeout_kills_the_whole_process_group(hosts, tmp_path, capsys, monkeypatch):
-    pidfile = tmp_path / "child.pid"
-    real_kill = client_smoke.kill_group
+def wait_for(path):
+    """Block until the fake has recorded its grandchild, so no assertion
+    depends on how fast the interpreter starts."""
+    deadline = time.monotonic() + 30
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
 
-    def kill_once_the_child_exists(proc):
-        # Not timing-dependent: the kill waits for the fake to record its child.
-        deadline = time.monotonic() + 30
-        while not pidfile.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        real_kill(proc)
 
-    monkeypatch.setattr(client_smoke, "kill_group", kill_once_the_child_exists)
-    hosts(capsys, timeout="1", claude={"sleep": "30", "child_pid": str(pidfile)})
-    assert_gone(int(pidfile.read_text()))
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def assert_gone(pid):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not alive(pid):
             return
         time.sleep(0.1)
     os.kill(pid, signal.SIGKILL)
     pytest.fail("the grandchild outlived the session")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
-def test_a_normal_exit_still_kills_what_the_session_left_behind(
-    hosts, tmp_path, capsys
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process tree")
+def test_a_timeout_kills_the_session_and_its_grandchild(
+    hosts, tmp_path, capsys, monkeypatch
 ):
     pidfile = tmp_path / "child.pid"
-    hosts(capsys, claude={"trace": ALL_HOOKS, "child_pid": str(pidfile)})
+    real_kill = client_smoke.kill_tree
+    killed = []
+
+    def kill_once_the_child_exists(proc):
+        wait_for(pidfile)
+        real_kill(proc)
+        killed.append(proc)
+
+    monkeypatch.setattr(client_smoke, "kill_tree", kill_once_the_child_exists)
+    hosts(capsys, timeout="1", claude={"sleep": "30", "child_pid": str(pidfile)})
+    assert killed[0].returncode == -signal.SIGKILL
     assert_gone(int(pidfile.read_text()))
 
 
-SLEEPER = [sys.executable, "-c", "import time; time.sleep(60)"]
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process tree")
+def test_a_normal_exit_signals_nothing(hosts, tmp_path, capsys):
+    pidfile = tmp_path / "child.pid"
+    hosts(capsys, claude={"trace": ALL_HOOKS, "child_pid": str(pidfile)})
+    pid = int(pidfile.read_text())
+    try:
+        assert alive(pid)
+    finally:
+        os.kill(pid, signal.SIGKILL)
 
 
-@pytest.fixture
-def interrupted(tmp_path, monkeypatch):
-    """Run a real session whose wait is interrupted by `interrupt`; return
-    the exception raised and the session's Popen."""
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_the_session_shares_the_terminal_process_group(monkeypatch, tmp_path):
+    """Ctrl-C and hangup reach the session only through the caller's group."""
+    groups = []
+    real_wait = subprocess.Popen.wait
+
+    def wait(self, timeout=None):
+        groups.append(os.getpgid(self.pid))
+        return real_wait(self, timeout)
+
+    monkeypatch.setattr(subprocess.Popen, "wait", wait)
+    argv = [sys.executable, "-c", "import time; time.sleep(0.5)"]
+    client_smoke.run_session("x", argv, tmp_path, tmp_path / "log", 60, None)
+    assert groups[0] == os.getpgrp()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process tree")
+def test_ctrl_c_during_the_wait_kills_the_session_tree(monkeypatch, tmp_path):
+    pidfile = tmp_path / "child.pid"
+    fake = tmp_path / "fake_claude.py"
+    fake.write_text(FAKE)
+    monkeypatch.setenv("FAKE_CLAUDE_ARGS", str(tmp_path / "args.json"))
+    monkeypatch.setenv("FAKE_CLAUDE_SLEEP", "60")
+    monkeypatch.setenv("FAKE_CLAUDE_CHILD_PID", str(pidfile))
     started = []
     real_wait = subprocess.Popen.wait
 
-    def run(interrupt):
-        def wait(self, timeout=None):
-            if timeout is None:
-                return real_wait(self)
-            started.append(self)
-            interrupt()
-
-        monkeypatch.setattr(subprocess.Popen, "wait", wait)
-        with pytest.raises((KeyboardInterrupt, SystemExit)) as raised:
-            client_smoke.run_session("x", SLEEPER, tmp_path, tmp_path / "log", 60, None)
-        return raised.type, started[0]
-
-    return run
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
-def test_ctrl_c_kills_the_session_group(interrupted):
-    def interrupt():
+    def wait(self, timeout=None):
+        if timeout is None:
+            return real_wait(self)
+        started.append(self)
+        wait_for(pidfile)
         raise KeyboardInterrupt
 
-    kind, proc = interrupted(interrupt)
-    assert kind is KeyboardInterrupt
-    assert proc.poll() is not None
+    monkeypatch.setattr(subprocess.Popen, "wait", wait)
+    with pytest.raises(KeyboardInterrupt):
+        client_smoke.run_session(
+            "x", [sys.executable, str(fake)], tmp_path, tmp_path / "log", 60, None
+        )
+    assert started[0].poll() is not None
+    assert_gone(int(pidfile.read_text()))
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
-def test_sigterm_kills_the_session_group(interrupted):
-    kind, proc = interrupted(lambda: os.kill(os.getpid(), signal.SIGTERM))
-    assert kind is SystemExit
-    assert proc.poll() is not None
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
-def test_sighup_kills_the_session_group(interrupted):
-    kind, proc = interrupted(lambda: os.kill(os.getpid(), signal.SIGHUP))
-    assert kind is SystemExit
-    assert proc.poll() is not None
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
-def test_a_signal_during_the_kill_still_restores_the_handlers(monkeypatch, tmp_path):
-    before = signal.getsignal(signal.SIGTERM)
-    real_kill = client_smoke.kill_group
-
-    def kill_then_signal(proc):
-        real_kill(proc)
-        os.kill(os.getpid(), signal.SIGTERM)
-
-    monkeypatch.setattr(client_smoke, "kill_group", kill_then_signal)
-    argv = [sys.executable, "-c", "pass"]
-    with pytest.raises(SystemExit):
-        client_smoke.run_session("x", argv, tmp_path, tmp_path / "log", 60, None)
-    assert signal.getsignal(signal.SIGTERM) is before
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
-def test_the_handler_is_installed_before_the_session_starts(monkeypatch, tmp_path):
-    seen = []
-    real_popen = subprocess.Popen
-
-    def popen(*args, **kwargs):
-        seen.append(signal.getsignal(signal.SIGTERM))
-        return real_popen(*args, **kwargs)
-
-    monkeypatch.setattr(subprocess, "Popen", popen)
-    argv = [sys.executable, "-c", "pass"]
-    client_smoke.run_session("x", argv, tmp_path, tmp_path / "log", 60, None)
-    assert callable(seen[0])
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process tree")
 @pytest.mark.parametrize("error", [ProcessLookupError, PermissionError])
-def test_a_session_gone_before_the_kill_is_tolerated(monkeypatch, error):
-    proc = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
-    proc.wait()
+def test_a_tree_member_that_cannot_be_signalled_is_skipped(monkeypatch, error):
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    unkillable = 2**22 + 7
+    real_kill = os.kill
 
-    def gone(*args):
-        raise error
+    def kill(pid, signum):
+        if pid == unkillable:
+            raise error
+        real_kill(pid, signum)
 
-    monkeypatch.setattr(os, "killpg", gone)
-    client_smoke.kill_group(proc)
+    monkeypatch.setattr(client_smoke, "descendants", lambda pid: [unkillable, pid])
+    monkeypatch.setattr(os, "kill", kill)
+    client_smoke.kill_tree(proc)
+    assert proc.returncode == -signal.SIGKILL
 
 
 def test_a_setup_failure_is_a_fail_check_and_the_other_host_still_runs(

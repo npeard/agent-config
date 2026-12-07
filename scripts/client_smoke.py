@@ -117,9 +117,36 @@ def check_skills(host: str, directory: Path) -> Check:
     )
 
 
-def kill_group(proc: subprocess.Popen) -> None:
-    """Kill the session and everything it spawned: the native codex under its
-    npm wrapper is a grandchild that would otherwise keep running and billing."""
+def descendants(pid: int) -> list[int]:
+    """`pid` and every process below it, from one `ps` snapshot (stdlib only:
+    psutil is not a dependency). Taken before any kill, because a killed
+    parent's children are reparented and no longer trace back to it."""
+    try:
+        listing = subprocess.run(
+            ["ps", "-A", "-o", "pid=,ppid="],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout
+    except OSError:
+        # No ps: the session itself can still be killed.
+        listing = ""
+    children: dict[int, list[int]] = {}
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) == 2 and all(field.isdigit() for field in fields):
+            children.setdefault(int(fields[1]), []).append(int(fields[0]))
+    tree, pending = [], [pid]
+    while pending:
+        tree.append(pending.pop())
+        pending.extend(children.get(tree[-1], []))
+    return tree
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Kill an unreaped session and everything it spawned: the native codex
+    under its npm wrapper is a grandchild that would otherwise keep running
+    and billing. Never by group id, since the session shares the caller's."""
     if sys.platform == "win32":
         # check=False: taskkill reports "not found" for a session that has
         # already exited, which is the outcome wanted.
@@ -129,12 +156,13 @@ def kill_group(proc: subprocess.Popen) -> None:
             check=False,
         )
     else:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            # The group may be gone, or empty with its id reused (EPERM);
-            # either way the session's own check must not become a crash.
-            pass
+        for pid in descendants(proc.pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                # Exited since the snapshot, or its pid now belongs to
+                # someone else's process; neither may crash the check.
+                pass
     proc.wait()
 
 
@@ -149,44 +177,29 @@ def run_session(
     """Run one headless session. Output goes only to `log`: the verdicts
     come from the trace, and model text is not this report's to print."""
     name = f"{host} session"
-    group = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-        if sys.platform == "win32"
-        else {"start_new_session": True}
-    )
-    # The group is separate, so Ctrl-C, SIGTERM and SIGHUP no longer reach the
-    # session: kill it on every exit path, normal ones included, or a
-    # wrapper's grandchild outlives it and keeps billing. The handlers go in
-    # before Popen so no signal can land between the start and the guard.
-    signums = [signal.SIGTERM, getattr(signal, "SIGHUP", None)]
-    previous = {}
-    try:
-        for signum in filter(None, signums):
-            previous[signum] = signal.signal(
-                signum, lambda signum, frame: sys.exit(128 + signum)
+    # The session stays in the caller's process group, so a terminal's Ctrl-C
+    # and hangup reach it directly. A session that exits normally is left
+    # alone: once reaped, its pids could be reused by unrelated processes.
+    with log.open("wb") as out:
+        try:
+            proc = subprocess.Popen(
+                argv,
+                cwd=repo,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
             )
-        with log.open("wb") as out:
-            try:
-                proc = subprocess.Popen(
-                    argv,
-                    cwd=repo,
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                    **group,
-                )
-            except OSError as err:
-                return Check("FAIL", name, f"could not start: {err}")
-            try:
-                returncode = proc.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                return Check("FAIL", name, f"timed out after {timeout:g}s; see {log}")
-            finally:
-                kill_group(proc)
-    finally:
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
+        except OSError as err:
+            return Check("FAIL", name, f"could not start: {err}")
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+            return Check("FAIL", name, f"timed out after {timeout:g}s; see {log}")
+        except BaseException:
+            kill_tree(proc)
+            raise
     if returncode:
         return Check("FAIL", name, f"exited {returncode}; see {log}")
     return Check("PASS", name, f"exited 0; log {log}")

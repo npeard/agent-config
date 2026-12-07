@@ -1,11 +1,12 @@
-"""What several hooks share: say-once markers, a shell tokenizer and splitter, deny/ask.
+"""What several hooks share: say-once markers, a shell tokenizer and splitter,
+deny/ask, and the opt-in hook trace.
 
 Not a hook: it carries no `# claude-hook:` marker, so the registrars skip it.
 The hooks `import hook_lib` plainly: both registrars run a hook as
 `python <path>` without -I or -P, so the script's own directory is on sys.path
 whatever the cwd. Registering a hook with either flag would break that import.
-Stdlib only, like the hooks that import it. hashlib and tempfile
-are imported inside the functions that need them: poll-guard runs on every
+Stdlib only, like the hooks that import it. hashlib, tempfile and
+subprocess are imported inside the functions that need them: poll-guard runs on every
 shell call and only splits commands and reports denials.
 """
 
@@ -306,6 +307,36 @@ def claim_for(name: str, session, agent, scope: str) -> bool:
 
 
 TRACE_NAME = "agent-config-hook-trace"
+# Short, since a hook's own git calls share the host's 10 s hook timeout.
+GIT_PROBE_TIMEOUT = 1.5
+
+
+def trace_git_dir(cwd, *, probe: bool) -> "str | None":
+    """Where `trace` should write for a session in `cwd`, or None.
+
+    An ordinary checkout's `.git` directory needs no git call; a worktree
+    (where `.git` is a file) or a subdirectory asks git, unless `probe` is
+    False because git already stalled. Any failure just means no trace.
+    """
+    plain = Path(cwd) / ".git"
+    if plain.is_dir():
+        return str(plain)
+    if not probe:
+        return None
+    import subprocess  # poll-guard imports this module and never traces
+
+    try:
+        found = subprocess.run(
+            ["git", "rev-parse", "--absolute-git-dir"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=GIT_PROBE_TIMEOUT,
+            check=True,
+        ).stdout.strip()
+    except (subprocess.SubprocessError, OSError):
+        return None
+    return found or None
 
 
 def trace(git_dir, hook: str, event: str, outcome: str) -> None:

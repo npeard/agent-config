@@ -129,23 +129,7 @@ NOT_EVALUATED = (
 )
 
 
-def probe_git_dir(cwd):
-    """Best effort, for a trace when the gate failed before git named its
-    directory; any failure just means no trace."""
-    try:
-        return subprocess.run(
-            ["git", "rev-parse", "--absolute-git-dir"],
-            cwd=cwd or None,
-            capture_output=True,
-            text=True,
-            timeout=PROBE_TIMEOUT,
-            check=True,
-        ).stdout.strip()
-    except (subprocess.SubprocessError, OSError):
-        return None
-
-
-def not_evaluated(data, event, why, key, git_dir, probe=True):
+def not_evaluated(data, event, why, key, git_dir, probe):
     """Say so: a gate that could not run must not read as a passed one."""
     print(f"review-gate: {why}; gate not evaluated", file=sys.stderr)
     if (
@@ -159,13 +143,9 @@ def not_evaluated(data, event, why, key, git_dir, probe=True):
             json.dumps({"decision": "block", "reason": NOT_EVALUATED.format(why=why)})
         )
         sys.stdout.flush()
-        # An ordinary repo's `.git` directory needs no git call; only a
-        # worktree or subdirectory pays for one, and not after git stalled.
-        plain = Path(data.get("cwd") or Path.cwd()) / ".git"
-        if not git_dir and plain.is_dir():
-            git_dir = str(plain)
-        elif not git_dir and probe:
-            git_dir = probe_git_dir(data.get("cwd"))
+        if not git_dir:
+            cwd = data.get("cwd") or Path.cwd()
+            git_dir = hook_lib.trace_git_dir(cwd, probe=probe)
         if git_dir:
             hook_lib.trace(git_dir, "review-gate", "Stop", "block-unevaluable")
 
@@ -177,8 +157,9 @@ def on_feature_branch(cwd):
     it loads without the recorder. No gate only when git answers that there
     is no branch: `symbolic-ref HEAD` exits with an error (detached HEAD, not
     a repo). Anything else counts as yes, since the gate cannot rule itself
-    out: a stall of that first query, which is no answer, a failed
-    default-branch query, or a load or exec error."""
+    out: a failed default-branch query, or a load or exec error. A stall of
+    either query raises TimeoutExpired instead, so the caller, which also
+    treats it as yes, knows not to ask git anything more."""
     try:
         gitutil = sys.modules.get("gitutil") or load_script("gitutil")
         branch = gitutil.git(
@@ -189,14 +170,16 @@ def on_feature_branch(cwd):
         default = gitutil.default_branch(
             cwd, gitutil.LOCAL_DEFAULTS, PROBE_TIMEOUT, strict=True
         )
+    except subprocess.TimeoutExpired:
+        raise
     except Exception:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
         return True
     return default is not None and branch != default
 
 
-# Up to four probe calls, 6 s in all, stay well inside the hosts' 10 s hook
-# timeout.
-PROBE_TIMEOUT = 1.5
+# Up to four probe calls (the trace lookup among them), 6 s in all, stay well
+# inside the hosts' 10 s hook timeout.
+PROBE_TIMEOUT = hook_lib.GIT_PROBE_TIMEOUT
 
 
 def evaluate(data, event, recorder, where, events, deadline):
@@ -247,9 +230,13 @@ def main():
     try:
         recorder = load_script("review_gate_record")
     except Exception as err:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
-        if on_feature_branch(cwd):
+        try:
+            applies, git_answered = on_feature_branch(cwd), True
+        except subprocess.TimeoutExpired:
+            applies, git_answered = True, False
+        if applies:
             why = f"recorder failed to load: {type(err).__name__}"
-            not_evaluated(data, event, why, "", None)
+            not_evaluated(data, event, why, "", None, probe=git_answered)
         return
     key = ""  # the cycle, once git has named the branch
     git_dir = None  # where to trace, once git has named it

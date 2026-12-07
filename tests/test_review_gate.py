@@ -286,23 +286,21 @@ def test_unevaluable_block_is_traced(repo, monkeypatch, capsys):
     assert trace.read_text() == "review-gate\tStop\tblock-unevaluable\n"
 
 
-def test_an_ordinary_repo_is_traced_without_probing_git(repo, monkeypatch, capsys):
-    commit(repo, "a.py")
-    trace = repo / ".git" / "agent-config-hook-trace"
-    trace.write_text("")
+def git_dir_probes(monkeypatch, stall=()):
+    """Record every `rev-parse --absolute-git-dir` call; git commands holding
+    every word of `stall` time out instead of running."""
+    probes = []
+    real_run = subprocess.run
 
-    def broken(name):
-        raise ImportError(name)
+    def run(cmd, *args, **kwargs):
+        if cmd[0] == "git" and "--absolute-git-dir" in cmd:
+            probes.append(cmd)
+        if stall and cmd[0] == "git" and all(word in cmd for word in stall):
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        return real_run(cmd, *args, **kwargs)
 
-    def probed(cwd):
-        raise AssertionError("probed git")
-
-    monkeypatch.setattr(gate, "load_script", broken)
-    monkeypatch.setattr(gate, "on_feature_branch", lambda cwd: True)
-    monkeypatch.setattr(gate, "probe_git_dir", probed)
-    payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
-    assert hook(payload, repo, monkeypatch, capsys)["decision"] == "block"
-    assert trace.read_text() == "review-gate\tStop\tblock-unevaluable\n"
+    monkeypatch.setattr(subprocess, "run", run)
+    return probes
 
 
 def test_no_probe_after_a_git_timeout(tmp_path, monkeypatch, capsys):
@@ -311,14 +309,30 @@ def test_no_probe_after_a_git_timeout(tmp_path, monkeypatch, capsys):
     def stalled(cwd, deadline):
         raise subprocess.TimeoutExpired("git", 1)
 
-    def probed(cwd):
-        raise AssertionError("probed git")
-
+    probes = git_dir_probes(monkeypatch)
     monkeypatch.setattr(recorder, "checkout", stalled)
     monkeypatch.setattr(gate, "load_script", lambda name: recorder)
-    monkeypatch.setattr(gate, "probe_git_dir", probed)
     payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
     assert hook(payload, tmp_path, monkeypatch, capsys)["decision"] == "block"
+    assert probes == []
+
+
+def test_no_probe_when_the_branch_query_stalled_and_the_recorder_cannot_load(
+    tmp_path, monkeypatch, capsys
+):
+    (tmp_path / ".git").write_text("gitdir: elsewhere\n")  # a worktree's file
+    real_load = gate.load_script
+
+    def broken(name):
+        if name == "review_gate_record":
+            raise ImportError(name)
+        return real_load(name)
+
+    probes = git_dir_probes(monkeypatch, stall=("symbolic-ref", "HEAD"))
+    monkeypatch.setattr(gate, "load_script", broken)
+    payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
+    assert hook(payload, tmp_path, monkeypatch, capsys)["decision"] == "block"
+    assert probes == []
 
 
 def test_trace_failure_never_costs_the_block(repo, monkeypatch, capsys):
@@ -830,15 +844,20 @@ def test_codex_review_uses_the_reviewer_role_and_records_the_snapshot(
     assert missing(repo) == ["simplify", "verify"]
 
 
-def test_codex_review_prints_a_summary_not_the_body(repo, codex, capsys):
+HINT_TAIL = "[P#] findings recognised in stdout (a hint only; the review is the file)"
+
+
+def test_codex_review_prints_the_file_a_hint_and_an_instruction(repo, codex, capsys):
     commit(repo, "a.py")
     _, out, _, _ = codex(repo, capsys)
     saved = repo / ".git" / "codex-review.txt"
     assert saved.read_text() == REVIEW_BODY
-    assert str(saved) in out
-    assert "2 findings" in out
     assert "Unchecked index" not in out and "loop reads" not in out
-    assert len(out.strip().splitlines()) == 3
+    assert out.splitlines() == [
+        f"review output: {saved}",
+        f"2 {HINT_TAIL}",
+        "read the file and filter its findings before acting",
+    ]
 
 
 def test_a_transcript_on_stderr_repeating_the_findings_counts_once(
@@ -849,64 +868,21 @@ def test_a_transcript_on_stderr_repeating_the_findings_counts_once(
     monkeypatch.setenv("FAKE_CODEX_STDOUT", REAL_ONE_FINDING)
     monkeypatch.setenv("FAKE_CODEX_STDERR", "codex\n" + REAL_ONE_FINDING)
     _, out, _, _ = codex(repo, capsys)
-    assert "1 findings" in out
+    assert f"1 {HINT_TAIL}" in out
     saved = (repo / ".git" / "codex-review.txt").read_text()
     assert saved.count("Restore rejection") == 2  # both streams are still saved
 
 
-def test_a_summary_only_review_reports_zero_findings(repo, codex, capsys, monkeypatch):
-    commit(repo, "a.py")
-    monkeypatch.setenv("FAKE_CODEX_STDOUT", REAL_CLEAN)
-    _, out, _, _ = codex(repo, capsys)
-    assert "0 findings" in out and "unverified" not in out
-
-
-@pytest.mark.parametrize(
-    "header",
-    [
-        "Review comment:",
-        "Full review comments:",
-        "REVIEW COMMENTS:",
-        "**Review comments**:",
-        "## Review comments",
-    ],
-)
-def test_a_review_comment_header_without_bullets_stays_unverified(
-    repo, codex, capsys, monkeypatch, header
-):
-    commit(repo, "a.py")
-    monkeypatch.setenv(
-        "FAKE_CODEX_STDOUT", f"{header}\n\n1. Unchecked index (a.py:3)\n"
-    )
-    code, out, _, _ = codex(repo, capsys)
-    assert code == 0
-    assert "0 findings" not in out
-    assert "unverified" in out and "read the file" in out
-    assert "verdict: unknown" in out
-    assert "code-review" in log_text(repo)
-
-
-def test_prose_mentioning_review_comments_is_still_clean(
-    repo, codex, capsys, monkeypatch
-):
-    commit(repo, "a.py")
-    monkeypatch.setenv("FAKE_CODEX_STDOUT", "I have no review comments.\n")
-    code, out, _, _ = codex(repo, capsys)
-    assert code == 0
-    assert "0 findings" in out and "verdict: clean" in out
-
-
-@pytest.mark.parametrize("stdout", ["", "\n  \n"])
-def test_bullets_only_on_stderr_or_empty_stdout_is_never_clean(
+@pytest.mark.parametrize("stdout", [REAL_CLEAN, ""])
+def test_no_recognised_findings_is_never_reported_as_clean(
     repo, codex, capsys, monkeypatch, stdout
 ):
     commit(repo, "a.py")
     monkeypatch.setenv("FAKE_CODEX_STDOUT", stdout)
-    monkeypatch.setenv("FAKE_CODEX_STDERR", "codex\n" + REAL_ONE_FINDING)
     code, out, _, _ = codex(repo, capsys)
     assert code == 0
-    assert "verdict: clean" not in out and "0 findings" not in out
-    assert "verdict: unknown" in out and "unverified" in out
+    assert f"0 {HINT_TAIL}" in out
+    assert "clean" not in out.lower() and "verdict" not in out
     assert "code-review" in log_text(repo)
 
 
@@ -923,7 +899,7 @@ def test_codex_sandbox_error_is_a_failed_review(repo, codex, capsys, monkeypatch
         code, out, err, _ = codex(repo, capsys)
         assert code == 1
         assert "sandbox" in err and "escalat" in err
-        assert "0 findings" not in out
+        assert "findings" not in out
         assert "code-review" not in log_text(repo)
 
 
@@ -1361,7 +1337,9 @@ def test_feature_branch_probe_blocks_when_the_branch_query_stalls(repo, monkeypa
         return real_run(cmd, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", stalled)
-    assert gate.on_feature_branch(repo)
+    # A stall is no answer: the caller treats it as a gate that applies.
+    with pytest.raises(subprocess.TimeoutExpired):
+        gate.on_feature_branch(repo)
 
 
 def test_sparse_checkout_change_outside_the_cone_changes_the_state(repo):

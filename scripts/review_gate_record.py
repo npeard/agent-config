@@ -488,8 +488,8 @@ def reviewer_tier():
 def codex_review(directory, current):
     """Run `codex review` once over the hand-off diff and record it.
 
-    Prints only the saved output's path, the finding count and a verdict:
-    the body would otherwise sit in the orchestrator's context every turn.
+    Prints only the saved output's path, a finding-count hint and what to do
+    next: the body would otherwise sit in the orchestrator's context every turn.
     """
     if current.untracked:
         # `codex review --base` reads `git diff`, which omits untracked files.
@@ -535,29 +535,16 @@ def codex_review(directory, current):
     if after is None or after.state != current.state:
         raise ValueError("The tree changed during the review; nothing recorded")
     record(current, "code-review", from_state=current.state)
-    # codex 0.174 prints the final review to stdout and a transcript repeating it
-    # to stderr, so counting both double-counts. A clean review is a summary
-    # paragraph with no review-comments section; a header with no matching
-    # bullet, or no stdout at all (bullets then only in the stderr transcript),
-    # means the format changed, which must never pass as clean.
+    # codex 0.174 prints the final review to stdout and a transcript repeating
+    # it to stderr, so only stdout is counted. The count is a hint, never a
+    # verdict: codex's output format drifts, and a guess at "clean" that the
+    # format defeats would let findings go unread.
     findings = len(FINDING.findall(result.stdout))
-    # A header line only: prose such as "I have no review comments." is clean.
-    header = re.search(
-        r"^[\s#*_>]*(?:full\s+)?review comments?\b",
-        result.stdout,
-        re.IGNORECASE | re.MULTILINE,
+    print(
+        f"{findings} [P#] findings recognised in stdout "
+        "(a hint only; the review is the file)"
     )
-    if not findings and result.stdout.strip() and not header:
-        print("0 findings (codex printed no review comments)")
-        print(f"verdict: clean; recorded code-review on {current.branch}")
-    elif findings:
-        print(f"{findings} findings")
-        print(
-            f"verdict: triage the findings, then recorded code-review on {current.branch}"
-        )
-    else:
-        print("finding count unverified: no [P#] bullets matched; read the file")
-        print(f"verdict: unknown; recorded code-review on {current.branch}")
+    print("read the file and filter its findings before acting")
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -257,8 +257,9 @@ hand-off, not per commit. Bounded work runs this step too.
 `review-gate-record review`, which runs
 `codex review --base <default branch>` once at the tier pinned in
 `~/.codex/agents/reviewer.toml` (never the session model), saves the
-output under the git dir and prints only its path, the finding count and
-a verdict. Read the file, not the console. `codex review --base` ignores
+output under the git dir and prints only its path and a count of the
+`[P#]` findings it recognised -- a hint, never a verdict. Read the file
+and filter its findings, not the console. `codex review --base` ignores
 untracked files, so `review` refuses to run while any exist:
 `git add -N` each new file (or ignore it) first. Inside the Codex
 sandbox that command must run escalated; it reports a sandbox failure

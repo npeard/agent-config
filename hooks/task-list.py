@@ -26,7 +26,6 @@ project's own environment.
 
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -226,28 +225,14 @@ def main():
         # both cite this file as guarding "the identical call"; it did not.
         payload = {}
     root = Path(payload.get("cwd") or Path.cwd())
-    # `<root>/.git` is a file in a worktree and absent below the repo root;
-    # only those cases pay for a git subprocess.
-    try:
-        if (root / ".git").is_dir():
-            git_dir = root / ".git"
-        else:
-            git_dir = subprocess.run(
-                ["git", "rev-parse", "--absolute-git-dir"],
-                cwd=root,
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=True,
-            ).stdout.strip()
+    git_dir = hook_lib.trace_git_dir(root, probe=True)
+    if git_dir:
         hook_lib.trace(
             git_dir,
             "task-list",
             payload.get("hook_event_name", "SessionStart"),
             "ran",
         )
-    except (subprocess.SubprocessError, OSError):
-        pass
 
     discovered = discover(root)
     if not discovered:

@@ -90,22 +90,6 @@ def test_session_start_is_traced_where_a_trace_file_opts_in(tmp_path: Path):
     assert trace.read_text() == "task-list\tSessionStart\tran\n"
 
 
-def test_a_plain_checkout_is_traced_by_the_hook_process(tmp_path: Path):
-    """The hook, run as a real process, traces its event into an opted-in
-    plain checkout's trace file."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    trace = tmp_path / ".git" / "agent-config-hook-trace"
-    trace.write_text("")
-    subprocess.run(
-        [sys.executable, str(HOOK)],
-        input=json.dumps({"cwd": str(tmp_path)}),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert trace.read_text() == "task-list\tSessionStart\tran\n"
-
-
 class TestSilence:
     def test_no_manifest_emits_nothing(self, tmp_path: Path):
         """A project with no runner should pay nothing, and an empty section
