@@ -286,6 +286,34 @@ def test_unevaluable_block_is_traced(repo, monkeypatch, capsys):
     assert trace.read_text() == "review-gate\tStop\tblock-unevaluable\n"
 
 
+def test_trace_failure_never_costs_the_block(repo, monkeypatch, capsys):
+    commit(repo, "a.py")
+
+    def broken(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(gate.hook_lib, "trace", broken)
+    payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
+    assert hook(payload, repo, monkeypatch, capsys)["decision"] == "block"
+
+
+def test_unevaluable_block_is_traced_when_the_recorder_cannot_load(
+    repo, monkeypatch, capsys
+):
+    commit(repo, "a.py")
+    trace = repo / ".git" / "agent-config-hook-trace"
+    trace.write_text("")
+
+    def broken(name):
+        raise ImportError(name)
+
+    monkeypatch.setattr(gate, "load_script", broken)
+    monkeypatch.setattr(gate, "on_feature_branch", lambda cwd: True)
+    payload = {"hook_event_name": "Stop", "session_id": uuid.uuid4().hex}
+    assert hook(payload, repo, monkeypatch, capsys)["decision"] == "block"
+    assert trace.read_text() == "review-gate\tStop\tblock-unevaluable\n"
+
+
 def test_stop_on_default_branch_passes(git_repo, monkeypatch, capsys):
     commit(git_repo, "a.py")
     assert hook({"hook_event_name": "Stop"}, git_repo, monkeypatch, capsys) is None
@@ -799,7 +827,14 @@ def test_a_summary_only_review_reports_zero_findings(repo, codex, capsys, monkey
 
 
 @pytest.mark.parametrize(
-    "header", ["Review comment:", "Full review comments:", "REVIEW COMMENTS:"]
+    "header",
+    [
+        "Review comment:",
+        "Full review comments:",
+        "REVIEW COMMENTS:",
+        "**Review comments**:",
+        "## Review comments",
+    ],
 )
 def test_a_review_comment_header_without_bullets_stays_unverified(
     repo, codex, capsys, monkeypatch, header

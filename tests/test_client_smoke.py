@@ -117,14 +117,16 @@ def hosts(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("PATH", path)
     monkeypatch.delenv("CODEX_HOME", raising=False)
 
-    def run(capsys, *, timeout="60", **fakes):
+    def run(capsys, *, timeout="60", home_arg=None, **fakes):
         for host, settings in fakes.items():
             launcher(bin_dir, host, "", FAKE)
             args = tmp_path / f"{host}-args.json"
             monkeypatch.setenv(f"FAKE_{host.upper()}_ARGS", str(args))
             for key, value in settings.items():
                 monkeypatch.setenv(f"FAKE_{host.upper()}_{key.upper()}", value)
-        code = client_smoke.main(["--home", str(home), "--timeout", timeout])
+        code = client_smoke.main(
+            ["--home", home_arg or str(home), "--timeout", timeout]
+        )
         out = capsys.readouterr().out
         lines = {line.split(":")[0]: line for line in out.splitlines() if ":" in line}
         called = {
@@ -202,10 +204,23 @@ def test_a_stalled_session_times_out(hosts, capsys):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
-def test_a_timeout_kills_the_whole_process_group(hosts, tmp_path, capsys):
+def test_a_timeout_kills_the_whole_process_group(hosts, tmp_path, capsys, monkeypatch):
     pidfile = tmp_path / "child.pid"
-    hosts(capsys, timeout="2", claude={"sleep": "30", "child_pid": str(pidfile)})
-    pid = int(pidfile.read_text())
+    real_kill = client_smoke.kill_group
+
+    def kill_once_the_child_exists(proc):
+        # Not timing-dependent: the kill waits for the fake to record its child.
+        deadline = time.monotonic() + 30
+        while not pidfile.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        real_kill(proc)
+
+    monkeypatch.setattr(client_smoke, "kill_group", kill_once_the_child_exists)
+    hosts(capsys, timeout="1", claude={"sleep": "30", "child_pid": str(pidfile)})
+    assert_gone(int(pidfile.read_text()))
+
+
+def assert_gone(pid):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         try:
@@ -214,7 +229,70 @@ def test_a_timeout_kills_the_whole_process_group(hosts, tmp_path, capsys):
             return
         time.sleep(0.1)
     os.kill(pid, signal.SIGKILL)
-    pytest.fail("the grandchild outlived the timed-out session")
+    pytest.fail("the grandchild outlived the session")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_a_normal_exit_still_kills_what_the_session_left_behind(
+    hosts, tmp_path, capsys
+):
+    pidfile = tmp_path / "child.pid"
+    hosts(capsys, claude={"trace": ALL_HOOKS, "child_pid": str(pidfile)})
+    assert_gone(int(pidfile.read_text()))
+
+
+SLEEPER = [sys.executable, "-c", "import time; time.sleep(60)"]
+
+
+@pytest.fixture
+def interrupted(tmp_path, monkeypatch):
+    """Run a real session whose wait is interrupted by `interrupt`; return
+    the exception raised and the session's Popen."""
+    started = []
+    real_wait = subprocess.Popen.wait
+
+    def run(interrupt):
+        def wait(self, timeout=None):
+            if timeout is None:
+                return real_wait(self)
+            started.append(self)
+            interrupt()
+
+        monkeypatch.setattr(subprocess.Popen, "wait", wait)
+        with pytest.raises((KeyboardInterrupt, SystemExit)) as raised:
+            client_smoke.run_session("x", SLEEPER, tmp_path, tmp_path / "log", 60, None)
+        return raised.type, started[0]
+
+    return run
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_ctrl_c_kills_the_session_group(interrupted):
+    def interrupt():
+        raise KeyboardInterrupt
+
+    kind, proc = interrupted(interrupt)
+    assert kind is KeyboardInterrupt
+    assert proc.poll() is not None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_sigterm_kills_the_session_group(interrupted):
+    kind, proc = interrupted(lambda: os.kill(os.getpid(), signal.SIGTERM))
+    assert kind is SystemExit
+    assert proc.poll() is not None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_a_session_gone_before_the_kill_is_tolerated(monkeypatch):
+    proc = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+    proc.wait()
+
+    def gone(*args):
+        raise ProcessLookupError
+
+    monkeypatch.setattr(os, "killpg", gone)
+    client_smoke.kill_group(proc)
 
 
 def test_a_setup_failure_is_a_fail_check_and_the_other_host_still_runs(
@@ -243,11 +321,23 @@ def test_an_unwritten_trace_file_is_a_fail_check(hosts, capsys, monkeypatch):
     assert "trace" in lines["FAIL  claude trace"]
 
 
-def test_the_unevaluable_block_also_passes_and_is_named(hosts, capsys):
+def test_the_unevaluable_block_fails_and_is_named(hosts, capsys):
     unevaluable = "task-list|SessionStart|ran;review-gate|Stop|block-unevaluable"
     code, _, lines, _ = hosts(capsys, claude={"trace": unevaluable})
-    assert code == 0
-    assert "block-unevaluable" in lines["PASS  claude review gate at Stop"]
+    assert code == 1
+    assert "block-unevaluable" in lines["FAIL  claude review gate at Stop"]
+
+
+def test_claude_hook_failures_name_the_install_repair(hosts, capsys):
+    _, _, lines, _ = hosts(capsys, claude={})
+    for name in ("claude SessionStart hook", "claude review gate at Stop"):
+        line = lines[f"FAIL  {name}"]
+        assert "install.py" in line and "settings.json" in line
+
+
+def test_the_skills_check_says_it_only_looks_at_the_install_dir(hosts, capsys):
+    _, _, lines, _ = hosts(capsys, codex={"trace": ALL_HOOKS})
+    assert "PASS  codex skills installed" in lines
 
 
 def test_missing_codex_config_means_no_approvals_yet(hosts, home, capsys):
@@ -279,6 +369,12 @@ def test_explicit_home_reaches_the_sessions_and_codex_home_follows_it(
         }
 
 
+def test_home_is_expanded_and_resolved(hosts, home, capsys, monkeypatch):
+    monkeypatch.setenv("HOME", str(home.parent))
+    _, _, _, called = hosts(capsys, claude={"trace": ALL_HOOKS}, home_arg="~/home")
+    assert called["claude"]["env"]["HOME"] == str(home.resolve())
+
+
 def test_no_host_on_path_skips_and_passes(hosts, capsys):
     code, _, lines, _ = hosts(capsys)
     assert code == 0
@@ -289,8 +385,8 @@ def test_missing_skills_name_the_repair(hosts, home, capsys):
     shutil.rmtree(home / ".agents" / "skills" / "simplify-changes")
     code, _, lines, _ = hosts(capsys, codex={"trace": ALL_HOOKS})
     assert code == 1
-    assert "simplify-changes" in lines["FAIL  codex skills"]
-    assert "run install.py" in lines["FAIL  codex skills"]
+    assert "simplify-changes" in lines["FAIL  codex skills installed"]
+    assert "run install.py" in lines["FAIL  codex skills installed"]
 
 
 def test_workflow_skills_include_the_pinned_procedures_the_spine_names():
@@ -324,5 +420,5 @@ def test_the_real_hooks_trace_what_the_smoke_reads(tmp_path: Path):
     hook("review-gate.py", repo, "Stop")
     assert client_smoke.traced(repo) == {
         client_smoke.SESSION_STARTED,
-        client_smoke.GATE_BLOCKS[0],
+        client_smoke.GATE_BLOCK,
     }

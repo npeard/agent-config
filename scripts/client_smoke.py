@@ -43,12 +43,10 @@ PROMPT = (
 NAMED_SKILLS = ("simplify-changes",)
 SPINE_SKILLS = ("workflow-orchestration", "writing-orchestration")
 SESSION_STARTED = ("task-list", "SessionStart", "ran")
-# Either is the gate working: an unreviewed hand-off, or a gate that could not
-# read git and blocked rather than pass silently.
-GATE_BLOCKS = (
-    ("review-gate", "Stop", "block"),
-    ("review-gate", "Stop", "block-unevaluable"),
-)
+# Only a plain block passes: in this controlled repo a gate that could not
+# evaluate itself (block-unevaluable) is itself a regression.
+GATE_BLOCK = ("review-gate", "Stop", "block")
+GATE_UNEVALUABLE = ("review-gate", "Stop", "block-unevaluable")
 CODEX_TRUST_REPAIR = "open `codex`, run /hooks and approve this repo's hooks"
 INSTALL_REPAIR = f"run install.py from {REPO}"
 
@@ -99,6 +97,8 @@ def workflow_skills() -> tuple[str, ...]:
 
 
 def check_skills(host: str, directory: Path) -> Check:
+    """Only that each SKILL.md exists in the install directory; whether the
+    host discovers them is not observed."""
     missing = [
         name
         for name in workflow_skills()
@@ -107,23 +107,32 @@ def check_skills(host: str, directory: Path) -> Check:
     if missing:
         return Check(
             "FAIL",
-            f"{host} skills",
+            f"{host} skills installed",
             f"missing in {directory}: {', '.join(missing)}; {INSTALL_REPAIR}",
         )
-    return Check("PASS", f"{host} skills", f"{len(workflow_skills())} in {directory}")
+    return Check(
+        "PASS",
+        f"{host} skills installed",
+        f"{len(workflow_skills())} in {directory}",
+    )
 
 
 def kill_group(proc: subprocess.Popen) -> None:
     """Kill the session and everything it spawned: the native codex under its
     npm wrapper is a grandchild that would otherwise keep running and billing."""
     if sys.platform == "win32":
+        # check=False: taskkill reports "not found" for a session that has
+        # already exited, which is the outcome wanted.
         subprocess.run(
             ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
             capture_output=True,
             check=False,
         )
     else:
-        os.killpg(proc.pid, signal.SIGKILL)
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # exited between the timeout and the kill
     proc.wait()
 
 
@@ -156,11 +165,19 @@ def run_session(
             )
         except OSError as err:
             return Check("FAIL", name, f"could not start: {err}")
+        # The group is separate, so Ctrl-C and SIGTERM no longer reach the
+        # session: kill it on every exit path, normal ones included, or a
+        # wrapper's grandchild outlives it and keeps billing.
+        previous = signal.signal(
+            signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum)
+        )
         try:
             returncode = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            kill_group(proc)
             return Check("FAIL", name, f"timed out after {timeout:g}s; see {log}")
+        finally:
+            kill_group(proc)
+            signal.signal(signal.SIGTERM, previous)
     if returncode:
         return Check("FAIL", name, f"exited {returncode}; see {log}")
     return Check("PASS", name, f"exited 0; log {log}")
@@ -180,19 +197,30 @@ def hook_checks(host: str, events: set[tuple[str, ...]], repair: str) -> list[Ch
             Check(
                 "FAIL",
                 f"{host} SessionStart hook",
-                f"task-list.py did not run; {repair}",
+                "task-list.py did not run; " + repair.format(hook="task-list.py"),
             )
         )
     label = f"{host} review gate at Stop"
-    blocks = [event[2] for event in GATE_BLOCKS if event in events]
-    if blocks:
-        checks.append(Check("PASS", label, f"traced {blocks[0]}"))
+    if GATE_BLOCK in events:
+        checks.append(Check("PASS", label, f"traced {GATE_BLOCK[2]}"))
+    elif GATE_UNEVALUABLE in events:
+        # An unevaluable block can precede git_dir discovery and then leaves no
+        # trace at all; seeing one here means the gate could not read this repo.
+        checks.append(
+            Check(
+                "FAIL",
+                label,
+                f"traced {GATE_UNEVALUABLE[2]}: the gate could not evaluate the "
+                "smoke repo; " + repair.format(hook="review-gate.py"),
+            )
+        )
     else:
         checks.append(
             Check(
                 "FAIL",
                 label,
-                f"review-gate.py did not block the unreviewed hand-off; {repair}",
+                "review-gate.py did not block the unreviewed hand-off; "
+                + repair.format(hook="review-gate.py"),
             )
         )
     return checks
@@ -316,7 +344,12 @@ def smoke_host(
                 Check("SKIP", "codex hook checks", "no Codex hook ran"),
             ]
         checks.append(Check("PASS", "codex hooks trusted", "a hook ran"))
-    return checks + hook_checks(host, events, f"see {log}")
+    repair = (
+        "run install.py; check ~/.claude/settings.json registers {hook}; "
+        if host == "claude"
+        else ""
+    ) + f"see {log}"
+    return checks + hook_checks(host, events, repair)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -341,7 +374,7 @@ def main(argv: list[str] | None = None) -> int:
         env = None
     else:
         # The sessions, skill check and trust lookup must describe one install.
-        home = args.home
+        home = args.home.expanduser().resolve()
         codex_home = home / ".codex"
         env = {
             **os.environ,

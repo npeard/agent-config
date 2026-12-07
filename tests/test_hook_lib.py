@@ -104,3 +104,18 @@ def test_shell_commands_handle_compound_punctuation_and_literals(command, expect
 )
 def test_destinations_ignore_fd_numbers_and_input_redirects(command, expected):
     assert sorted(hook_lib.destinations(hook_lib.tokenize(command))) == sorted(expected)
+
+
+def test_a_failed_trace_write_is_ignored(tmp_path: Path, monkeypatch):
+    (tmp_path / hook_lib.TRACE_NAME).write_text("")
+
+    def full(*args):
+        raise OSError("no space")
+
+    monkeypatch.setattr(hook_lib.os, "write", full)
+    hook_lib.trace(tmp_path, "h", "e", "o")
+
+
+def test_trace_without_a_trace_file_creates_nothing(tmp_path: Path):
+    hook_lib.trace(tmp_path, "h", "e", "o")
+    assert list(tmp_path.iterdir()) == []

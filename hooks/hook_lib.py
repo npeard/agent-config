@@ -323,6 +323,8 @@ def trace(git_dir, hook: str, event: str, outcome: str) -> None:
         return
     try:
         os.write(handle, f"{hook}\t{event}\t{outcome}\n".encode())
+    except OSError:
+        pass  # a failed trace must never cost the caller its decision
     finally:
         os.close(handle)
 

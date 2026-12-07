@@ -209,13 +209,15 @@ Codex usage carries no prices, so it never estimates a cost.
   `/hooks` before they run.
 - `scripts/client_smoke.py` -- the manual pre-release smoke check,
   `pixi run client-smoke`. Fake-binary tests cannot see a Claude Code or
-  Codex update that changes hook payloads, hook firing or skill
-  discovery, so this runs one short headless session per installed host
-  in a throwaway repo with an unreviewed feature branch and reads the
-  repo's opt-in `.git/agent-config-hook-trace` (`hook_lib.trace`) to
-  confirm `task-list.py` ran and `review-gate.py` blocked at Stop,
-  instead of trusting model wording. It needs the user's logins and
-  spends usage, so neither `pixi run test` nor CI runs it.
+  Codex update that changes hook payloads or hook firing, so this runs
+  one short headless session per installed host in a throwaway repo with
+  an unreviewed feature branch and reads the repo's opt-in
+  `.git/agent-config-hook-trace` (`hook_lib.trace`) to confirm
+  `task-list.py` ran and `review-gate.py` blocked at Stop, instead of
+  trusting model wording. Its skills check only confirms each `SKILL.md`
+  exists in the install directories, not that the host discovers them.
+  It needs the user's logins and spends usage, so neither
+  `pixi run test` nor CI runs it.
 - `scripts/capture_codex_exec.py` -- opt-in capture of a
   `codex exec --json` run, as `pixi run capture-codex -- <args>`. It
   exists because the Claude readers below mine transcripts the harness

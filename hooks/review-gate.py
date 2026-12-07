@@ -94,7 +94,6 @@ def stop(data, recorder, state, required, events, handoff_on_stop):
         return
     key = cycle(state.branch, events)
     if hook_lib.claim_for("review-gate", data.get("session_id"), None, key):
-        hook_lib.trace(state.git_dir, "review-gate", "Stop", "block")
         print(
             json.dumps(
                 {
@@ -106,6 +105,8 @@ def stop(data, recorder, state, required, events, handoff_on_stop):
                 }
             )
         )
+        sys.stdout.flush()
+        hook_lib.trace(state.git_dir, "review-gate", "Stop", "block")
 
 
 def prompt_submit(data, recorder, state, required, events):
@@ -128,6 +129,22 @@ NOT_EVALUATED = (
 )
 
 
+def probe_git_dir(cwd):
+    """Best effort, for a trace when the gate failed before git named its
+    directory; any failure just means no trace."""
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "--absolute-git-dir"],
+            cwd=cwd or None,
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT,
+            check=True,
+        ).stdout.strip()
+    except (subprocess.SubprocessError, OSError):
+        return None
+
+
 def not_evaluated(data, event, why, key, git_dir):
     """Say so: a gate that could not run must not read as a passed one."""
     print(f"review-gate: {why}; gate not evaluated", file=sys.stderr)
@@ -138,11 +155,13 @@ def not_evaluated(data, event, why, key, git_dir):
             "review-gate", data.get("session_id"), None, f"unevaluated\0{key}"
         )
     ):
-        if git_dir:
-            hook_lib.trace(git_dir, "review-gate", "Stop", "block-unevaluable")
         print(
             json.dumps({"decision": "block", "reason": NOT_EVALUATED.format(why=why)})
         )
+        sys.stdout.flush()
+        git_dir = git_dir or probe_git_dir(data.get("cwd"))
+        if git_dir:
+            hook_lib.trace(git_dir, "review-gate", "Stop", "block-unevaluable")
 
 
 def on_feature_branch(cwd):
