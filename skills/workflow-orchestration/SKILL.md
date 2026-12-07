@@ -309,7 +309,8 @@ prompt hook), so progress turns do not consume them.
 5. If steps 3-4 changed the tree, run local review once more over the
    fix diff at medium effort, correctness only, recorded as step 1: the
    gate requires simplification to start from the tree that was
-   reviewed. A clean first review needs no second.
+   reviewed. A clean first review needs no second. This holds on every
+   host; only the recording command differs.
 6. `simplify-changes` -- reuse, complexity, efficiency, altitude. It
    *applies* its own edits rather than reporting them, so it cannot be
    gated by the filter above; read its diff and revert brevity that
