@@ -303,7 +303,6 @@ def test_ctrl_c_during_the_wait_kills_the_session_tree(monkeypatch, tmp_path):
     assert_gone(int(pidfile.read_text()))
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process tree")
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 def test_sigterm_during_the_wait_kills_the_session_tree(monkeypatch, tmp_path):
     pidfile = tmp_path / "child.pid"
@@ -331,6 +330,7 @@ def test_sigterm_during_the_wait_kills_the_session_tree(monkeypatch, tmp_path):
     assert_gone(int(pidfile.read_text()))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process tree")
 @pytest.mark.parametrize("error", [ProcessLookupError, PermissionError])
 def test_a_tree_member_that_cannot_be_signalled_is_skipped(monkeypatch, error):
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])

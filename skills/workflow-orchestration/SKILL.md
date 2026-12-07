@@ -293,8 +293,9 @@ prompt hook), so progress turns do not consume them.
    Verify each finding against the code and discard what does not
    survive. Then classify survivors by failure direction: fail-open or
    wrong on the intended path -> fix and loop; fail-closed and rare (an
-   extra block) -> append to the spec's Accepted limitations and do not
-   loop; quality -> `simplify-changes`.
+   extra block) -> append to the spec's Accepted limitations, do not
+   loop, and list each in the final report for the user's approval;
+   quality -> `simplify-changes`.
 3. Dispatch a fix subagent for the survivors (on Codex a `worker` role;
    the orchestrator never implements). Hand it, and every reviewer, the
    Accepted limitations, so decided trade-offs are neither re-raised nor
@@ -306,9 +307,9 @@ prompt hook), so progress turns do not consume them.
    other's output. That skill sanctions this in `branch` mode only;
    `phase` mode is a leaf.
 5. If steps 3-4 changed the tree, run local review once more over the
-   fix diff at medium effort, correctness only, recorded as in step 1:
-   the gate requires simplification to start from the tree that was
-   reviewed. A clean first review needs no second. Same on every host.
+   fix diff at medium effort, correctness only, recorded as step 1: the
+   gate requires simplification to start from the tree that was
+   reviewed. A clean first review needs no second.
 6. `simplify-changes` -- reuse, complexity, efficiency, altitude. It
    *applies* its own edits rather than reporting them, so it cannot be
    gated by the filter above; read its diff and revert brevity that
@@ -327,10 +328,10 @@ its findings before presenting, then
 `review-gate-record results-review`.
 
 **Findings massed in the last fix mean stop patching.** Spread across
-the branch, the review is working; massed in the code answering the last
-round, the fix added machinery. Write a short design note (invariants
-plus Accepted limitations), prefer removing the mechanism to hardening
-it, then re-enter at step 4 with tests and a phase review.
+the branch, review is working; massed in the last fix, it added
+machinery. Write a short design note (invariants plus Accepted
+limitations), prefer removing the mechanism to hardening it, then
+re-enter at step 4 with tests and a phase review.
 
 **Loop on correctness only, over the fix diff.** High effort surfaces
 uncertain findings, so re-reviews run at medium; quality findings belong

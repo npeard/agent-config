@@ -217,10 +217,11 @@ Codex usage carries no prices, so it never estimates a cost.
   trusting model wording. Its skills check only confirms each `SKILL.md`
   exists in the install directories, not that the host discovers them.
   It needs the user's logins and spends usage, so neither
-  `pixi run test` nor CI runs it. SIGTERM and terminal signals clean up
-  its sessions, but a helper a session leaves running after a normal
-  exit is not killed and is unbounded (Claude's spend cap applies to
-  Claude only; Codex has none).
+  `pixi run test` nor CI runs it. A SIGTERM to the script kills the
+  running session tree; Ctrl-C and terminal hangup reach the session
+  directly, as it shares the terminal's process group. A helper a
+  session leaves running after a normal exit is not killed and is
+  unbounded (Claude's spend cap covers Claude only).
 - `scripts/capture_codex_exec.py` -- opt-in capture of a
   `codex exec --json` run, as `pixi run capture-codex -- <args>`. It
   exists because the Claude readers below mine transcripts the harness

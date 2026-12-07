@@ -10,9 +10,10 @@ change, then reads what the hooks wrote to the repo's opt-in trace file
 logins and spends a little usage, so it is never part of `pixi run test`
 or CI.
 
-Known limit: SIGTERM and terminal signals clean up the session tree, but a
-helper a session leaves running after a normal exit is not killed and is
-unbounded (Claude's spend cap applies to Claude only; Codex has none).
+Known limits: a SIGTERM to this script kills the running session tree.
+Ctrl-C and terminal hangup reach the session directly, since it shares the
+terminal's process group. A helper a session leaves running after a normal
+exit is not killed and is unbounded (Claude's spend cap covers Claude only).
 """
 
 from __future__ import annotations
@@ -184,34 +185,38 @@ def run_session(
     # The session stays in the caller's process group, so a terminal's Ctrl-C
     # and hangup reach it directly. A session that exits normally is left
     # alone: once reaped, its pids could be reused by unrelated processes.
-    with log.open("wb") as out:
-        try:
-            proc = subprocess.Popen(
-                argv,
-                cwd=repo,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-            )
-        except OSError as err:
-            return Check("FAIL", name, f"could not start: {err}")
-        # SIGTERM sent to this script alone does not reach the session, so
-        # turn it into SystemExit for the cleanup below; an ignored SIGTERM
-        # (nohup) stays ignored.
-        previous = signal.getsignal(signal.SIGTERM)
-        if previous != signal.SIG_IGN:
-            signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
-        try:
-            returncode = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            kill_tree(proc)
-            return Check("FAIL", name, f"timed out after {timeout:g}s; see {log}")
-        except BaseException:
-            kill_tree(proc)
-            raise
-        finally:
-            signal.signal(signal.SIGTERM, previous)
+    # SIGTERM sent to this script alone does not reach the session, so turn
+    # it into SystemExit for the cleanup below; an ignored SIGTERM (nohup)
+    # stays ignored. Installed before Popen so no window leaves a started
+    # session unprotected.
+    previous = signal.getsignal(signal.SIGTERM)
+    if previous != signal.SIG_IGN:
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+    try:
+        with log.open("wb") as out:
+            try:
+                proc = subprocess.Popen(
+                    argv,
+                    cwd=repo,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=out,
+                    stderr=subprocess.STDOUT,
+                )
+            except OSError as err:
+                return Check("FAIL", name, f"could not start: {err}")
+            try:
+                returncode = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                kill_tree(proc)
+                return Check("FAIL", name, f"timed out after {timeout:g}s; see {log}")
+            except BaseException:
+                # Ignore a second SIGTERM so it cannot interrupt the cleanup.
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                kill_tree(proc)
+                raise
+    finally:
+        signal.signal(signal.SIGTERM, previous)
     if returncode:
         return Check("FAIL", name, f"exited {returncode}; see {log}")
     return Check("PASS", name, f"exited 0; log {log}")
@@ -423,6 +428,7 @@ def main(argv: list[str] | None = None) -> int:
             "CODEX_HOME": str(codex_home),
         }
     workdir = Path(tempfile.mkdtemp(prefix="client-smoke-"))
+    print(f"logs: {workdir}", flush=True)  # before sessions: survives an interrupt
     destinations = installation_contract.skill_destinations(home)
     checks = [
         check
