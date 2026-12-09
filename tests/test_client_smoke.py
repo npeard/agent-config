@@ -166,7 +166,9 @@ def test_both_hosts_pass_and_model_text_stays_in_the_log(hosts, capsys):
         "--sandbox",
         "read-only",
     ]
-    assert Path(called["codex"]["cwd"]) == (logs / "codex" / "repo").resolve()
+    # resolve() both: macOS's /var is /private/var, and Windows' TEMP can be an
+    # 8.3 short name (RUNNER~1) that resolve() expands.
+    assert Path(called["codex"]["cwd"]).resolve() == (logs / "codex" / "repo").resolve()
 
 
 def test_a_missing_block_fails_and_names_the_log(hosts, capsys):

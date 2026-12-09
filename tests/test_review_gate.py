@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-from conftest import run_git
+from conftest import init_repo, run_git
 
 HOOK = Path(__file__).resolve().parent.parent / "hooks" / "review-gate.py"
 
@@ -1023,13 +1023,16 @@ def test_content_above_the_hash_limit_is_keyed_on_its_stat(repo, monkeypatch):
     info = data.stat()
     os.utime(data, ns=(info.st_atime_ns, info.st_mtime_ns + 10**9))
     assert snap(repo).state != first
-    # A rewrite that restores mtime, as cp -p does, still moves ctime.
+    # A rewrite that restores mtime, as cp -p does, still moves ctime -- on
+    # POSIX. Windows' st_ctime is the creation time, which the rewrite keeps:
+    # the gap HASH_LIMIT's comment accepts.
     os.utime(data, ns=(info.st_atime_ns, info.st_mtime_ns))
     restored = snap(repo).state
     time.sleep(0.01)
     data.write_bytes(b"y" * 100)
     os.utime(data, ns=(info.st_atime_ns, info.st_mtime_ns))
-    assert snap(repo).state != restored
+    if sys.platform != "win32":
+        assert snap(repo).state != restored
 
 
 def test_diff_query_shows_committed_and_untracked_changes(repo):
@@ -1158,6 +1161,9 @@ def test_clean_committed_files_are_keyed_without_reading_them(repo, monkeypatch)
     assert sorted(hashed) == [b'"fixture0.py"', b'"new.py"']
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows forbids '\"' and newline in names"
+)
 def test_paths_that_need_quoting_are_hashed(repo):
     commit(repo, "a.py")
     odd = repo / '"quoted\nname.py'
@@ -1191,7 +1197,7 @@ def test_committing_a_moved_submodule_keeps_the_state(repo):
     commit(repo, "a.py")
     sub = repo / "sub"
     sub.mkdir()
-    run_git(sub, "init", "-q", "-b", "main")
+    init_repo(sub)
     commit(sub, "s.py")
     run_git(repo, "add", "sub")
     run_git(repo, "commit", "-qm", "submodule")
@@ -1265,7 +1271,7 @@ def test_unreadable_submodule_is_not_keyed_as_a_plain_directory(repo, monkeypatc
     commit(repo, "a.py")
     sub = repo / "sub"
     sub.mkdir()
-    run_git(sub, "init", "-q", "-b", "main")
+    init_repo(sub)
     commit(sub, "s.py")
     run_git(repo, "add", "sub")
     run_git(repo, "commit", "-qm", "submodule")
