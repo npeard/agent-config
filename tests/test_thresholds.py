@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 import thresholds
+from conftest import init_repo, run_git
 
 
 def numbers(line: str) -> list[float]:
@@ -262,19 +263,10 @@ class TestBaseRef:
     """
 
     def test_default_branch_is_resolved_not_assumed(self, tmp_path, monkeypatch):
-        import subprocess
-
-        def run(*args: str) -> None:
-            subprocess.run(
-                ["git", *args], cwd=tmp_path, check=True, capture_output=True
-            )
-
-        run("init", "-q", "-b", "master", ".")
-        run("config", "user.email", "test@example.invalid")
-        run("config", "user.name", "test")
+        init_repo(tmp_path, "master")
         (tmp_path / "f.txt").write_text("seed\n")
-        run("add", "f.txt")
-        run("commit", "-qm", "seed")
+        run_git(tmp_path, "add", "f.txt")
+        run_git(tmp_path, "commit", "-qm", "seed")
         monkeypatch.chdir(tmp_path)
         assert thresholds.default_branch() == "master"
 
@@ -296,27 +288,20 @@ class TestRemoteOnlyBase:
     default branch exists only as origin/<name>."""
 
     def test_base_falls_back_to_the_remote_tracking_ref(self, tmp_path, monkeypatch):
-        import subprocess
-
-        def run(cwd, *args: str) -> None:
-            subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
-
         origin, clone = tmp_path / "origin", tmp_path / "clone"
         origin.mkdir()
-        run(origin, "init", "-q", "-b", "main", ".")
-        run(origin, "config", "user.email", "test@example.invalid")
-        run(origin, "config", "user.name", "test")
+        init_repo(origin)
         (origin / "f.txt").write_text("seed\n")
-        run(origin, "add", "f.txt")
-        run(origin, "commit", "-qm", "seed")
-        run(tmp_path, "clone", "-q", str(origin), str(clone))
-        run(clone, "config", "user.email", "test@example.invalid")
-        run(clone, "config", "user.name", "test")
-        run(clone, "checkout", "-q", "-b", "feature")
+        run_git(origin, "add", "f.txt")
+        run_git(origin, "commit", "-qm", "seed")
+        run_git(tmp_path, "clone", "-q", str(origin), str(clone))
+        run_git(clone, "config", "user.email", "test@example.invalid")
+        run_git(clone, "config", "user.name", "test")
+        run_git(clone, "checkout", "-q", "-b", "feature")
         (clone / "f.txt").write_text("changed\n")
-        run(clone, "commit", "-qam", "change")
-        run(clone, "branch", "-q", "-D", "main")
-        run(clone, "remote", "set-head", "origin", "-d")
+        run_git(clone, "commit", "-qam", "change")
+        run_git(clone, "branch", "-q", "-D", "main")
+        run_git(clone, "remote", "set-head", "origin", "-d")
         monkeypatch.chdir(clone)
         assert thresholds.default_branch() == "origin/main"
         assert thresholds.main(["--strict"]) == 0

@@ -1013,26 +1013,37 @@ def test_snapshot_writes_nothing_to_the_repo(repo):
     assert objects_and_index(repo) == before
 
 
-def test_content_above_the_hash_limit_is_keyed_on_its_stat(repo, monkeypatch):
+@pytest.fixture
+def over_limit_data(repo, monkeypatch):
+    """A committed repo plus an untracked file too large to hash."""
     commit(repo, "a.py")
     data = repo / "data.bin"
     data.write_bytes(b"x" * 100)
     monkeypatch.setattr(recorder, "HASH_LIMIT", 10)
+    return data
+
+
+def test_content_above_the_hash_limit_is_keyed_on_its_stat(repo, over_limit_data):
     first = snap(repo).state
     assert snap(repo).state == first
-    info = data.stat()
-    os.utime(data, ns=(info.st_atime_ns, info.st_mtime_ns + 10**9))
+    info = over_limit_data.stat()
+    os.utime(over_limit_data, ns=(info.st_atime_ns, info.st_mtime_ns + 10**9))
     assert snap(repo).state != first
-    # A rewrite that restores mtime, as cp -p does, still moves ctime -- on
-    # POSIX. Windows' st_ctime is the creation time, which the rewrite keeps:
-    # the gap HASH_LIMIT's comment accepts.
-    os.utime(data, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows' st_ctime is the creation time, which a rewrite keeps: "
+    "the gap HASH_LIMIT's comment accepts",
+)
+def test_a_rewrite_restoring_mtime_still_moves_ctime(repo, over_limit_data):
+    # As cp -p does.
+    info = over_limit_data.stat()
     restored = snap(repo).state
     time.sleep(0.01)
-    data.write_bytes(b"y" * 100)
-    os.utime(data, ns=(info.st_atime_ns, info.st_mtime_ns))
-    if sys.platform != "win32":
-        assert snap(repo).state != restored
+    over_limit_data.write_bytes(b"y" * 100)
+    os.utime(over_limit_data, ns=(info.st_atime_ns, info.st_mtime_ns))
+    assert snap(repo).state != restored
 
 
 def test_diff_query_shows_committed_and_untracked_changes(repo):

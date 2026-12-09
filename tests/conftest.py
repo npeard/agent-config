@@ -81,10 +81,12 @@ def run_git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
-def init_repo(path: Path) -> None:
+def init_repo(path: Path, branch: str = "main") -> None:
     """`git init` with a repo-local identity, since a CI runner has no global
-    one and `git commit` then exits 128."""
-    run_git(path, "init", "-q", "-b", "main", ".")
+    one and `git commit` then exits 128; signing is off so a developer's
+    global `commit.gpgsign` cannot hang the test commits."""
+    run_git(path, "init", "-q", "-b", branch, ".")
+    run_git(path, "config", "commit.gpgsign", "false")
     run_git(path, "config", "user.email", "test@example.invalid")
     run_git(path, "config", "user.name", "test")
 
