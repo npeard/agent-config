@@ -295,7 +295,12 @@ def human_text(message: dict) -> str:
 def iter_human(paths: list[Path], since: str = ""):
     """Yield (session_id, timestamp, text) for each message the user typed."""
     for path, record in iter_records(paths, since):
-        if record.get("type") != "user" or record.get("isMeta"):
+        # A compaction summary quotes earlier turns, so it would re-count them.
+        if (
+            record.get("type") != "user"
+            or record.get("isMeta")
+            or record.get("isCompactSummary")
+        ):
             continue
         if text := human_text(record.get("message") or {}):
             yield (

@@ -529,3 +529,50 @@ names the fix at the moment it applies. Cause 5, not cause 3: no documented
 rule was broken, the Edit tool's precondition is the harness's own. No
 artifact would remove the round trip without removing the guarantee.
 """
+
+[[decision]]
+class = "repeated-boilerplate"
+date = "2026-12-08"
+cause = "working-as-designed"
+outcome = "tier-0"
+count_at_decision = 12
+note = """
+Each match is the user approving the final report, which workflow-
+orchestration step 7 requires before integrating. Since c500243
+(2026-11-18) local no-ff merge is the default, so the phrase names the
+default rather than correcting a wrong one. One match (a lab roster
+message) is a regex false positive. Compaction summaries, which double-
+counted earlier turns, are now skipped by iter_human.
+"""
+
+[[decision]]
+class = "skipped-review"
+date = "2026-12-08"
+cause = "rule-not-enforced"
+outcome = "tier-0"
+count_at_decision = 6
+note = """
+Five of six matches (2026-11-10 .. 11-19) are the user asking whether code
+review and simplify ran; the review-gate hook (2026-12-04) now blocks
+hand-off without them, so it is already mechanical and no new artifact
+was needed. The sixth (2026-12-07) is the opposite complaint, review
+cycling, settled the same day by the single review-effort rule in
+AGENTS.md. Not yet shown to hold: only ~12 sessions since the hook, so
+the doubling rule is the check.
+"""
+
+[[decision]]
+class = "compute-before-optimize"
+date = "2026-12-08"
+cause = "rule-not-enforced"
+outcome = "tier-0"
+count_at_decision = 4
+note = """
+All four (2026-11-12 .. 12-01 16:12Z) predate compute-guard's launch gate
+(2f5a5c5, 2026-12-01 16:19Z; hardened 2026-12-04), which already asks
+before a detached launch unless a complete review of HEAD is recorded.
+Two matches are about batch size and CPU round trips in training, which
+the gate catches only if that review looks at throughput; reopen via the
+doubling rule if launches keep being stopped for performance after
+review.
+"""

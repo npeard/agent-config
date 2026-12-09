@@ -555,7 +555,12 @@ class TestLedgerSchema:
     def test_every_class_is_one_the_classifier_can_produce(self):
         """A decision about a class no classifier emits is dead weight, and
         usually a typo that silently suppresses nothing."""
-        known = {name for name, _ in friction.CLASSES}
+        tool = {name for name, _ in friction.CLASSES}
+        human = {name for name, _ in friction.HUMAN_CLASSES}
+        # The ledger keys on name alone, so a shared name would let one
+        # decision silence both classes.
+        assert not tool & human, f"class names in both tables: {tool & human}"
+        known = tool | human
         for entry in self.entries():
             assert entry["class"] in known, f"unknown class {entry['class']!r}"
 
@@ -904,6 +909,7 @@ class TestIterHuman:
             user_record("<system-reminder>be nice</system-reminder>"),
             user_record("sidechain turn", isSidechain=True),
             user_record("meta turn", isMeta=True),
+            user_record("compaction summary", isCompactSummary=True),
             {"type": "assistant", "message": {"content": "assistant text"}},
         )
         assert [
