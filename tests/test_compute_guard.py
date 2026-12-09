@@ -174,23 +174,32 @@ def test_a_benchmark_under_heavy_load_asks_with_load_and_processes(
     command, monkeypatch, capsys
 ):
     monkeypatch.setattr(compute_guard, "loadavg", lambda: (9.5, 7.25, 3.0))
-    monkeypatch.setattr(
-        compute_guard, "top_processes", lambda count: ["99.0 123 python hog.py"]
-    )
+    monkeypatch.setattr(compute_guard, "top_processes", lambda count: ["99.0 123"])
     block = pre(command, monkeypatch, capsys)
     assert block["permissionDecision"] == "ask"
     reason = block["permissionDecisionReason"]
     assert "9.5" in reason and "7.2" in reason and "8 cores" in reason
-    assert "python hog.py" in reason
+    assert "99.0 123" in reason
 
 
 def test_a_subagent_is_denied_not_asked_under_heavy_load(monkeypatch, capsys):
     # notify.py silences subagent permission prompts, so an ask would hang.
     monkeypatch.setattr(compute_guard, "loadavg", lambda: (9.5, 7.25, 3.0))
+    monkeypatch.setattr(compute_guard, "top_processes", REAL_TOP_PROCESSES)
+
+    def ps(args, **kwargs):
+        assert args == ["ps", "-Ao", "pcpu,pid"]
+        # Even if ps returns extra fields, the reason must contain only numbers.
+        return subprocess.CompletedProcess(
+            args, 0, stdout="%CPU PID COMMAND\n99.8 123 python --dummy-argument\n"
+        )
+
+    monkeypatch.setattr(subprocess, "run", ps)
     block = out("PreToolUse", "hyperfine x", monkeypatch, capsys, agent_id="agent-1")
     assert block["permissionDecision"] == "deny"
     reason = block["permissionDecisionReason"]
-    assert "9.5" in reason and "busy" in reason and "Approve" not in reason
+    assert "9.5" in reason and "99.8 123" in reason and "Approve" not in reason
+    assert "--dummy-argument" not in reason
 
 
 @pytest.mark.parametrize("command", BENCHMARKS)
@@ -235,16 +244,15 @@ def test_missing_loadavg_is_silent(monkeypatch, capsys):
     assert pre("hyperfine x", monkeypatch, capsys) is None
 
 
-def test_ps_output_is_ranked_by_cpu_and_truncated(monkeypatch):
-    class Result:
-        stdout = "%CPU PID COMMAND\n 1.0 1 init\n80.5 2 " + "x" * 300 + "\n 5.0 3 vim\n"
-
-    import subprocess
-
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: Result)
-    top = REAL_TOP_PROCESSES(2)
-    assert top[0].startswith("80.5 2 x") and len(top[0]) <= 110
-    assert top[1].startswith("5.0 3 vim")
+def test_ps_output_is_numeric_and_ranked_by_cpu(monkeypatch):
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(
+            a, 0, stdout="%CPU PID\n1.0 1\n80.5 2\n99.9 bogus\n5.0 3\n"
+        ),
+    )
+    assert REAL_TOP_PROCESSES(2) == ["80.5 2", "5.0 3"]
 
 
 def test_ps_failure_is_tolerated(monkeypatch):

@@ -1,42 +1,38 @@
 #!/usr/bin/env python3
-# claude-hook: PostToolUse Skill
 # claude-hook: Stop
 # claude-hook: UserPromptSubmit
-"""Hand off a branch only after an independent review, keyed by a log in the git dir.
+"""Require local review, simplification and verification before a hand-off.
 
 Seven of 14 orchestrated deliveries in transcript mining reached the user
-before code-review and simplify ran, drawing four user complaints. The rule was in
-workflow-orchestration and was skipped or replaced by a weaker review.
+before review ran. `<git-dir>/review-gate.log` holds one
+`<branch>\t<kind>\t<state>` line per completed step, written only by
+review-gate-record, so both hosts share one writer. A state is the merge base
+plus a digest of git blob ids for the content that differs from it (a file
+above the recorder's HASH_LIMIT is keyed on its stat instead), so a review of
+other content, or a PR-only review, never matches the current one, while
+committing reviewed content does.
+Claude's PostToolUse Skill event is not used: it fires when a review starts,
+and cannot attest completion or which diff was reviewed.
 
-`<git-dir>/review-gate.log` is append-only, one `<branch>\\t<kind>\\t<sha>` line
-per event; a `handoff` line carries `<sha>:<tracked-diff fingerprint>`.
-`missing()` reads only the lines after the branch's last `handoff`, so a
-review before an earlier hand-off never covers later commits.
+A typed prompt after complete records closes the Claude cycle; Codex has no
+prompt hook, so its Stop closes it under --handoff-on-stop. A gap blocks once
+per session and cycle, never under stop_hook_active, so a user who pauses is
+not trapped. A gate that cannot evaluate (recorder fails to load on a
+feature branch, git stalls or fails, the tree cannot be read or holds an
+untracked nested repository)
+says so and blocks once per cycle instead of passing silently.
 
-Trust boundary: git output (branch names, paths) only selects which kinds
-are required; the block reason printed to stdout is built from the fixed KINDS
-names, never from repository text. The log
-stores no sha comparison: the Skill call marks a review *starting*, and the
-hand-off rule rather than sha arithmetic is what makes that sufficient.
-Codex has no Skill tool, so there records come from `review-gate-record <kind>`.
-
-A hand-off is marked by the user's next typed message (UserPromptSubmit), not
-by Stop: a mid-task progress turn also stops, and logging a hand-off there
-consumed the reviews before the real hand-off, which then blocked again.
-Codex has no UserPromptSubmit, so its Stop hook is registered with
-`--handoff-on-stop`, under which Stop logs the hand-off as the typed message
-does elsewhere; a progress turn there then consumes the reviews, the cost of
-having no better signal.
-
-Stop (main session only): when the branch is ahead of the default branch and
-records are missing, block once per (session, branch, review cycle) and never when
-`stop_hook_active`, so a user who says "stop" is not trapped. Detached HEAD, no
-default branch, not a repo, or a diff of only docs/superpowers/ all pass.
+Trust boundary: git output (branch names, paths, file content) is read only
+to compare states and is never emitted. Every block reason and stderr line is
+built from fixed names, fixed `why` strings and an exception type name, so
+repo text cannot reach the agent's context through this hook.
 """
 
 import importlib.util
 import json
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import hook_lib
@@ -45,191 +41,79 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
 
 def load_script(name):
-    """The script `name` from ../scripts, registered in sys.modules.
-
-    By path, not import: these are exported scripts and only the hook's own
-    directory is on sys.path. Registered so the recorder's `import gitutil`
-    finds the copy loaded here. Called from main's fail-open try, so a
-    missing script declines silently instead of tracebacking.
-    """
+    """Load a sibling script by path. scripts/ joins sys.path only while it
+    executes, so its own sibling imports (gitutil) resolve as they do when
+    run directly, without every script shadowing a module name afterwards."""
     spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
+    sys.path.insert(0, str(SCRIPTS))
     try:
         spec.loader.exec_module(module)
     except BaseException:
-        # A half-initialised module left registered would satisfy the next
-        # `import` with a broken copy.
         sys.modules.pop(name, None)
         raise
+    finally:
+        sys.path.remove(str(SCRIPTS))
     return module
 
 
-def load_recorder():
-    """Bind git/append/record from the recorder script."""
-    global gitutil, git, append, record, fingerprint, GIT_SECONDS, SCRATCH
-    gitutil = load_script("gitutil")
-    recorder = load_script("review_gate_record")
-    git, append, record = gitutil.git, recorder.append, recorder.record
-    fingerprint, GIT_SECONDS, SCRATCH = (
-        recorder.fingerprint,
-        recorder.GIT_SECONDS,
-        recorder.SCRATCH,
-    )
-
-
-CODE_SUFFIXES = (
-    ".py", ".jl", ".sh", ".js", ".ts", ".rs", ".c", ".cpp", ".toml", ".yaml", ".yml",
-)  # fmt: skip
-PROSE_SUFFIXES = (".typ", ".tex")
-LOW_EFFORT = ("low", "medium")
-CODE_REVIEWS = ("code-review", "simplify")
-# Exact skill names only: a prefix strip would also record a skill such as
-# "code-review:simplify" that is not the review it names.
-SKILL_KINDS = {
-    "code-review": "code-review",
-    "code-review:code-review": "code-review",
-    "simplify": "simplify",
-}
-PROSE_REVIEWS = ("narrative-review", "results-review")
 PRODUCED_BY = {
-    "code-review": "code-review skill at high effort",
-    "simplify": "simplify skill (after code-review)",
+    "code-review": "high-effort local code review",
+    "simplify": "simplify-changes after local code review",
+    "verify": "verification after simplify-changes",
     "narrative-review": "narrative reviewer per writing-orchestration",
     "results-review": "results reviewer per writing-orchestration",
 }
 BLOCK = (
-    "Hand-off with no independent review recorded since the last hand-off. "
+    "Hand-off requires independent review and verification for the current change. "
     "Missing: {missing}. Run {producers}, then stop again. If this turn is "
     "not a hand-off for review (the user asked to pause, or you are asking a "
     "blocking question), say so in one line and stop."
 )
 
 
-def branch_state(cwd):
-    """(branch, head, git_dir, changed paths) for a branch off the default
-    branch, or None where the gate has nothing to say."""
-    ids = git(cwd, "rev-parse", "--absolute-git-dir", "HEAD", timeout=GIT_SECONDS)
-    branch = git(cwd, "symbolic-ref", "--short", "HEAD", timeout=GIT_SECONDS)
-    if not (ids and branch):
-        return None
-    git_dir, _, head = ids.partition("\n")
-    # On the default branch nothing has changed and no review is required.
-    if branch == gitutil.default_branch(cwd, gitutil.LOCAL_DEFAULTS, GIT_SECONDS):
-        return None
-    changed = gitutil.branch_changed_files(cwd, (SCRATCH,), GIT_SECONDS)
-    if not head or changed is None:
-        return None
-    return branch, head, Path(git_dir), changed
+def cycle(branch, events):
+    """One review cycle: a hand-off or a fresh verification starts the next,
+    even before Claude receives a typed reply; progress edits alone do not."""
+    handoffs = sum(kind == "handoff" for kind, _ in events)
+    verified = sum(kind == "verify" for kind, _ in events)
+    return f"{branch}\0{handoffs}\0{verified}"
 
 
-def required_kinds(changed):
-    kinds = ()
-    if any(p.endswith(CODE_SUFFIXES) for p in changed):
-        kinds += CODE_REVIEWS
-    if any(p.endswith(PROSE_SUFFIXES) for p in changed):
-        kinds += PROSE_REVIEWS
-    return kinds
-
-
-def branch_events(git_dir, branch):
-    """(kind, sha) per log line of `branch`; a malformed line is skipped, since
-    one bad line must not hide every record after it."""
-    try:
-        lines = (git_dir / "review-gate.log").read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return []
-    parts = [line.split("\t") for line in lines]
-    return [
-        (kind, sha)
-        for line_branch, kind, sha in (p for p in parts if len(p) == 3)
-        if line_branch == branch
-    ]
-
-
-def since_handoff(events):
-    """{kind: position of its last record} after the branch's last hand-off."""
-    last = {}
-    for position, (kind, _) in enumerate(events):
-        if kind == "handoff":
-            last = {}
-        else:
-            last[kind] = position
-    return last
-
-
-def missing(changed, events):
-    last = since_handoff(events)
-    gaps = [k for k in required_kinds(changed) if k not in last]
-    # Simplify rewrites what code-review judged, so it must come after.
-    if last.get("simplify", len(events)) < last.get("code-review", -1):
-        gaps.append("simplify")
-    return gaps
-
-
-def stop(data, cwd, handoff_on_stop):
-    state = branch_state(cwd)
-    if not state:
-        return
-    branch, head, git_dir, changed = state
-    events = branch_events(git_dir, branch)
-    gaps = missing(changed, events)
+def stop(data, recorder, state, required, events, handoff_on_stop):
+    gaps = recorder.missing(required, state.state, events)
     if not gaps:
-        if handoff_on_stop and required_kinds(changed):
-            append(git_dir, branch, "handoff", f"{head}:{fingerprint(cwd)}")
+        if handoff_on_stop:
+            recorder.append(state.git_dir, state.branch, "handoff", state.state)
         return
     if data.get("stop_hook_active"):
         return
-    handoffs = [sha for kind, sha in events if kind == "handoff"]
-    if handoffs and handoffs[-1] == f"{head}:{fingerprint(cwd)}":
-        # Same commit and same tracked diff as at the hand-off: nothing new to
-        # review, so a follow-up Stop must not demand the reviews again. An
-        # uncommitted edit since then changes the fingerprint and is new work.
+    handoffs = [snapshot for kind, snapshot in events if kind == "handoff"]
+    if handoffs and handoffs[-1] == state.state:
         return
-    # Keyed on the review cycle, not HEAD: each progress commit is a new HEAD,
-    # and blocking on every one trapped the orchestrator in a live session.
-    cycle = f"{branch}\0{len(handoffs)}"
-    if hook_lib.claim_for("review-gate", data.get("session_id"), None, cycle):
+    key = cycle(state.branch, events)
+    if hook_lib.claim_for("review-gate", data.get("session_id"), None, key):
         print(
             json.dumps(
                 {
                     "decision": "block",
                     "reason": BLOCK.format(
                         missing=", ".join(gaps),
-                        producers="; ".join(PRODUCED_BY[k] for k in gaps),
+                        producers=", ".join(PRODUCED_BY[k] for k in gaps),
                     ),
                 }
             )
         )
+        sys.stdout.flush()
+        hook_lib.trace(state.git_dir, "review-gate", "Stop", "block")
 
 
-def prompt_submit(data, cwd):
-    """Close the review cycle when the user types after complete reviews.
-
-    Only a typed prompt counts: a task notification or injected reminder also
-    arrives as a prompt but is no reply to a hand-off.
-    """
-    # Cheap exit first: most prompts follow no review, and the changed-files
-    # diff and fingerprint below cost several git calls each.
-    git_dir = git(cwd, "rev-parse", "--absolute-git-dir", timeout=GIT_SECONDS)
-    branch = git(cwd, "symbolic-ref", "--short", "HEAD", timeout=GIT_SECONDS)
-    if not (git_dir and branch):
+def prompt_submit(data, recorder, state, required, events):
+    if recorder.missing(required, state.state, events):
         return
-    if not since_handoff(branch_events(Path(git_dir), branch)):
-        return
-    state = branch_state(cwd)
-    if not state:
-        return
-    branch, head, git_dir, changed = state
-    events = branch_events(git_dir, branch)
-    # Only a branch with requirements has a review cycle to close; logging a
-    # hand-off for every prompt on a docs-only branch would grow the log
-    # without bound.
-    if not required_kinds(changed) or missing(changed, events):
-        return
-    # Loaded last: friction is a large script and most prompts end above.
     try:
-        friction = load_script("friction")  # the one definition of typed text
+        friction = load_script("friction")
     except Exception as err:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
         print(
             f"review-gate: friction script failed to load ({err}); hand-off not logged",
@@ -237,21 +121,103 @@ def prompt_submit(data, cwd):
         )
         return
     if friction.human_text({"content": data["prompt"]}):
-        # No same-mark dedup: the hand-off empties missing(), so a repeat only
-        # follows reviews rerun since, which must close their own cycle.
-        append(git_dir, branch, "handoff", f"{head}:{fingerprint(cwd)}")
+        recorder.append(state.git_dir, state.branch, "handoff", state.state)
 
 
-def high_effort(args):
-    """Whether a code-review call's args leave it at high effort or above.
+NOT_EVALUATED = (
+    "The review gate did not check this hand-off ({why}). Stop again to proceed."
+)
 
-    The effort level is the first word of args, and only `low` and `medium`
-    are refused. Anything else (a PR number, a flag, a path, nothing) leaves
-    the level high or unknown, since the skill reuses the user's last one and
-    the hook cannot see it; refusing those would block every default call.
-    """
-    words = (args or "").split()
-    return not words or words[0].lower() not in LOW_EFFORT
+
+def not_evaluated(data, event, why, key, git_dir, probe):
+    """Say so: a gate that could not run must not read as a passed one."""
+    print(f"review-gate: {why}; gate not evaluated", file=sys.stderr)
+    if (
+        event == "Stop"
+        and not data.get("stop_hook_active")
+        and hook_lib.claim_for(
+            "review-gate", data.get("session_id"), None, f"unevaluated\0{key}"
+        )
+    ):
+        print(
+            json.dumps({"decision": "block", "reason": NOT_EVALUATED.format(why=why)})
+        )
+        sys.stdout.flush()
+        if not git_dir:
+            cwd = data.get("cwd") or Path.cwd()
+            git_dir = hook_lib.trace_git_dir(cwd, probe=probe, timeout=PROBE_TIMEOUT)
+        if git_dir:
+            hook_lib.trace(git_dir, "review-gate", "Stop", "block-unevaluable")
+
+
+def on_feature_branch(cwd):
+    """Whether the gate would apply, for when the recorder cannot load: a
+    branch other than the default gitutil.default_branch picks (origin/HEAD,
+    else main, else master; none means no gate). gitutil is stdlib-only, so
+    it loads without the recorder. No gate only when git answers that there
+    is no branch: `symbolic-ref HEAD` exits with an error (detached HEAD, not
+    a repo). Anything else counts as yes, since the gate cannot rule itself
+    out: a failed default-branch query, or a load or exec error. A stall of
+    either query raises TimeoutExpired instead, so the caller, which also
+    treats it as yes, knows not to ask git anything more."""
+    try:
+        gitutil = sys.modules.get("gitutil") or load_script("gitutil")
+        branch = gitutil.git(
+            cwd, "symbolic-ref", "--short", "HEAD", timeout=PROBE_TIMEOUT, strict=True
+        )
+        if not branch:
+            return False
+        default = gitutil.default_branch(
+            cwd, gitutil.LOCAL_DEFAULTS, PROBE_TIMEOUT, strict=True
+        )
+    except subprocess.TimeoutExpired:
+        raise
+    except Exception:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
+        return True
+    return default is not None and branch != default
+
+
+# On the recorder-load-failure path: symbolic-ref, up to three default-branch
+# queries and the trace lookup, five calls and 7.5 s in all. The 7.5 s sums
+# subprocess timeouts only, leaving roughly 2.5 s for interpreter start-up and
+# loads inside the hosts' 10 s hook timeout.
+PROBE_TIMEOUT = hook_lib.GIT_PROBE_TIMEOUT
+
+
+def evaluate(data, event, recorder, where, events, deadline):
+    if event == "UserPromptSubmit" and not recorder.since_handoff(events):
+        return
+    state = recorder.snapshot_of(where, deadline)
+    if not state or state.branch == state.default:
+        return
+    required = recorder.required_kinds(state.changed)
+    if not required:
+        return
+    if event == "Stop":
+        stop(
+            data,
+            recorder,
+            state,
+            required,
+            events,
+            "--handoff-on-stop" in sys.argv[1:],
+        )
+    else:
+        prompt_submit(data, recorder, state, required, events)
+
+
+def unevaluated_reason(recorder, error):
+    """A fixed reason for a gate that could not run, or None for a broken
+    hook, which must not trap the user at Stop. Fixed, because the errors
+    name repo paths; Unreviewable before its base class."""
+    for kind, why in (
+        (subprocess.TimeoutExpired, "could not read git state in time"),
+        (recorder.Unreviewable, "the worktree holds an untracked nested repository"),
+        (recorder.SnapshotError, "the worktree state could not be read"),
+    ):
+        if isinstance(error, kind):
+            return why
+    return None
 
 
 def main():
@@ -259,30 +225,52 @@ def main():
         data = json.load(sys.stdin)
         cwd = data.get("cwd") or str(Path.cwd())
         event = data["hook_event_name"]
-        if event == "PostToolUse":
-            tool_input = data["tool_input"]
-            kind = SKILL_KINDS.get(tool_input["skill"])
-            if kind is None or (
-                kind == "code-review" and not high_effort(tool_input.get("args"))
-            ):
-                return
-        elif event not in ("Stop", "UserPromptSubmit") or data.get("agent_id"):
-            return
-        # After the cheap filters: most Skill calls are not reviews, and
-        # loading execs two scripts.
-        try:
-            load_recorder()
-        except Exception:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
-            return
-        if event == "PostToolUse":
-            record(cwd, kind)
-        elif event == "Stop":
-            stop(data, cwd, "--handoff-on-stop" in sys.argv[1:])
-        else:
-            prompt_submit(data, cwd)
-    except (ValueError, KeyError, TypeError, AttributeError, OSError):
-        # Fail open: a hook that tracebacks is noisier than one that declines.
+    except (ValueError, KeyError, TypeError, AttributeError):
         return
+    if event not in ("Stop", "UserPromptSubmit") or data.get("agent_id"):
+        return
+    try:
+        recorder = load_script("review_gate_record")
+    except Exception as err:  # noqa: BLE001 - exec of a script may raise anything (SyntaxError)
+        try:
+            applies, git_answered = on_feature_branch(cwd), True
+        except subprocess.TimeoutExpired:
+            applies, git_answered = True, False
+        if applies:
+            why = f"recorder failed to load: {type(err).__name__}"
+            not_evaluated(data, event, why, "", None, probe=git_answered)
+        return
+    key = ""  # the cycle, once git has named the branch
+    git_dir = None  # where to trace, once git has named it
+    try:
+        # Two cheap git calls first: most prompts follow no review, and the
+        # snapshot keys every path that differs from the merge base.
+        deadline = time.monotonic() + recorder.GIT_BUDGET
+        where = recorder.checkout(cwd, deadline)
+        if not where:
+            return
+        git_dir = where.git_dir
+        events = recorder.branch_events(where.git_dir, where.branch)
+        key = cycle(where.branch, events)
+        evaluate(data, event, recorder, where, events, deadline)
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        OSError,
+        subprocess.SubprocessError,
+    ) as error:
+        why = unevaluated_reason(recorder, error)
+        if why:
+            not_evaluated(
+                data,
+                event,
+                why,
+                key,
+                git_dir,
+                probe=not isinstance(error, subprocess.TimeoutExpired),
+            )
 
 
 if __name__ == "__main__":

@@ -59,6 +59,17 @@ def test_a_subagent_poll_is_denied_with_the_reason():
     assert "compute-job-safety" in reason
 
 
+@pytest.mark.parametrize(
+    ("command", "tool"),
+    [
+        ("(true);(true)&&(sleep 2m)", "Bash"),
+        ("do { Start-Sleep -Milliseconds 5 } until (Test-Path out.h5)", "PowerShell"),
+    ],
+)
+def test_compound_poll_is_denied_through_the_hook(command, tool):
+    assert deny_reason(call(command, tool=tool))
+
+
 def test_the_same_poll_from_the_main_session_is_allowed():
     assert deny_reason(call("sleep 120", agent=False)) is None
 
@@ -124,7 +135,7 @@ def test_commands_that_only_mention_or_briefly_use_sleep_are_not_polls(command):
 def test_native_windows_path_survives_tokenizing(hook_lib):
     # Without the path fix shlex reads `\U`, `\t` as escapes and drops the
     # backslashes; a loop rule would deny anyway, so assert on the tokens.
-    assert hook_lib.shell_commands(r"cat C:\Users\x\tmp\new", hook_lib.tokenize) == [
+    assert hook_lib.shell_commands(r"cat C:\Users\x\tmp\new") == [
         ["cat", r"C:\Users\x\tmp\new"]
     ]
 

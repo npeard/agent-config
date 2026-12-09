@@ -1,5 +1,7 @@
 name: test
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
     strategy:
@@ -9,9 +11,61 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Upgrade and rollback tests install the previous release by tag.
+          fetch-depth: 0
       - uses: prefix-dev/setup-pixi@v0.10.2
         with:
           # dev too: the install and hook-registration tests check hooks name
           # the dev env's interpreter, which the installer always creates.
           environments: dev report
       - run: pixi run -e report test
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # thresholds diffs against origin/<default>, which a depth-1
+          # checkout does not fetch.
+          fetch-depth: 0
+      - uses: prefix-dev/setup-pixi@v0.10.2
+        with:
+          environments: default dev
+      - run: pixi run format
+      - run: git diff --exit-code
+      - run: pixi run lint
+      - run: pixi run ascii
+      - run: pixi run spell
+      - run: pixi run skills
+      - run: pixi run suppressions
+      - run: pixi run thresholds
+      - run: pixi run audit
+  release:
+    # needs only orders this after the run's own jobs; release_check.py is
+    # what authorizes, from the check runs GitHub recorded for the tagged SHA.
+    needs: [test, quality]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Verify release eligibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+            --jq '.check_runs[] | tojson' > "$RUNNER_TEMP/check-runs.jsonl"
+          python3 scripts/release_check.py --repo . --tag "$GITHUB_REF_NAME" \
+            --sha "$GITHUB_SHA" --main origin/main --check-runs "$RUNNER_TEMP/check-runs.jsonl"
+      - name: Publish release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A retry after a successful publication finds the release and stops.
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          fi

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -68,5 +69,81 @@ def test_deny_prints_the_pretooluse_refusal(capsys):
 def test_shell_commands_split_on_separators_and_keep_an_empty_argument():
     # An empty quoted word is a subset of any character set, so it needs an
     # explicit guard against being read as a separator.
-    split = hook_lib.shell_commands("a && b | c\nd ''", hook_lib.tokenize)
+    split = hook_lib.shell_commands("a && b | c\nd ''")
     assert split == [["a"], ["b"], ["c"], ["d", ""]]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (
+            "(true);(true)&&(printf hi)&> out",
+            [["true"], ["true"], ["printf", "hi"], ["&>", "out"]],
+        ),
+        (r"""echo '&&' ";" a\;b""", [["echo", "&&", ";", "a;b"]]),
+        (
+            r"printf x > C:\Projects\other\CLAUDE.md",
+            [["printf", "x", ">", r"C:\Projects\other\CLAUDE.md"]],
+        ),
+    ],
+)
+def test_shell_commands_handle_compound_punctuation_and_literals(command, expected):
+    assert hook_lib.shell_commands(command) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("cp a CLAUDE.md 2>/dev/null", ["CLAUDE.md", "/dev/null"]),
+        ("cp a CLAUDE.md 2>&1", ["CLAUDE.md"]),
+        ("mv x y < /dev/null", ["y"]),
+        ("cp a CLAUDE.md >&2", ["CLAUDE.md"]),
+        ("cp a b > log", ["log", "b"]),
+        ("echo x >& CLAUDE.md", ["CLAUDE.md"]),
+        ("cp a b >&-", ["b"]),
+    ],
+)
+def test_destinations_ignore_fd_numbers_and_input_redirects(command, expected):
+    assert sorted(hook_lib.destinations(hook_lib.tokenize(command))) == sorted(expected)
+
+
+def test_a_failed_trace_write_is_ignored(tmp_path: Path, monkeypatch):
+    (tmp_path / hook_lib.TRACE_NAME).write_text("")
+
+    def full(*args):
+        raise OSError("no space")
+
+    monkeypatch.setattr(hook_lib.os, "write", full)
+    hook_lib.trace(tmp_path, "h", "e", "o")
+
+
+def test_trace_without_a_trace_file_creates_nothing(tmp_path: Path):
+    hook_lib.trace(tmp_path, "h", "e", "o")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_git_directory_is_the_trace_dir_without_running_git(tmp_path, monkeypatch):
+    (tmp_path / ".git").mkdir()
+
+    def ran(*args, **kwargs):
+        raise AssertionError("ran git")
+
+    monkeypatch.setattr(subprocess, "run", ran)
+    assert hook_lib.trace_git_dir(tmp_path, probe=True, timeout=5) == str(
+        tmp_path / ".git"
+    )
+
+
+def test_a_worktree_trace_dir_comes_from_git_only_when_probing(tmp_path):
+    git_dir = tmp_path / "gitdir"
+    subprocess.run(
+        ["git", "init", "-q", "--separate-git-dir", str(git_dir), str(tmp_path / "w")],
+        check=True,
+    )
+    found = hook_lib.trace_git_dir(tmp_path / "w", probe=True, timeout=5)
+    assert Path(found).resolve() == git_dir.resolve()
+    assert hook_lib.trace_git_dir(tmp_path / "w", probe=False, timeout=5) is None
+
+
+def test_no_repo_means_no_trace_dir(tmp_path):
+    assert hook_lib.trace_git_dir(tmp_path, probe=True, timeout=5) is None

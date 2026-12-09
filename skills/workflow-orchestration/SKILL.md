@@ -14,10 +14,33 @@ to executing a single phase. Reading it costs you context and changes
 nothing about your job.
 </SUBAGENT-STOP>
 
-The numbered spine lives in the master `AGENTS.md`. This skill carries
-the detail behind each step: which skill to invoke and why that one, how
-to brief a subagent, and when to stop. Cases cited as "example N" live
-in `examples.md`.
+This skill carries the spine and the detail behind each step: which
+skill to invoke and why that one, how to brief a subagent, and when to
+stop. The master `AGENTS.md` keeps only the triggers and the two
+approval points. Cases cited as "example N" live in `examples.md`. On a
+host without the superpowers plugin, resolve each named `superpowers:`
+procedure with `python scripts/workflow_procedure.py <name>` in the
+agent-config checkout and follow the pinned file it prints.
+
+## The spine
+
+0. **Preflight.** `pixi run preflight` (or the project equivalent).
+1. **Understand.** `superpowers:brainstorming`; fix a quantifiable
+   success metric and surface gaps.
+2. **Specify.** `superpowers:writing-plans`, with
+   `superpowers:test-driven-development` fixing each phase's tests.
+   *Approval point.*
+3. **Isolate.** Commit pre-existing WIP, then a feature branch;
+   `superpowers:using-git-worktrees` for parallel phases.
+4. **Implement.** Delegate phases; review each with a fresh cheap
+   `standards-and-spec-review` in `phase` mode; commit as you go.
+5. **Verify.** `superpowers:verification-before-completion`, and the
+   compute gate before long jobs.
+6. **Review.** Local code review at high effort, fixes,
+   `standards-and-spec-review` in `branch` mode, `simplify-changes`,
+   then verify again. Never skipped.
+7. **Integrate.** `superpowers:finishing-a-development-branch` after the
+   final report. *Approval point.*
 
 ## Ceremony scales; the gates do not
 
@@ -93,6 +116,10 @@ alive as an oracle).
 Specify *intent and interfaces*, not source code. A subagent that is
 handed code transcribes it; one that is handed a clear contract and its
 tests arrives at the implementation and catches spec errors on the way.
+Give every correctness target a tolerance: an unbounded one ("no
+orphaned processes") makes every edge "important". The spec ends with an
+**Accepted limitations** section of fail-closed tolerances, grown in
+review.
 
 Specs stay gitignored under `docs/superpowers/`, so **hand subagents
 absolute paths** -- a worktree does not contain the parent checkout's
@@ -100,9 +127,10 @@ untracked files, though it can read them by absolute path.
 
 ### 3. Isolate -- `superpowers:using-git-worktrees`
 
-Feature branch always. Worktrees only when phases run in parallel and
-would otherwise collide in the same tree; they cost setup time and disk,
-so a purely sequential plan does not need them.
+Commit any pre-existing WIP on the current branch before branching --
+never carry it silently onto the new branch. Feature branch always.
+Worktrees only when parallel phases would otherwise collide in the same
+tree; a sequential plan does not need them.
 
 ### 4. Implement
 
@@ -138,16 +166,15 @@ instructions:
   turn.
 
 **The orchestrator delegates reading as well as writing.** Web research,
-whole-file reads and sweeps go to a subagent that returns a summary, and
-a topic handed to a subagent is not also researched by the orchestrator.
-Its context is re-sent on every later call (example 6). When several
-subagents need the same spec, plan or source file, write one digest to
-`scratch/` and hand them its path rather than letting each re-read the
-originals.
+whole-file reads and sweeps go to a subagent that returns a summary; do
+not also research the topic. Its context is re-sent on every later call
+(example 6). When several subagents need the same spec, plan or source
+file, write one digest to `scratch/` and hand them its path rather than
+letting each re-read the originals.
 
 Name skills, never quote them -- reading one to brief someone else pays
-for it twice, and the orchestrator is the expensive place to pay. Name
-`standards-and-spec-review` and the mode; let the reviewer load it.
+for it twice. Name `standards-and-spec-review` and the mode; let the
+reviewer load it.
 
 **Review each phase before starting the next.** When a phase subagent
 reports, the orchestrator dispatches a *separate* cheap reviewer running
@@ -163,35 +190,34 @@ defect gets built on by phases 2 and 3.
 Two constraints that are the whole point of the split:
 
 - **The reviewer is never the implementer.** A subagent reviewing its
-  own output shares the assumptions that produced it, so it ratifies
-  rather than finds. The implementer's self-check is mechanical only --
-  precommit ran, the spec's tests exist, the brief is met.
+  own output shares its assumptions, so it ratifies rather than finds.
+  The implementer's self-check is mechanical only.
 - **The per-phase reviewer spawns nothing.** It is a leaf (hence `phase`
-  mode); one that fanned out would make review cost nonlinear in the
-  number of phases.
+  mode), so review cost stays linear in phases.
 
 **Fix rounds resume the implementer only while it is small.** This
 overrides `subagent-driven-development`'s "resume rounds 1-3". A resume
-re-reads the whole context every turn, so past the `agent-resume-size`
-hook's cap dispatch a fresh fix agent with the previous report file, the
-findings and the diff range (example 2). **After a usage- or
-session-limit pause, always dispatch fresh**: the cache is cold, so a
-resume rewrites the whole context (example 1).
+re-reads its whole context, so past the `agent-resume-size` hook's cap
+dispatch a fresh fix agent with the previous report file, the findings
+and the diff range (example 2). **After a usage- or session-limit pause,
+always dispatch fresh**: the cache is cold, so a resume rewrites the
+whole context (example 1).
 
 **Model tier:** the cheapest model that holds accuracy. Mechanical
 search, call-site updates and file moves need no frontier model;
-design-sensitive work and review do. Wrong upward wastes tokens, wrong
-downward a whole round trip.
+design-sensitive work and review do.
 
 On Codex the tier is an `agent_type`, never a `model`: each role in
 `~/.codex/agents/` pins its own model and effort, and the
 `spawn-agent-model` hook denies a spawn that names none. Roughly,
 `explorer` is Explore, `worker` and `reviewer` are Sonnet, `debugger` is
-Opus and above, `runner` and `light` are Haiku.
+Opus and above, `runner` and `light` are Haiku. The Codex orchestrator
+dispatches implementation to `worker` roles rather than writing it
+itself: every turn it takes re-sends its whole context at the session
+model's price.
 
 **Commit as you go**, one logical change per commit, messages explaining
-*why*. A large uncommitted pile at the end forecloses bisecting and
-reverting.
+*why*.
 
 ### 5. Verify -- `superpowers:verification-before-completion`
 
@@ -220,63 +246,104 @@ compute, step 6 covers only the diff since this review. Why:
 
 ### 6. Review
 
-Order matters here, and the obvious order is wrong. It runs before every
-hand-off, follow-ups included, and only the named skills satisfy it: a
-subagent you improvised as reviewer is not `code-review`. The
-`review-gate` hook blocks the Stop of a branch ahead of the default
-branch until `code-review` and `simplify` are logged -- and, when a
-`.typ` or `.tex` file changed, `narrative-review` and `results-review`
-too -- since the last hand-off (once per review cycle). A cycle ends
-when the user next types a message after the reviews are complete, not
-at a Stop, so progress turns do not consume them. On Codex, which has no
-Skill tool, run `review-gate-record <kind>` after each review; its Stop
-hook logs the hand-off itself (it has no prompt hook), so no manual
-`handoff` record is needed. Bounded work runs this step too.
+Order matters, and the obvious order is wrong. It runs before every
+hand-off, follow-ups included, over the whole branch, once per hand-off.
 
-1. `code-review` at high effort -- correctness bugs. Do not act on the
-   output yet.
+**Local review, not PR review.** On Claude Code it is the bundled
+`/code-review` at high effort over the working diff; on Codex it is
+`review-gate-record review`, which runs
+`codex review --base <default branch>` once at the tier pinned in
+`~/.codex/agents/reviewer.toml` (never the session model), saves the
+output under the git dir and prints only its path and a count of the
+`[P#]` findings it recognised -- a hint, never a verdict. Filter the
+file's findings, not the console. `codex review --base` ignores
+untracked files, so `review` refuses to run while any exist:
+`git add -N` each new file (or ignore it) first. Inside the Codex
+sandbox it must run escalated; a sandbox failure is not a clean review.
+To pin the tier for every `codex review`, set `review_model` in your own
+`~/.codex/config.toml`. A PR review (`/code-review <PR>`) is a separate
+operation at step 7 and satisfies nothing here.
+
+**Invoking the recorder.** `review-gate-record` below is on PATH only
+where the project pins agent-config. Elsewhere run it as
+`pixi run --manifest-path ~/.agents/agent-config/pixi.toml review-gate-record -C "$PWD" ...`
+(pixi runs the task in the manifest's directory, so `-C` names your
+repo). `code-review` and `simplify` records require `--from`, as shown.
+
+**The gate binds each step to a tree state.**
+`review-gate-record snapshot` names the content under review -- the
+merge base with the default branch plus the worktree's tracked and
+untracked content -- so committing reviewed content keeps the state
+while any edit changes it. The `review-gate` hook blocks the Stop of a
+branch ahead of the default branch (once per review cycle) until the log
+shows, since the last hand-off, a local review of some state, a
+simplification starting from exactly that state, and a verification of
+exactly the state simplification produced; when a `.typ` or `.tex` file
+changed, `narrative-review` and `results-review` too. Any later edit
+reopens the gate. A cycle closes when the user next types after complete
+records (Claude) or at the next complete Stop (Codex, which has no
+prompt hook), so progress turns do not consume them.
+
+1. Local review at high effort, once over the whole branch. On Claude,
+   take `S=$(review-gate-record snapshot)` first and run
+   `review-gate-record code-review --from "$S"` when `/code-review`
+   finishes; on Codex, `review-gate-record review` records it. Do not
+   act on the output yet.
 2. Filter those findings through `superpowers:receiving-code-review`.
-   Review output is not automatically correct; verify each finding
-   against the code and discard what does not survive.
-3. Dispatch a fix subagent for the survivors.
+   Verify each finding against the code and discard what does not
+   survive. Then classify survivors by failure direction: fail-open or
+   wrong on the intended path -> fix and loop; fail-closed and rare (an
+   extra block) -> append to the spec's Accepted limitations, do not
+   loop, and list each in the final report for the user's approval;
+   quality -> `simplify-changes`.
+3. Dispatch a fix subagent for the survivors (on Codex a `worker` role;
+   the orchestrator never implements). Hand it, and every reviewer, the
+   Accepted limitations, so decided trade-offs are neither re-raised nor
+   reversed.
 4. `standards-and-spec-review` in `branch` mode over the whole branch --
-   house rules and spec fulfillment across phases, which per-phase
-   review cannot see. Skip axes covered per phase only if every phase
-   was reviewed. **Dispatch its two axes as parallel subagents**: they
-   read the same diff and never need each other's output. That skill
-   sanctions this in `branch` mode only; `phase` mode is a leaf.
-5. `simplify` -- reuse, simplification, efficiency. This one *applies*
-   its own edits rather than reporting them, so it cannot be gated by
-   the filter above; read its diff and revert brevity that costs
-   clarity.
-6. **Re-run Verify (step 5).** The fix subagent and `simplify` have both
-   rewritten the tree, so the tree that was verified before this step is
-   not the tree that exists now.
-7. Loop only on surviving correctness findings, over the fix diff.
+   house rules and spec fulfillment across phases. Skip axes covered per
+   phase only if every phase was reviewed. **Dispatch its two axes as
+   parallel subagents**: they read the same diff and never need each
+   other's output. That skill sanctions this in `branch` mode only;
+   `phase` mode is a leaf.
+5. If steps 3-4 changed the tree, run local review once more over the
+   fix diff at medium effort, correctness only, recorded as in step 1:
+   the gate requires simplification to start from the reviewed tree. A
+   clean first review needs no second. This holds on every host; only
+   the recording command differs.
+6. `simplify-changes` -- reuse, complexity, efficiency, altitude. It
+   *applies* its own edits rather than reporting them, so it cannot be
+   gated by the filter above; read its diff and revert brevity that
+   costs clarity. It records the step from the reviewed state.
+7. **Re-run Verify (step 5)** on the tree `simplify-changes` left, and
+   record it: `V=$(review-gate-record snapshot)` before, then
+   `review-gate-record verify --from "$V"` after it passes.
+8. Loop only on surviving findings (correctness, not moved to Accepted
+   limitations), over the fix diff.
 
-**Results reviewer.** Whenever results are to be presented, dispatch a
-fresh subagent given only the results, the question and the run config
--- not your analysis reasoning. It checks convergence, conservation and
-units, whether rankings are plausible against baselines, and which
-toggles were on. Fix its findings before presenting, then
+**Results reviewer.** Before presenting results, dispatch a fresh
+subagent given only the results, the question and the run config, not
+your reasoning. It checks convergence, conservation and units, whether
+rankings are plausible against baselines, and which toggles were on. Fix
+its findings before presenting, then
 `review-gate-record results-review`.
 
-**A fix that adds a subsystem re-enters at step 4, not step 6.** Read
-*where* the findings are: spread across the branch, the review is
-working. Massed in the code answering the last round, the fix added
-machinery -- which owes tests and a phase review first.
+**Findings massed in the last fix mean stop patching.** Spread across
+the branch, review is working; massed in the last fix, that fix added
+machinery. Write a short design note (invariants plus Accepted
+limitations), prefer removing the mechanism to hardening it, then
+re-enter at step 4 with tests and a phase review.
 
-**Scope each re-review to the fix diff; loop on correctness only.** A
-reviewer asked for uncertain findings always returns some, so an
-unscoped loop has no fixed point; quality findings belong to `simplify`.
-Leave when no correctness finding survives and verification passes.
-Escalate, reporting the state plainly, when the same finding recurs
-after two fix attempts, a finding implies the spec was wrong, or three
-full rounds have completed.
+**Loop on correctness only, over the fix diff.** High effort surfaces
+uncertain findings, so re-reviews run at medium; quality findings belong
+to `simplify-changes`. Leave when no correctness finding survives
+outside Accepted limitations and verification passes. Escalate when the
+same finding recurs after two fix attempts, a finding implies the spec
+was wrong, or three full rounds have completed. Rounds count per
+hand-off: a user "proceed" does not reset the cap; say when past it.
 
-**A capacity error is not a round.** An HTTP 529 or a timeout means the
-review never ran: retry with backoff, and count it neither as a round
-nor as thrash.
+**A capacity error is not a round.** A 529 or timeout means the review
+never ran: retry with backoff; it counts as neither round nor thrash.
 
 ### 7. Integrate -- `superpowers:finishing-a-development-branch`
 
@@ -305,11 +372,11 @@ uncommitted spec.
 | "The subagent's work looks fine, I'll just run the formatter" | It stopped early. Find out why.                                |
 | "The subagent reviewed its own work and it is clean"          | Self-review ratifies. Dispatch a fresh reviewer.               |
 | "I will review all the phases at the end"                     | Phase 1's defect is load-bearing by phase 3. Review per phase. |
-| "Review found nothing, so I'm done"                           | Did you re-verify after `simplify` mutated the tree?           |
+| "Review found nothing, so I'm done"                           | Did you re-verify after `simplify-changes` mutated the tree?   |
 | "The reviewer said it, so I'll fix it"                        | Filter through `receiving-code-review` first.                  |
 | "I'll commit it all at the end"                               | Forecloses bisect and revert. Commit per logical change.       |
 | "The diff is small, review is overkill"                       | The gate counts hand-offs, not lines. Run step 6.              |
-| "I ran a review subagent instead"                             | Only `code-review` and `simplify` count. Run them.             |
+| "I ran a review subagent instead"                             | Only local review and `simplify-changes` count. Run them.      |
 | "I can run code review if you'd like"                         | Offering is skipping. Run it before the hand-off.              |
 | "Round four will converge it"                                 | Three rounds without convergence is a report, not a loop.      |
 | "This round's findings are all in last round's fix"           | Then it added a subsystem. Step 4, with tests.                 |

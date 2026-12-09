@@ -18,6 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import hook_lib
 import pytest
 
 HOOK = Path(__file__).resolve().parent.parent / "hooks" / "prose-writing.py"
@@ -364,18 +365,17 @@ class TestPathCasePreservation:
         return module
 
     def test_resolve_keeps_case_and_lowercasing_drops_it(self, tmp_path: Path):
-        hook = self.hook_module()
         target = str(tmp_path / "Thesis" / "Main.tex")
-        assert "Thesis" in hook.resolve(target)
-        assert "thesis" in hook.resolve(target).lower()
+        assert "Thesis" in hook_lib.resolve(target)
+        assert "thesis" in hook_lib.resolve(target).lower()
 
     def test_project_root_finds_a_mixed_case_git_root(self, tmp_path: Path):
         hook = self.hook_module()
         root = tmp_path / "Thesis"
         (root / "chapters").mkdir(parents=True)
         (root / ".git").mkdir()
-        found = hook.project_root(hook.resolve(str(root / "chapters" / "ch3.tex")))
-        assert found == hook.resolve(str(root)), (
+        found = hook.project_root(hook_lib.resolve(str(root / "chapters" / "ch3.tex")))
+        assert found == hook_lib.resolve(str(root)), (
             "the git walk missed a mixed-case root, so every chapter would "
             "count as its own project and the advisory would re-fire"
         )
@@ -435,6 +435,9 @@ class TestBashWrites:
             f"echo x >> {THESIS}/biblio.bib",
             f"tee {PAPER}/main.tex < draft",
             f"cp draft.tex {THESIS}/ch1.tex",
+            f"(true);(true)&&(printf hi)>| {THESIS}/ch1.tex",
+            f"wc -l <<<hello; printf x >> {THESIS}/ch1.tex",
+            f'cp draft.tex "{THESIS}/with spaces/ch1.tex"',
         ],
     )
     def test_a_write_shaped_command_fires(self, command: str, tmp_path: Path):
@@ -454,6 +457,8 @@ class TestBashWrites:
             f"echo x > {MASTER}/notes.md",
             f"echo x > {THESIS}/src/main.py",
             "pixi run format",
+            f'echo ">" "{THESIS}/ch1.tex"',
+            f"cat <<EOF\nbody > {THESIS}/ch1.tex\nEOF",
         ],
     )
     def test_a_read_only_or_uninteresting_command_is_silent(

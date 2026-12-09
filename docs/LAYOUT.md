@@ -81,7 +81,6 @@ pixi run suppressions               # every noqa must say why
 pixi run thresholds                 # assertion bounds a diff loosened
 pixi run audit                      # agent-asset principle breaches
                                     #   (--strict fails on warnings too)
-pixi run nightly                    # gate an unattended improvement pass
 pixi run test                       # pytest
 pixi run -e report test             # pytest, plus the end-to-end report builds
 pixi run precommit                  # pre-commit run --all-files
@@ -125,6 +124,9 @@ Codex usage carries no prices, so it never estimates a cost.
 - `skills/standards-and-spec-review/CODING_STANDARDS.md` -- the single
   definition of the house coding rules. The canonical `AGENTS.md` names
   them as triggers and points here; nothing restates them.
+- `skills/simplify-changes/` -- the simplify step for both hosts: four
+  independent quality reviews of one diff, reconciled and applied. It
+  consumes the reviewed state that local review recorded.
 - `skills/compute-job-safety/` -- interruption and restart safety for
   long-running GPU, cluster, batch, and simulation jobs. It keeps
   process identity, cleanup, and output protection mechanisms in each
@@ -186,6 +188,13 @@ Codex usage carries no prices, so it never estimates a cost.
   generated adapter formats and host destination tuples used by the
   installer and preflight. It is an import-only contract module, not a
   command.
+- `scripts/workflow_procedure.py` -- prints the pinned file for a named
+  workflow procedure, the same on Claude and Codex.
+- `scripts/release_check.py` -- decides in CI whether a pushed `vX.Y.Z`
+  tag may become a GitHub Release: version match, ancestry on `main`,
+  and a successful latest attempt of every required check for the tagged
+  commit. It reads the check runs from a file so tests can feed it fake
+  API responses without publishing anything.
 - `hooks/` -- invoked by `~/.claude/settings.json`. Each hook declares
   its own event in a marker comment near the top
   (`# claude-hook: PostToolUse Write|Edit`) and the installer registers
@@ -198,6 +207,18 @@ Codex usage carries no prices, so it never estimates a cost.
   policy mappings in `~/.codex/hooks.json` while preserving foreign
   handlers. It configures hooks; review and trust them through Codex
   `/hooks` before they run.
+- `scripts/client_smoke.py` -- the manual pre-release smoke check,
+  `pixi run client-smoke`. Fake-binary tests cannot see a Claude Code or
+  Codex update that changes hook payloads or hook firing, so this runs
+  one short headless session per installed host in a throwaway repo with
+  an unreviewed feature branch and reads the repo's opt-in
+  `.git/agent-config-hook-trace` (`hook_lib.trace`) to confirm
+  `task-list.py` ran and `review-gate.py` blocked at Stop, instead of
+  trusting model wording. Its skills check only confirms each `SKILL.md`
+  exists in the install directories, not that the host discovers them.
+  It needs the user's logins and spends usage, so neither
+  `pixi run test` nor CI runs it. Its docstring lists the accepted
+  process-cleanup limits.
 - `scripts/capture_codex_exec.py` -- opt-in capture of a
   `codex exec --json` run, as `pixi run capture-codex -- <args>`. It
   exists because the Claude readers below mine transcripts the harness
@@ -235,18 +256,6 @@ Codex usage carries no prices, so it never estimates a cost.
   needs. The first run's answer, recorded in the docstring, was that it
   would not: the largest reads wanted the file contents they fetched, so
   a check there redirects the cost instead of removing it.
-- `scripts/nightly.py` -- the gate on an unattended improvement pass, as
-  `pixi run nightly`. It runs `friction`, `audit --strict` and
-  `toolgaps`, none of which spend model context, and exits without
-  staging anything unless one crossed a bar it already owned. When one
-  did, it writes `.nightly-brief` naming what and stops: a model reads
-  that brief in a fresh session, runs `reflect`, and proposes a diff on
-  a branch that a human merges or discards. It will not stage a second
-  brief while the first is unread, and it fails loudly rather than
-  reading a crashed instrument as silence. The gate is the artifact --
-  asked what was frustrating, a model always answers, and SkillOpt
-  measured an ungated version of this loop falling from 0.554 to 0.026
-  over five nights while its gated twin lost nothing.
 - `scripts/dep_updates.py` -- dependency updates a pixi project could
   take, from both of its sources. `pixi upgrade --dry-run` owns the
   same-source half; this adds the cross-source half pixi does not look
@@ -401,9 +410,10 @@ Codex usage carries no prices, so it never estimates a cost.
   machine, and notes a test run over 120 s (the docstring has the
   measured case).
 - `hooks/review-gate.py` -- blocks a main-session Stop on a branch ahead
-  of the default until the required reviews (code-review, simplify;
-  narrative and results reviews for `.typ`/`.tex`) are logged since the
-  last hand-off (the docstring has the measured case).
+  of the default until a local review, a simplification starting from
+  the reviewed state and a verification of its result (narrative and
+  results reviews for `.typ`/`.tex`) are logged since the last hand-off
+  for the current tree (the docstring has the measured case).
 - `hooks/notify.py` -- plays a sound and posts a desktop banner when the
   turn genuinely comes back to you: the work finished (`Stop`), a tool
   wants permission (`Notification`), or Claude is asking a question
@@ -488,10 +498,13 @@ Codex usage carries no prices, so it never estimates a cost.
 - `scripts/report_check.py` -- `report-check`, the scaffold's gate for
   the figure registry, the `#fig` calls and (with `--compile`) the Typst
   build; see its module docstring.
-- `scripts/review_gate_record.py` -- `review-gate-record`, which logs a
-  review or hand-off for the review-gate hook, from any project, where
-  the host (Codex) has no Skill tool to log it; the hook imports it so
-  the log has one writer.
+- `scripts/review_gate_record.py` -- `review-gate-record`, which logs
+  each review step against the tree state it covered, from any project
+  and either host, and runs Codex's local review at the tier in the
+  installed `$CODEX_HOME/agents/reviewer.toml` (generated from
+  `codex/agents/reviewer.toml`); the hook imports it so the log has one
+  writer. `code-review` and `simplify` records require `--from`, and the
+  command is on PATH only where a project pins agent-config.
 - `scripts/gitutil.py` -- `git`, `default_branch` and
   `branch_changed_files`, the shared git calls for preflight, thresholds
   and the review gate (preflight inlines `git` as a fallback so it still

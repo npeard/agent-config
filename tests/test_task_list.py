@@ -56,6 +56,40 @@ def test_codex_session_start_payload_emits_session_start(tmp_path: Path):
     )
 
 
+def test_trace_lands_in_the_real_git_dir_under_the_payload_event(tmp_path: Path):
+    """A worktree's `.git` is a file, and a session may start in a subdirectory;
+    the trace follows git's own answer and names the event the host sent."""
+    git_dir = tmp_path / "gitdir"
+    subprocess.run(
+        ["git", "init", "-q", "--separate-git-dir", str(git_dir), str(tmp_path / "w")],
+        check=True,
+    )
+    sub = tmp_path / "w" / "sub"
+    sub.mkdir()
+    (git_dir / "agent-config-hook-trace").write_text("")
+    subprocess.run(
+        [sys.executable, str(HOOK)],
+        input=json.dumps({"cwd": str(sub), "hook_event_name": "SessionResume"}),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert (
+        git_dir / "agent-config-hook-trace"
+    ).read_text() == "task-list\tSessionResume\tran\n"
+
+
+def test_session_start_is_traced_where_a_trace_file_opts_in(tmp_path: Path):
+    """The client-smoke observable fires even with no tasks to report."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    trace = tmp_path / ".git" / "agent-config-hook-trace"
+    assert run(tmp_path) == ""
+    assert not trace.exists()
+    trace.write_text("")
+    assert run(tmp_path) == ""
+    assert trace.read_text() == "task-list\tSessionStart\tran\n"
+
+
 class TestSilence:
     def test_no_manifest_emits_nothing(self, tmp_path: Path):
         """A project with no runner should pay nothing, and an empty section

@@ -8,9 +8,9 @@ are refactored.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -296,6 +296,15 @@ class TestBashWrites:
             f"mv draft.md {OTHER}/skills/s/SKILL.md",
             f"printf x > {OTHER}/CLAUDE.md 2>/dev/null",
             f"true; echo hi > {OTHER}/CLAUDE.md",
+            f"(true);(true)&&(printf hi)>| {OTHER}/CLAUDE.md",
+            f"wc -l <<<hello; printf x >> {OTHER}/CLAUDE.md",
+            pytest.param(
+                r"printf x > C:\Projects\other\CLAUDE.md",
+                marks=pytest.mark.skipif(
+                    sys.platform != "win32", reason="a drive path is relative on POSIX"
+                ),
+            ),
+            r"cp from '/outside/a b/CLAUDE.md'",
         ],
     )
     def test_a_write_shaped_command_fires(self, command: str):
@@ -314,6 +323,8 @@ class TestBashWrites:
             f"ls {OTHER}/skills",
             f"wc -l {OTHER}/CLAUDE.md {OTHER}/skills/s/SKILL.md",
             "grep CLAUDE.md -r .",
+            f'echo ">" "{OTHER}/CLAUDE.md"',
+            f"cat <<EOF\nbody > {OTHER}/CLAUDE.md\nEOF",
         ],
     )
     def test_a_read_only_command_is_silent(self, command: str):
@@ -379,45 +390,60 @@ class TestRegistration:
         assert register_hooks.apply(settings, register_hooks.declared_hooks()) == []
 
 
-class TestSharedShellParser:
-    """The command parser is duplicated in hooks/prose-writing.py.
+def registered_argv(host, filename, monkeypatch):
+    if host == "claude":
+        import register_hooks
 
-    A hook is invoked by absolute path under whatever interpreter
-    ~/.claude/settings.json names, so it may depend on nothing but the standard
-    library, and a shared module under hooks/ is not available either:
-    register_hooks registers every hooks/*.py and a test fails on any file
-    there without an event marker. So the copies are deliberate, and this
-    pins them to the same behaviour rather than to the same text -- a drift
-    that changes nothing observable is not worth a failing test.
-    """
+        monkeypatch.setattr(register_hooks, "INTERPRETER", sys.executable)
+        command, args = register_hooks.command_for(filename)
+        return [command, *args]
+    import register_codex_hooks
 
-    def module(self, name: str):
-        # The filenames have hyphens, so neither is importable by name.
-        path = HOOK.parent / name
-        spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
+    platform = register_codex_hooks.platform_paths
+    monkeypatch.setattr(platform, "posix_interpreter", lambda _: sys.executable)
+    monkeypatch.setattr(platform, "windows_interpreter", lambda _: sys.executable)
+    unix, windows = register_codex_hooks.command_for(HOOK.parent.parent, filename, ())
+    return windows if sys.platform == "win32" else shlex.split(unix)
 
-    @pytest.mark.parametrize(
-        "command",
-        [
-            "echo x > a/CLAUDE.md",
-            "echo x >> a/b.tex",
-            "cat > a/b.tex <<EOF\nbody > decoy.tex\nEOF",
-            "sed -i '' 's/a/b/' a/b.tex",
-            "sed 's/a/b/' a/b.tex",
-            "tee a.md b.md < in",
-            "cp a b/c",
-            "mv a b",
-            "grep TODO a.tex > out",
-            "grep TODO a.tex",
-            "echo 'unbalanced > a.tex",
-            "true; echo x > a.tex && echo y > b.tex",
-            "printf x > a.tex 2>/dev/null",
-        ],
+
+def run_registered(argv, command, event, cwd):
+    payload = bash(command, cwd=OTHER)
+    payload.update(hook_event_name=event, tool_name="Bash")
+    result = subprocess.run(
+        argv,
+        input=json.dumps(payload),
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=True,
     )
-    def test_both_hooks_extract_the_same_written_paths(self, command: str):
-        here = self.module("promotion-check.py")
-        there = self.module("prose-writing.py")
-        assert here.written_paths(command, "/w") == there.written_paths(command, "/w")
+    assert not result.stderr
+    return result.stdout
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+@pytest.mark.parametrize(
+    ("filename", "event", "target", "message"),
+    [
+        ("promotion-check.py", "PostToolUse", "CLAUDE.md", "master AGENTS.md"),
+        ("prose-writing.py", "PreToolUse", "chapter.tex", "writing-orchestration"),
+    ],
+)
+def test_registered_command_loads_shared_parser(
+    host, filename, event, target, message, tmp_path, monkeypatch
+):
+    argv = registered_argv(host, filename, monkeypatch)
+    command = f"(true);(true)&&(printf hi)&> {target}"
+    assert message in run_registered(argv, command, event, tmp_path)
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_prose_writing_ignores_a_heredoc_body_after_compound_punctuation(
+    host, tmp_path, monkeypatch
+):
+    """The body is data: only the redirect before the heredoc is a destination."""
+    argv = registered_argv(host, "prose-writing.py", monkeypatch)
+    decoy = "(true);(true)&&(cat)> out.bin <<EOF\nbody > chapter.tex\nEOF"
+    real = "(true);(true)&&(cat)> chapter.tex <<EOF\nbody\nEOF"
+    assert run_registered(argv, decoy, "PreToolUse", tmp_path) == ""
+    assert "writing-orchestration" in run_registered(argv, real, "PreToolUse", tmp_path)

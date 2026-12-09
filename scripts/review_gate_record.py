@@ -1,55 +1,550 @@
-"""Record a review-gate event in the current repo's git dir.
+"""Record completed review steps for the review-gate hook.
 
-    review-gate-record [-C DIR] KIND
+    review-gate-record [-C DIR] [--from STATE] KIND
 
-Exported so a project other than agent-config can record a review where the
-host has no Skill tool to record it (Codex). The hook hooks/review-gate.py
-shares this module, so the log format has one writer.
+`snapshot` prints the state of the hand-off: the merge base with the default
+branch plus a digest of git blob ids for every path (tracked and untracked)
+that differs from it, except that a file above HASH_LIMIT is keyed on its
+stat rather than read. Committing reviewed content keeps the state; any edit
+changes it. Take it before a local review or verification and pass it back
+with --from once that step has finished, so a record names the state the
+step saw, not the one that exists afterwards.
+`simplify-input` prints the reviewed state that simplify-changes consumes,
+`diff` the patch behind a snapshot, and `review` runs Codex CLI's local review
+once and records it. `review` takes its model and effort from the installed
+`$CODEX_HOME/agents/reviewer.toml` (default `~/.codex`), which the installer
+generates from the repo's `codex/agents/reviewer.toml`; the repo copy alone is
+not read. narrative-review,
+results-review and handoff need no --from.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
 import sys
+import time
+import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
-from gitutil import git
+import gitutil
 
-KINDS = ("code-review", "simplify", "narrative-review", "results-review", "handoff")
+CODE_REVIEWS = ("code-review", "simplify", "verify")
+PROSE_REVIEWS = ("narrative-review", "results-review")
+KINDS = (*CODE_REVIEWS, *PROSE_REVIEWS, "handoff")
+QUERIES = ("snapshot", "diff", "simplify-input", "review")
 LOG_NAME = "review-gate.log"
-# A hook runs on every Stop and UserPromptSubmit, so a hung git must not stall it.
-GIT_SECONDS = 5
-# Review scaffolding, never part of what a review judges.
+# Every git call the hook makes shares one deadline this far ahead, below the
+# hosts' 10 s hook timeout: a host kill at its timeout would read as a passed
+# gate.
+GIT_BUDGET = 7
+# A file above this many bytes is keyed on its stat (size, mtime, ctime,
+# inode) instead of hashed, so a dataset or checkpoint does not cost a full
+# read on every Stop. It is keyed so whether or not git has its blob, which
+# keeps the key across `git add` and commit. On POSIX every write moves ctime
+# and no call sets it, so a rewrite that restores mtime (`cp -p`) still
+# changes the key. On Windows st_ctime has been the creation time, which an
+# in-place rewrite keeps, and SetFileTime can restore mtime: there such a
+# rewrite goes unseen, a gap accepted for files this large. A committed clean
+# file stays keyed on stat too, so a rebase, stash or branch switch that
+# rewrites it with the same content changes the state once; keying it on its
+# blob once committed would instead change the state on every commit. Both
+# fail closed: a spurious re-review, never a missed change.
+HASH_LIMIT = 16 * 2**20
 SCRATCH = ":(top,exclude)docs/superpowers/"
+PATHS = ("--", ":/", SCRATCH)
+PATCH_FLAGS = ("--binary", "--no-textconv", "--no-ext-diff", "--no-color")
+CODE_SUFFIXES = (
+    ".py",
+    ".jl",
+    ".sh",
+    ".js",
+    ".ts",
+    ".rs",
+    ".c",
+    ".cpp",
+    ".toml",
+    ".yaml",
+    ".yml",
+)
+PROSE_SUFFIXES = (".typ", ".tex")
+CODEX_REVIEW_NAME = "codex-review.txt"
+# codex review cannot start its app server inside a Codex sandbox.
+SANDBOX_ERROR = "failed to initialize in-process app-server client"
+# Codex renders each finding as a bullet led by its priority tag.
+FINDING = re.compile(r"^\s*-\s*\[P\d\]", re.MULTILINE)
 
 
-def fingerprint(cwd):
-    """Hash of the tracked changes against HEAD. Untracked files are not seen:
-    a new file alone does not re-demand the reviews."""
-    diff = (
-        git(cwd, "diff", "HEAD", "--binary", "--", ":/", SCRATCH, timeout=GIT_SECONDS)
-        or ""
+@dataclass
+class Snapshot:
+    branch: str
+    default: str
+    base_ref: str
+    base: str
+    root: Path
+    git_dir: Path
+    state: str
+    changed: set[str]
+    untracked: list[str]
+
+
+@dataclass
+class Checkout:
+    branch: str
+    git_dir: Path
+    root: Path
+
+
+class SnapshotError(ValueError):
+    """Git or the filesystem could not report the state; the hook must say so
+    rather than pass."""
+
+
+class Unreviewable(SnapshotError):
+    """The tree holds content the snapshot cannot cover."""
+
+
+def seconds_left(deadline, share):
+    """A git timeout that keeps the calls sharing `deadline`, together rather
+    than each, inside the hook timeout; `share` splits it across a helper's
+    calls."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise subprocess.TimeoutExpired("git", 0)
+    return left / share
+
+
+def run_git(cwd, deadline, *args, stdin, ok_codes, why):
+    """gitutil.run_bytes before the deadline; an exit outside `ok_codes` is
+    a SnapshotError saying `why`."""
+    try:
+        return gitutil.run_bytes(
+            cwd,
+            *args,
+            timeout=seconds_left(deadline, 1),
+            stdin=stdin,
+            ok_codes=ok_codes,
+        )
+    except subprocess.CalledProcessError as error:
+        raise SnapshotError(why) from error
+
+
+def git_bytes(cwd, deadline, *args, stdin):
+    why = f"Git could not read the review diff ({args[0]})"
+    return run_git(cwd, deadline, *args, stdin=stdin, ok_codes=(0,), why=why)
+
+
+def names(output):
+    return [os.fsdecode(name) for name in output.split(b"\0") if name]
+
+
+def quote(path):
+    """C-style quoting, which `hash-object --stdin-paths` undoes, so a path
+    holding a newline or starting with a quote survives its line protocol."""
+    out = bytearray(b'"')
+    for byte in os.fsencode(path):
+        if byte in b'"\\':
+            out += b"\\" + bytes([byte])
+        elif byte < 0x20 or byte == 0x7F:
+            out += b"\\%03o" % byte
+        else:
+            out.append(byte)
+    return bytes(out + b'"\n')
+
+
+def directory_key(full, deadline):
+    """A submodule's checked-out commit. In a directory that is not its own
+    repository (an uninitialised submodule, a file replaced by a directory)
+    git walks up to the parent's HEAD, which every commit moves. A failure is
+    a submodule git cannot read, whose edits would otherwise go unseen."""
+    why = f"cannot read the checkout at {full.name}"
+    lines = run_git(
+        full,
+        deadline,
+        "rev-parse",
+        "--show-toplevel",
+        "HEAD",
+        stdin=None,
+        ok_codes=(0,),
+        why=why,
+    ).splitlines()
+    if len(lines) != 2:
+        raise SnapshotError(why)
+    if Path(os.fsdecode(lines[0])).resolve() != full.resolve():
+        return "directory"
+    return f"160000:{lines[1].decode()}"
+
+
+def trusts_exec_bit(root, deadline):
+    """core.filemode: when false (Windows' default) a commit takes a tracked
+    file's mode from the index and gives a new file 100644."""
+    value = run_git(
+        root,
+        deadline,
+        "config",
+        "--type=bool",
+        "core.filemode",
+        stdin=None,
+        ok_codes=(0, 1),  # 1: unset, which means true
+        why="Git could not read core.filemode",
     )
-    return hashlib.sha256(diff.encode()).hexdigest()
+    return value.strip() != b"false"
 
 
-def append(git_dir, branch, kind, head):
+def content_keys(root, paths, deadline):
+    """What a reviewer saw at each path, as git's own blob ids: the index
+    names a clean tracked file's blob for free, and `hash-object` without -w
+    computes the rest unwritten, through the same clean filters a commit
+    applies, so committing reviewed content keeps its key."""
+    index = {}
+    listing = git_bytes(root, deadline, "ls-files", "-s", "-z", *PATHS, stdin=None)
+    for entry in listing.split(b"\0"):
+        meta, _, name = entry.partition(b"\t")
+        if meta.endswith(b" 0"):  # unmerged stages are left to the worktree
+            mode, oid, _ = meta.decode().split(" ")
+            index[os.fsdecode(name)] = f"{mode}:{oid}"
+    # Index against worktree, from the stat cache: the tracked paths whose
+    # index blob is not the worktree content. A submodule's own edits are not
+    # its content; its checked-out commit is.
+    dirty = git_bytes(
+        root,
+        deadline,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--ignore-submodules=dirty",
+        "-z",
+        *PATHS,
+        stdin=None,
+    )
+    dirty = set(names(dirty))
+    exec_bit = trusts_exec_bit(root, deadline) if paths else True
+    keys, to_hash = {}, []
+    for path in paths:
+        key = index.get(path)
+        full = root / path
+        try:
+            # lstat reads no content, so a clean small file still costs none.
+            info = full.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                keys[path] = f"link:{os.readlink(full)}"
+                continue
+        except (FileNotFoundError, NotADirectoryError):
+            # A clean tracked path missing on disk is skip-worktree (outside a
+            # sparse cone): its blob is the content, and keying it "deleted"
+            # would hide a later change to it.
+            keys[path] = key if key and path not in dirty else "deleted"
+            continue
+        except OSError as error:
+            raise SnapshotError(f"cannot read {path}: {error.strerror}") from error
+        large = stat.S_ISREG(info.st_mode) and info.st_size > HASH_LIMIT
+        if key and path not in dirty and not large:
+            keys[path] = key
+            continue
+        if stat.S_ISDIR(info.st_mode):
+            keys[path] = directory_key(full, deadline)
+            continue
+        if exec_bit:
+            mode = "100755" if info.st_mode & stat.S_IXUSR else "100644"
+        elif key and key.startswith(("100644:", "100755:")):
+            mode = key.partition(":")[0]
+        else:
+            mode = "100644"
+        if large:
+            keys[path] = (
+                f"{mode}:stat:{info.st_size}:{info.st_mtime_ns}:"
+                f"{info.st_ctime_ns}:{info.st_ino}"
+            )
+        else:
+            keys[path] = mode
+            to_hash.append(path)
+    if to_hash:
+        stdin = b"".join(map(quote, to_hash))
+        oids = git_bytes(root, deadline, "hash-object", "--stdin-paths", stdin=stdin)
+        oids = oids.decode().split()
+        if len(oids) != len(to_hash):
+            raise SnapshotError("Git could not hash the worktree")
+        for path, oid in zip(to_hash, oids, strict=True):
+            keys[path] += f":{oid}"
+    return keys
+
+
+def checkout(cwd, deadline):
+    """The branch, git dir and worktree root, or None on a detached HEAD or
+    outside a worktree. Cheap: the hook asks this before deciding whether a
+    snapshot, which keys every changed path, is needed at all."""
+    # Strict: a timeout read as "not a repo" would silently disable the gate.
+    branch, ids = (
+        gitutil.git(cwd, *args, timeout=seconds_left(deadline, 1), strict=True)
+        for args in (
+            ("symbolic-ref", "--short", "HEAD"),
+            ("rev-parse", "--absolute-git-dir", "--show-toplevel"),
+        )
+    )
+    if not (branch and ids):
+        return None
+    git_dir, root = ids.splitlines()
+    return Checkout(branch, Path(git_dir), Path(root))
+
+
+def snapshot(cwd, deadline):
+    where = checkout(cwd, deadline)
+    return snapshot_of(where, deadline) if where else None
+
+
+def snapshot_of(where, deadline):
+    branch, git_dir, root = where.branch, where.git_dir, where.root
+    # default_base makes up to five calls with one timeout each.
+    found = gitutil.default_base(
+        root, gitutil.LOCAL_DEFAULTS, seconds_left(deadline, 5), strict=True
+    )
+    if not found:
+        return None
+    base_ref, base = found
+    default = base_ref.removeprefix("refs/remotes/origin/")
+
+    untracked = git_bytes(
+        root,
+        deadline,
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        *PATHS,
+        stdin=None,
+    )
+    new_files = names(untracked)
+    nested = [path for path in new_files if path.endswith("/")]
+    if nested:
+        # ls-files lists an untracked repository as a bare directory, whose
+        # files would escape review.
+        raise Unreviewable(
+            f"untracked nested repository {nested[0]} cannot be reviewed; "
+            "ignore it or add it as a submodule"
+        )
+    # Base against the worktree: committed, staged and unstaged changes in one
+    # list with the index ignored, so staging or committing keeps the state.
+    diffed = git_bytes(
+        root,
+        deadline,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        base,
+        *PATHS,
+        stdin=None,
+    )
+    changed = {*names(diffed), *new_files}
+    digest = hashlib.sha256()
+    for path, key in sorted(content_keys(root, changed, deadline).items()):
+        digest.update(os.fsencode(path) + b"\0" + os.fsencode(key) + b"\0")
+    return Snapshot(
+        branch,
+        default,
+        base_ref,
+        base,
+        root,
+        git_dir,
+        f"{base}:{digest.hexdigest()}",
+        changed,
+        new_files,
+    )
+
+
+def patch(current, deadline):
+    """The patch behind a snapshot, for a reviewer to read. Kept out of the
+    state: the hook would pay for a large file's full diff on every Stop."""
+    parts = [
+        git_bytes(
+            current.root,
+            deadline,
+            "diff",
+            *PATCH_FLAGS,
+            current.base,
+            *PATHS,
+            stdin=None,
+        )
+    ]
+    for path in current.untracked:
+        # --no-index exits 1 when the sides differ, as they always do here.
+        parts.append(
+            run_git(
+                current.root,
+                deadline,
+                "diff",
+                "--no-index",
+                *PATCH_FLAGS,
+                "--",
+                "/dev/null",
+                path,
+                stdin=None,
+                ok_codes=(0, 1),
+                why="Git could not diff an untracked file",
+            )
+        )
+    return b"".join(parts)
+
+
+def required_kinds(changed):
+    kinds = ()
+    if any(path.endswith(CODE_SUFFIXES) for path in changed):
+        kinds += CODE_REVIEWS
+    if any(path.endswith(PROSE_SUFFIXES) for path in changed):
+        kinds += PROSE_REVIEWS
+    return kinds
+
+
+def append(git_dir, branch, kind, state):
     with (git_dir / LOG_NAME).open("a", encoding="utf-8") as log:
-        log.write(f"{branch}\t{kind}\t{head}\n")
+        log.write(f"{branch}\t{kind}\t{state}\n")
 
 
-def record(cwd, kind):
-    branch = git(cwd, "symbolic-ref", "--short", "HEAD", timeout=GIT_SECONDS)
-    # One call for both: it prints the git dir, then HEAD's sha.
-    dirs = git(cwd, "rev-parse", "--absolute-git-dir", "HEAD", timeout=GIT_SECONDS)
-    if branch and dirs:
-        git_dir, head = dirs.splitlines()
+def branch_events(git_dir, branch):
+    try:
+        lines = (git_dir / LOG_NAME).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    return [
+        (kind, state)
+        for line in lines
+        if len(fields := line.split("\t")) == 3
+        for line_branch, kind, state in (fields,)
+        if line_branch == branch
+    ]
+
+
+def since_handoff(events):
+    last = {}
+    for position, (kind, state) in enumerate(events):
         if kind == "handoff":
-            head = f"{head}:{fingerprint(cwd)}"  # the form the gate compares
-        append(Path(git_dir), branch, kind, head)
-        return branch
-    return None
+            last.clear()
+        else:
+            last[kind] = (position, state)
+    return last
+
+
+def missing(required, state, events):
+    last = since_handoff(events)
+    code_pos, reviewed = last.get("code-review", (-1, ""))
+    simplify_pos, transition = last.get("simplify", (-1, ""))
+    verify_pos, verified = last.get("verify", (-1, ""))
+    simplified = (
+        ":" in reviewed
+        and code_pos < simplify_pos
+        and transition == f"{reviewed}>{state}"
+    )
+    satisfied = {
+        "code-review": reviewed == state or simplified,
+        "simplify": simplified,
+        "verify": simplified and simplify_pos < verify_pos and verified == state,
+        **{kind: kind in last for kind in PROSE_REVIEWS},
+    }
+    return [kind for kind in required if not satisfied[kind]]
+
+
+def record(current, kind, *, from_state=None):
+    events = branch_events(current.git_dir, current.branch)
+    last = since_handoff(events)
+    state = current.state
+    if kind == "code-review" and from_state != state:
+        raise ValueError("Local review must finish on the snapshot it reviewed")
+    if kind == "simplify":
+        if (
+            not from_state
+            or ":" not in from_state
+            or last.get("code-review", (None, None))[1] != from_state
+        ):
+            raise ValueError("Simplification must start from a completed local review")
+        state = f"{from_state}>{state}"
+    if kind == "verify" and (
+        from_state != state or "simplify" in missing(CODE_REVIEWS, state, events)
+    ):
+        raise ValueError("Verification must cover the state produced by simplification")
+    if kind == "handoff" and missing(required_kinds(current.changed), state, events):
+        raise ValueError("Hand-off requires completed review and verification")
+    append(current.git_dir, current.branch, kind, state)
+
+
+def reviewer_tier():
+    """(model, effort) from the installed reviewer role, the one source of the
+    review tier; the session's own model may be far costlier."""
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    role = home / "agents" / "reviewer.toml"
+    try:
+        tier = tomllib.loads(role.read_text(encoding="utf-8"))
+        return tier["model"], tier["model_reasoning_effort"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError) as error:
+        raise ValueError(f"No reviewer tier in {role}: {error!r}") from error
+
+
+def codex_review(directory, current):
+    """Run `codex review` once over the hand-off diff and record it.
+
+    Prints only the saved output's path, a finding-count hint and what to do
+    next: the body would otherwise sit in the orchestrator's context every turn.
+    """
+    if current.untracked:
+        # `codex review --base` reads `git diff`, which omits untracked files.
+        raise ValueError(
+            f"{len(current.untracked)} untracked file(s) would escape the review; "
+            "run `git add -N <path>` or ignore them, then rerun"
+        )
+    model, effort = reviewer_tier()
+    codex = shutil.which("codex")
+    if codex is None:
+        raise ValueError("Codex CLI not found on PATH")
+    # json.dumps quotes the value as a TOML string, which -c parses.
+    result = subprocess.run(
+        [
+            codex,
+            "review",
+            "--base",
+            current.base_ref,
+            "-c",
+            f"model={json.dumps(model)}",
+            "-c",
+            f"model_reasoning_effort={json.dumps(effort)}",
+        ],
+        cwd=directory,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        stdin=subprocess.DEVNULL,
+        check=False,
+    )
+    output = result.stdout + result.stderr
+    saved = current.git_dir / CODEX_REVIEW_NAME
+    saved.write_text(output, encoding="utf-8")
+    print(f"review output: {saved}")
+    if SANDBOX_ERROR in output:
+        raise ValueError(
+            "codex review cannot run inside the Codex sandbox; rerun this command "
+            "with escalated permissions. Nothing was reviewed or recorded"
+        )
+    if result.returncode:
+        raise ValueError(f"codex review exited {result.returncode}; nothing recorded")
+    after = snapshot(directory, time.monotonic() + GIT_BUDGET)
+    if after is None or after.state != current.state:
+        raise ValueError("The tree changed during the review; nothing recorded")
+    record(current, "code-review", from_state=current.state)
+    # codex 0.174 prints the final review to stdout and a transcript repeating
+    # it to stderr, so only stdout is counted. The count is a hint, never a
+    # verdict: codex's output format drifts, and a guess at "clean" that the
+    # format defeats would let findings go unread.
+    findings = len(FINDING.findall(result.stdout))
+    print(
+        f"{findings} [P#] findings recognised in stdout "
+        "(a hint only; the review is the file)"
+    )
+    print("read the file and filter its findings before acting")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -57,14 +552,37 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("kind", choices=KINDS)
+    parser.add_argument("kind", choices=(*KINDS, *QUERIES))
     parser.add_argument("-C", dest="directory", type=Path, default=Path.cwd())
+    parser.add_argument(
+        "--from", dest="from_state", help="Input snapshot for this step"
+    )
     args = parser.parse_args(argv)
-    branch = record(args.directory, args.kind)
-    if branch is None:
-        print(f"{args.directory} is not on a branch of a git repo", file=sys.stderr)
+    try:
+        # No host timeout here, but the hook's budget: a state the hook cannot
+        # compute in time could never be checked.
+        current = snapshot(args.directory, time.monotonic() + GIT_BUDGET)
+        if current is None:
+            raise ValueError("No branch and default-branch merge base found")
+        if args.kind == "diff":
+            sys.stdout.buffer.write(patch(current, time.monotonic() + GIT_BUDGET))
+        elif args.kind == "snapshot":
+            print(current.state)
+        elif args.kind == "simplify-input":
+            review = since_handoff(branch_events(current.git_dir, current.branch))
+            if review.get("code-review", (None, None))[1] != current.state:
+                raise ValueError(
+                    "Run and record a local review of the current snapshot first"
+                )
+            print(current.state)
+        elif args.kind == "review":
+            codex_review(args.directory, current)
+        else:
+            record(current, args.kind, from_state=args.from_state)
+            print(f"recorded {args.kind} on {current.branch}")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"review-gate-record: {error}", file=sys.stderr)
         return 1
-    print(f"recorded {args.kind} on {branch}")
     return 0
 
 

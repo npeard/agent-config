@@ -12,6 +12,8 @@ or ledgered" checkable rather than asserted.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import audit_assets
@@ -166,7 +168,7 @@ class TestBudgetBands:
         assert audit_assets.partition([warn, fail]) == ([fail], [warn])
 
     def test_strict_promotes_warnings_to_failures(self):
-        """The nightly loop runs unsupervised, so it keeps the hard band."""
+        """Unattended callers can require a failing exit on warnings."""
         warn = audit_assets.Finding(3, "w", "d", warning=True)
         fail = audit_assets.Finding(3, "f", "d")
         assert audit_assets.partition([warn, fail], strict=True) == (
@@ -347,24 +349,33 @@ class TestEvidence:
 
 
 class TestScriptHelp:
-    def test_script_without_argparse_is_reported(self, fake_root):
-        (fake_root / "scripts" / "mute.py").write_text("import sys\nprint(sys.argv)\n")
+    def test_internal_cli_without_argparse_is_reported(self, fake_root):
+        (fake_root / "scripts" / "mute.py").write_text(
+            "def main():\n    print('hello')\n\nif __name__ == '__main__':\n    main()\n"
+        )
         found = audit_assets.check_script_help(fake_root)
         assert [f.asset for f in found] == ["scripts/mute.py"]
         assert found[0].principle == 4
 
-    def test_script_with_argparse_is_silent(self, fake_root):
-        (fake_root / "scripts" / "ok.py").write_text(
-            "import argparse\np = argparse.ArgumentParser()\n"
+    def test_executable_shebang_is_also_a_cli(self, fake_root):
+        (fake_root / "scripts" / "doc.py").write_text(
+            '#!/usr/bin/env python\n"""Usage: doc.py X"""\n'
         )
+        assert audit_assets.check_script_help(fake_root)
+
+    def test_real_entry_point_and_import_only_helper(self, fake_root):
+        for name in ("report_check.py", "platform_paths.py"):
+            source = (REPO_ROOT / "scripts" / name).read_bytes()
+            (fake_root / "scripts" / name).write_bytes(source)
         assert audit_assets.check_script_help(fake_root) == []
 
-    def test_a_usage_docstring_alone_does_not_satisfy_it(self, fake_root):
-        """The exact shape of the two baseline violations: documented for a
-        human reading the file, undiscoverable for an agent that should not
-        have to."""
-        (fake_root / "scripts" / "doc.py").write_text('"""Usage:\n    doc.py X\n"""\n')
-        assert audit_assets.check_script_help(fake_root)
+        result = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts" / "report_check.py"), "--help"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert "--help" in result.stdout
 
 
 class TestScriptReferences:

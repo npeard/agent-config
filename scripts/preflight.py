@@ -97,8 +97,9 @@ def _load_sibling(name: str):
 
 
 platform_paths = _load_sibling("platform_paths")
-installation_contract = _load_sibling("installation_contract")
 gitutil = _load_sibling("gitutil")
+# The contract runs its git through gitutil, so it is usable only beside it.
+installation_contract = _load_sibling("installation_contract") if gitutil else None
 # Both load platform_paths themselves, so they are only usable beside it.
 dep_updates = _load_sibling("dep_updates") if platform_paths else None
 vscode_extensions = _load_sibling("vscode_extensions") if platform_paths else None
@@ -145,7 +146,7 @@ def git(*args: str) -> str | None:
     since this file must run alone and every check below is a git check.
     """
     if gitutil:
-        return gitutil.git(None, *args, timeout=GIT_SECONDS)
+        return gitutil.git(None, *args, timeout=GIT_SECONDS, strict=False)
     try:
         out = subprocess.run(
             ["git", *args],
@@ -174,7 +175,7 @@ def check_branch(report: Report) -> None:
     # "main" when no remote or local branch names the default: the report
     # then warns rather than going silent.
     target = (
-        gitutil.default_branch(None, gitutil.LOCAL_DEFAULTS, GIT_SECONDS)
+        gitutil.default_branch(None, gitutil.LOCAL_DEFAULTS, GIT_SECONDS, strict=False)
         if gitutil
         else None
     ) or "main"
@@ -1119,34 +1120,40 @@ def check_skills(
     )
 
 
-REQUIRED_PLUGINS = ("superpowers@claude-plugins-official",)
-
-
-def check_plugins(report: Report, root: Path, home: Path) -> None:
-    """Report required Claude Code plugins this machine lacks.
-
-    AGENTS.md names superpowers skills at every workflow step, and only
-    `/plugin install` can add them -- the installer cannot -- so a fresh
-    machine runs every session without them while every other check is
-    green. Silent in projects with no installer.
-    """
+def check_workflow(report: Report, root: Path, home: Path) -> None:
+    """Check the installed procedures used by both hosts without fetching."""
+    if installation_contract is None or platform_paths is None:
+        return
+    contract = installation_contract
     if not (root / "install.py").is_file():
+        root = contract.repo_link(home)
+        if not (root / "install.py").is_file():
+            return
+    label = "pinned Superpowers workflow"
+    repair = f"run {_install_hint()} from {root}"
+    pin = contract.workflow_pin(home)
+    if problem := contract.workflow_pin_problem(pin):
+        if platform_paths.is_link(pin) or (pin.exists() and not pin.is_dir()):
+            repair = f"move {pin} aside, then {repair}"
+        report.add(WARN, label, f"{pin} {problem} ({repair})")
         return
-    registry = home / ".claude" / "plugins" / "installed_plugins.json"
     try:
-        installed = json.loads(registry.read_text(encoding="utf-8"))["plugins"]
-    except (OSError, ValueError, KeyError, TypeError):
-        installed = {}
-    missing = [name for name in REQUIRED_PLUGINS if name not in installed]
-    if not missing:
-        report.add(OK, "Claude plugins", ", ".join(REQUIRED_PLUGINS))
+        sources = contract.workflow_sources(pin)
+    except contract.WorkflowError as exc:
+        report.add(WARN, label, f"{exc} ({repair})")
         return
-    report.add(
-        WARN,
-        "Claude plugins",
-        "missing; in Claude Code run "
-        + "; ".join(f"/plugin install {name}" for name in missing),
-    )
+    stale = [
+        str(installed / name)
+        for installed in contract.skill_destinations(home)
+        for name, source in sources.items()
+        if platform_paths.link_target(installed / name) != source.resolve()
+    ]
+    if stale:
+        report.add(
+            WARN, label, f"{len(stale)} missing or stale links ({repair})", stale
+        )
+    else:
+        report.add(OK, label, f"{contract.SUPERPOWERS_VERSION}, {len(sources)} skills")
 
 
 def check_repo_link(report: Report, root: Path, home: Path) -> None:
@@ -1259,7 +1266,7 @@ def main(argv: list[str] | None = None) -> int:
         ):
             check_skills(report, root, installed, label=label)
     check_repo_link(report, root, Path.home())
-    check_plugins(report, root, Path.home())
+    check_workflow(report, root, Path.home())
     check_audit_needed(report, root)
     check_memories(report, root, Path.home())
 

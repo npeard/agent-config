@@ -48,6 +48,7 @@ BRACE_RANGE = re.compile(r"\{(-?\d+)\.\.(-?\d+)\}")
 # Keywords that can precede the real command word inside a compound command.
 LEADING_WORDS = frozenset({"do", "then", "else", "!"})
 SLEEP_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+UNQUOTE = str.maketrans("", "", "'\"\\")
 
 
 def command_words(words):
@@ -94,10 +95,12 @@ def passes(command, loop):
 
 
 def polls(command):
-    commands = [
-        command_words(words)
-        for words in hook_lib.shell_commands(command, hook_lib.tokenize)
-    ]
+    # Every rule needs a sleep, and a word reads `sleep` (or `start-sleep`)
+    # only if the text does once quotes and escapes are dropped; most
+    # commands then skip the tokenizer.
+    if "sleep" not in command.translate(UNQUOTE).lower():
+        return False
+    commands = [command_words(words) for words in hook_lib.shell_commands(command)]
     commands = [words for words in commands if words]
     sleeps = [s for s in map(sleep_seconds, commands) if s is not None]
     if not sleeps:

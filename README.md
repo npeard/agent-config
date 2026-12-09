@@ -72,17 +72,20 @@ waste the most time and money.
 
 ## Install
 
-You need [Pixi](https://pixi.sh),
-[Claude Code](https://claude.com/claude-code) or Codex, and the
-superpowers plugin, which the workflow names at every step. In Claude
-Code:
+You need [Pixi](https://pixi.sh), [Git](https://git-scm.com), and
+[Claude Code](https://claude.com/claude-code) or Codex. The installer
+fetches the workflow procedures from obra/superpowers at one pinned
+commit (`SUPERPOWERS_REV` in `scripts/installation_contract.py`) into
+`~/.agents/agent-config-dependencies/`, verifies it, and links each
+skill as `agent-config-superpowers-<name>` for both hosts. No
+marketplace plugin is needed; an installed Claude plugin is left alone.
+Resolve a procedure name to its pinned file with
+`scripts/workflow_procedure.py superpowers:<name>`.
 
-```
-/plugin install superpowers@claude-plugins-official
-```
-
-The `code-review` plugin from the same marketplace is recommended for
-the review step.
+Local review needs no plugin: Claude Code's bundled `/code-review`, or
+on Codex `review-gate-record review`, which runs `codex review` at the
+reviewer role's tier. `codex review` ignores untracked files, so
+`review` refuses while any exist; `git add -N` them first.
 
 Then clone the repo and run the installer. macOS and Linux:
 
@@ -99,8 +102,66 @@ agent-config\install.ps1
 ```
 
 To update, `git pull` and run the installer again. `pixi run preflight`
-reports anything the installer left stale, including a missing
-superpowers plugin, which the installer cannot add itself.
+reports a missing or stale pinned workflow checkout and names the
+repair. A repeat install reuses a verified checkout, so it works
+offline.
+
+### Run a tagged release
+
+A machine you rely on should run a release, not a working branch. Keep a
+dedicated ordinary clone (not a worktree) for it, checked out at a tag,
+and do your own edits elsewhere: the installed hooks, skills and
+`~/.claude/CLAUDE.md` point into this clone, so whatever it has checked
+out is what every session runs. On Windows use `install.ps1` with the
+same arguments.
+
+```
+git clone https://github.com/npeard/agent-config.git agent-config-release
+cd agent-config-release
+git checkout --detach vX.Y.Z
+./install.sh
+```
+
+Before tagging, run `pixi run client-smoke` on a machine logged in to
+Claude Code and Codex: it checks that the real CLIs still fire the hooks
+and find the skills. Its accepted process-cleanup limits are listed in
+the `scripts/client_smoke.py` docstring.
+
+**Upgrade** by selecting the newer tag and installing again. Native
+skill links and hook registrations converge to that release, and your
+own skills, roles and hooks are left in place.
+
+```
+git fetch --tags
+git checkout --detach vNEW
+./install.sh
+```
+
+**Roll back** in two steps, and in this order. The newer installer first
+removes the pinned workflow links only it knows about
+(`agent-config-superpowers-<name>` links into the dependency store;
+other links with that prefix are kept). Then the older release's
+installer converges native skill links and hook registrations back to
+its own set. Skipping the first step leaves the newer release's workflow
+links behind, because the older installer cannot tell them from yours.
+`--remove-workflow` needs no network.
+
+```
+./install.sh --remove-workflow    # still on vNEW
+git checkout --detach vOLD
+./install.sh
+```
+
+**If installing the newer tag fails** to fetch its pinned dependency,
+the installer stops before changing guidance, skills or hooks, so the
+previous release's registrations stay active. They now run the newer
+tag's files, because the clone has already moved. Either rerun
+`./install.sh` once the network is back, or restore the previous release
+with the rollback steps above.
+
+Each install or transition leaves timestamped `.bak` copies of the
+generated `~/.codex/AGENTS.md` and `~/.claude/settings.json` (v0.1.12
+does too); they are safe to delete.
 
 On a new machine, also:
 
@@ -199,8 +260,16 @@ That installs the five gates above as commands, plus
 - `jupyter-mcp --port PORT --token TOKEN --timeout SECONDS --root DIR`
   -- starts JupyterLab and prints the `claude mcp add` command that
   connects Claude Code to it.
-- `review-gate-record [-C DIR] KIND` -- logs a review (or a hand-off)
-  for the review-gate hook where the host has no Skill tool to log it.
+- `review-gate-record [-C DIR] [--from STATE] KIND` -- records a
+  completed local review, simplification, verification or hand-off
+  against the tree state it covered, for the review-gate hook on either
+  host; `review` runs Codex's local review at the tier in the installed
+  `$CODEX_HOME/agents/reviewer.toml` (generated from the repo's
+  `codex/agents/reviewer.toml`) and records it. `code-review`,
+  `simplify` and `verify` records require `--from` the state the step
+  saw (`review-gate-record snapshot`). Outside a project that pins
+  agent-config, run it as
+  `pixi run --manifest-path ~/.agents/agent-config/pixi.toml review-gate-record -C "$PWD" ...`.
 
 Every command takes `--help`. Its name and options are the compatibility
 promise; anything else in `scripts/` may change between versions. To
@@ -236,7 +305,10 @@ lists every file with the reason it exists.
 from the Claude Code and Codex adapters.
 
 To release, set `version` in `pyproject.toml`, merge to `main`, tag that
-commit `vX.Y.Z` to match, and push the tag. Never move a tag once
+commit `vX.Y.Z` to match, and push the tag. CI publishes the GitHub
+Release only once the tagged commit is on `main` and its test jobs on
+all three platforms and the Linux quality job have passed; rerunning a
+release that already published is harmless. Never move a tag once
 pushed: projects pin it.
 
 ## License

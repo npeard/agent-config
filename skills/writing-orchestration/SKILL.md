@@ -14,7 +14,7 @@ single section. Reading it costs you context and changes nothing about your
 job.
 </SUBAGENT-STOP>
 
-The numbered spine lives in the master `AGENTS.md`, and it does not
+The numbered spine lives in `workflow-orchestration`, and it does not
 change here. This skill carries what each step *means* when the
 deliverable is prose, and the gate policy in `workflow-orchestration`
 applies unchanged.
@@ -69,7 +69,7 @@ so, re-classify. Nothing downgrades mid-task.
 | 4 Implement  | A subagent per phase, a fresh reviewer per phase | A draft per section; every brief names `scientific-writing` and the genre. The drafter reports artifact changes made or needed (`scientific-writing` section 2); the reviewer reads that section and the ledger                                                                            |
 | 5 Verify     | Run the command, read the output                 | Builds clean, every reference and citation resolves, inside the page budget -- see below for Typst; report the delta between the hook's first and latest reports                                                                                                                           |
 | 6 Review     | code-review, then standards-and-spec-review      | The post-cut critique, then the four axes below, the narrative reviewer when a user-read report was touched, then `humanizer` last as a lint, then re-verify the build                                                                                                                     |
-| 7 Integrate  | Merge by default (AGENTS.md step 7)              | Unchanged                                                                                                                                                                                                                                                                                  |
+| 7 Integrate  | Merge by default (workflow-orchestration step 7) | Unchanged                                                                                                                                                                                                                                                                                  |
 
 **A revision replaces the claim it revises.** When a phase overturns an
 earlier conclusion, the spec says *replace claim X with Y* -- never *add
@@ -142,8 +142,9 @@ Whenever a user-read report is touched, a fresh subagent reads the whole
 compiled document, not the diff. It checks the arc from question to
 conclusion and lists anything the edit removed that a later section
 relies on; section edits otherwise break the narrative silently. Then
-`review-gate-record narrative-review`. For results in a report, the
-results reviewer in `workflow-orchestration` step 6 also applies.
+`review-gate-record narrative-review` (invoked as in
+`workflow-orchestration` step 6). For results in a report, the results
+reviewer in `workflow-orchestration` step 6 also applies.
 
 ## The four review axes
 

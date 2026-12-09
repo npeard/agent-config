@@ -187,7 +187,9 @@ def findings(diff: str) -> list[str]:
 
 
 def default_branch() -> str:
-    """Best-effort default-branch name, without assuming a remote exists.
+    """Best-effort default-branch ref, without assuming a remote exists.
+
+    Falls back to origin/<name> when no local branch exists (CI).
 
     `--base` defaulted to the literal "main" and an unresolvable ref exited 0,
     so on a repo whose default branch is `master` or `trunk` this check passed
@@ -195,7 +197,9 @@ def default_branch() -> str:
     exists to report.
     """
     return (
-        gitutil.default_branch(None, (*gitutil.LOCAL_DEFAULTS, "trunk"), GIT_SECONDS)
+        gitutil.default_ref(
+            None, (*gitutil.LOCAL_DEFAULTS, "trunk"), GIT_SECONDS, strict=False
+        )
         or "main"
     )
 
@@ -213,7 +217,9 @@ def main(argv: list[str]) -> int:
         diff = sys.stdin.read()
     else:
         base = args.base or default_branch()
-        diff = gitutil.git(None, "diff", f"{base}...HEAD", timeout=GIT_SECONDS)
+        diff = gitutil.git(
+            None, "diff", f"{base}...HEAD", timeout=GIT_SECONDS, strict=False
+        )
         if diff is None:
             # stderr, and a failure under --strict: a caller that asked for a
             # gate got no answer, and reporting "no loosenings" would be a

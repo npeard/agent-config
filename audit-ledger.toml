@@ -134,6 +134,11 @@ cause = "working-as-designed"
 outcome = "tier-0"
 finding_id = "b35d4f409c85"
 note = """
+Re-keyed 2026-12-06: the hook calls hook_lib.trace_git_dir (5 s timeout),
+which runs `git rev-parse --absolute-git-dir` to find the client-smoke trace
+file. The output is only a path handed to hook_lib.trace and is never emitted,
+so the decision below is unchanged.
+
 Re-decided 2026-08-21 after the previous note turned out to be wrong, and the
 way it was wrong is the lesson. It read: "whose payload is capped at 60
 characters ... if the cap is ever raised the sha changes and this returns."
@@ -219,59 +224,6 @@ only change which paths match.
 
 Accepted rather than removed because the advisory is the feature: what may be
 quoted back is nothing the session did not write itself.
-"""
-
-[[decision]]
-asset = "scripts/platform_paths.py"
-principle = 4
-date = "2026-08-27"
-cause = "rule-not-enforced"
-outcome = "tier-0"
-finding_id = "3999a9cd67dc"
-note = """
-check_script_help's own rationale is "a script an agent must read to use has
-failed principle 3 while pretending to serve it" -- but this file is never
-invoked. It is a library module imported by install.py, register_hooks.py,
-preflight.py, audit_assets.py, dep_updates.py, vscode_extensions.py and
-hooks/environment-drift.py (the one hook that loads it, by absolute path) to
-keep one set of platform decisions from being duplicated and drifting across
-them.
-
-Bolting on an ArgumentParser that no one runs would satisfy the check without
-serving the principle behind it: there is no CLI interface for --help to
-document, and a decorative parser would be read as an entry point that does
-not exist. The check has no way to distinguish an importable module from an
-entry-point script, so this is the false positive rather than a gap to close
-by writing to the check.
-
-Re-granted 2026-09-11 after `interpreter()` was split into
-`windows_interpreter`/`posix_interpreter` with `interpreter()` selecting
-between them. Still an import-only module and still a false positive, but the
-change is worth recording because it strengthens this entry's own premise
-rather than merely leaving it intact: the reason the module exists is that
-"the same three assumptions were repeated across install, hook registration,
-preflight and the audit, so a Windows fix in one left the others wrong", and
-register_codex_hooks.py had reintroduced exactly that -- it hardcoded
-`.pixi/envs/dev/python.exe` for its Windows field because `interpreter()`
-could only answer for the running host. Codex hooks.json names both platforms
-in one entry, so the module now exposes both layouts by name and no caller
-needs to spell one itself.
-
-Re-granted 2026-09-23 after it gained vscode_user_dir, installation_checkout
-and pid_alive. Still import-only with no entry point, so still the false
-positive. The additions again confirm the premise: installation_checkout had
-been copied into vscode_extensions.py, and the copy lost the 20 s git
-timeout the original had.
-
-Re-granted again 2026-09-23 after it gained load_sibling, the one by-path
-loader that dep_updates, vscode_extensions and the hook had each copied, and
-git_output, with installation_checkout's timeout now a required argument.
-Still import-only with no entry point, and the premise holds a third time:
-two of the loader copies had dropped the sys.modules registration the third
-kept.
-
-Re-granted 2026-10-19 after git_output began decoding git's output as UTF-8
-rather than the locale codepage. Still import-only with no entry point.
 """
 
 [[decision]]
@@ -380,25 +332,6 @@ source. Here it added a refusal. The asymmetry is the point of adapter rule
 3 in docs/PORTABILITY.md -- an unsupported capability returns an explicit
 unsupported result instead of estimating one -- and a refusal that reads no
 input is the cheapest possible thing to certify.
-"""
-
-[[decision]]
-asset = "scripts/installation_contract.py"
-principle = 4
-date = "2026-09-08"
-cause = "working-as-designed"
-outcome = "tier-0"
-finding_id = "3999a9cd67dc"
-note = """
-This module is an import-only contract shared by install.py and preflight.py:
-it defines canonical guidance, generated adapter formats and destination
-tuples. A command-line parser would advertise an entry point that does not
-exist and would not make its consuming interfaces easier to use.
-
-README.md names the module and explains its role, so the supported entry
-points remain discoverable without reading the tree. codex_role_adapters()
-(2026-12-01) is one more destination tuple of the same kind, not an entry
-point.
 """
 
 [[decision]]
@@ -568,33 +501,8 @@ cause = "working-as-designed"
 outcome = "tier-0"
 finding_id = "8411aa0c1814"
 note = """
-The only text read from outside the command is `ps` output, whose process
-command lines are written by whoever started each process; the busy-machine
-report puts the top five in its reason, each cut to 110 characters. In the
-main session that reason is an `ask` shown to the user, who is the
-decision-maker and asked for the evidence. In a subagent it is a deny read by
-the model, so another process's command line reaches a model as text. The
-exposure is accepted because those processes run on the user's own machine
-(the same trust domain as the session), the 110-character cut leaves no room
-for a sustained instruction, and the deny's own instruction -- stop and
-report the busy machine to the orchestrator -- leaves nothing to act on but
-the report.
-The deny reason echoes the command the agent itself issued.
-Re-granted 2026-12-01 for the compute-gate check: it compares the git HEAD
-and the `compute-gate` file's contents but puts neither in its reason, which
-is fixed text.
-"""
-
-[[decision]]
-asset = "scripts/gitutil.py"
-principle = 4
-date = "2026-12-04"
-cause = "rule-not-enforced"
-outcome = "tier-0"
-finding_id = "3999a9cd67dc"
-note = """
-Import-only library module, the same false positive as platform_paths.py: it
-is imported by preflight, thresholds, review_gate_record and loaded by path
-by hooks/review-gate.py, never invoked, so a decorative ArgumentParser would
-advertise an entry point that does not exist.
+The thread-cap denial echoes the command the agent itself issued. The
+busy-machine report carries only numeric CPU usage and process IDs. The
+compute gate compares the git HEAD and review-file contents and uses a fixed
+reason.
 """
