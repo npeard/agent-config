@@ -81,6 +81,16 @@ def run_git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
+def init_repo(path: Path, branch: str = "main") -> None:
+    """`git init` with a repo-local identity, since a CI runner has no global
+    one and `git commit` then exits 128; signing is off so a developer's
+    global `commit.gpgsign` cannot hang the test commits."""
+    run_git(path, "init", "-q", "-b", branch, ".")
+    run_git(path, "config", "commit.gpgsign", "false")
+    run_git(path, "config", "user.email", "test@example.invalid")
+    run_git(path, "config", "user.name", "test")
+
+
 @pytest.fixture
 def git_repo(tmp_path: Path) -> Path:
     """A throwaway repo with one commit.
@@ -89,9 +99,7 @@ def git_repo(tmp_path: Path) -> Path:
     fails on a repo with no history, which would make branch detection
     error rather than report.
     """
-    run_git(tmp_path, "init", "-q", "-b", "main", ".")
-    run_git(tmp_path, "config", "user.email", "test@example.invalid")
-    run_git(tmp_path, "config", "user.name", "test")
+    init_repo(tmp_path)
     (tmp_path / "README.md").write_text("seed\n")
     run_git(tmp_path, "add", "README.md")
     run_git(tmp_path, "commit", "-qm", "seed")
