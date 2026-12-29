@@ -7,8 +7,8 @@ with the reason it exists.
 
 ## How the installer works
 
-Both install scripts are thin shims over `install.py`; run that directly
-with `pixi run -e dev python install.py` if you prefer. One command,
+`install.sh` is a thin shim over `install.py`; run that directly with
+`pixi run -e dev python install.py` if you prefer. One command,
 deliberately: the installer writes the Claude and Codex instruction
 adapters, links skills for both hosts, materializes the dev environment,
 and registers Claude Code and Codex lifecycle hooks *in that order*.
@@ -17,14 +17,11 @@ registering before the environment exists writes hooks that cannot
 start. Configuration is not trust, so `pixi run preflight` reports
 configured and trusted Codex hooks separately.
 
-No elevation and no Developer Mode is required on Windows. Skills are
-linked with directory junctions rather than symlinks, since a junction
-needs no privilege (`os.symlink` fails there with `WinError 1314`
-without one). `~/.claude/CLAUDE.md` is an `@import` stub pointing to
-this repo's `AGENTS.md`, while `~/.codex/AGENTS.md` is a generated
-snapshot of it; junctions cannot span to a file. Both are handled by
-`scripts/platform_paths.py`, the one place each platform difference this
-repo cares about is decided.
+Skills are linked with directory symlinks. `~/.claude/CLAUDE.md` is an
+`@import` stub pointing to this repo's `AGENTS.md`, while
+`~/.codex/AGENTS.md` is a generated snapshot of it. Links are made and
+verified by `scripts/platform_paths.py`, the one place each platform
+difference this repo cares about is decided.
 
 Re-running the installer is safe -- it replaces existing links, prunes
 links to skills this repo no longer has, and backs up anything real it
@@ -114,13 +111,11 @@ Codex usage carries no prices, so it never estimates a cost.
   host-specific adapters, including the support matrix and the
   conservative Agent Skills profile enforced by `pixi run skills`.
 - `skills/<name>/` -- each linked to both `~/.claude/skills/<name>/` and
-  `~/.agents/skills/<name>/`: a symlink on macOS/Linux, a directory
-  junction (no elevation, no Developer Mode) on Windows. `preflight`
-  reports a skill this repo carries that is not linked on either host,
-  and a link left behind by one that was renamed or deleted -- machine
-  state, like hook registration, and the same manual step nothing
-  verified. The installer writes the missing links and prunes stale ones
-  in both destinations.
+  `~/.agents/skills/<name>/` by a symlink. `preflight` reports a skill
+  this repo carries that is not linked on either host, and a link left
+  behind by one that was renamed or deleted -- machine state, like hook
+  registration, and the same manual step nothing verified. The installer
+  writes the missing links and prunes stale ones in both destinations.
 - `skills/standards-and-spec-review/CODING_STANDARDS.md` -- the single
   definition of the house coding rules. The canonical `AGENTS.md` names
   them as triggers and points here; nothing restates them.
@@ -156,16 +151,14 @@ Codex usage carries no prices, so it never estimates a cost.
   holds what differs per reader.
 - `install.py` -- creates/repairs both host adapters and skill links,
   then registers the current Claude Code and Codex lifecycle hooks; the
-  actual installer behind both shims below.
+  actual installer behind the shim below.
 - `install.sh` -- POSIX shim over `install.py`, for macOS and Linux.
-- `install.ps1` -- PowerShell shim over `install.py`, for Windows.
 - `scripts/platform_paths.py` -- where every platform difference the
   installer, hook registration, `preflight` and the audit care about is
-  decided once: the pixi interpreter layout, what counts as a link,
-  junction vs symlink, VS Code's per-OS user-settings directory, which
-  checkout a worktree installs from, and how to ask whether a pid is
-  alive without killing it on Windows. A library module, not a script.
-  Hooks run standalone under whatever interpreter
+  decided once: the pixi interpreter layout, what counts as a link, VS
+  Code's per-OS user-settings directory, which checkout a worktree
+  installs from, and whether a pid is alive. A library module, not a
+  script. Hooks run standalone under whatever interpreter
   `~/.claude/settings.json` names, so only `hooks/environment-drift.py`
   uses it, loading it by absolute path from its own checkout.
 - `scripts/vscode_extensions.py` + `vscode-extensions.toml` -- reports
@@ -403,8 +396,8 @@ Codex usage carries no prices, so it never estimates a cost.
 - `hooks/agent-resume-size.py` -- denies a `SendMessage` that would
   resume a subagent whose context is over the hook's cap (the docstring
   has the cost, the cap and the silent cases).
-- `hooks/poll-guard.py` -- denies a subagent's sleep-polling Bash or
-  PowerShell call (the docstring has the measured case and the rules).
+- `hooks/poll-guard.py` -- denies a subagent's sleep-polling Bash call
+  (the docstring has the measured case and the rules).
 - `hooks/compute-guard.py` -- denies uncapped `pytest -n` (with the
   capped command to re-issue), asks before a benchmark on a loaded
   machine, and notes a test run over 120 s (the docstring has the

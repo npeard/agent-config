@@ -46,11 +46,8 @@ repos:
 
 -   repo: local
     hooks:
-    # Routed through `pixi run` rather than the dev-env binary's path
-    # directly: that path forks at the env root on Windows (python.exe)
-    # vs. bin/ everywhere else -- the same split platform_paths.py exists
-    # to centralize -- and pre-commit's `entry` is a static string with no
-    # per-OS branch. `pixi` itself is a stable PATH entry from its own
+    # Routed through `pixi run` rather than the dev-env binary's path, so
+    # the interpreter layout stays pixi's business. `pixi` itself is a stable PATH entry from its own
     # installer, unlike an *activated* Pixi shell, which is what this still
     # does not require. Requires `pixi install -e dev`.
     -   id: suppressions

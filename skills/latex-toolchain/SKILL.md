@@ -47,7 +47,7 @@ commented beside the line it explains there.
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | LaTeX Workshop | Call tectonic through a pixi task (`tex-preview`). pixi runs tasks from the repo root, so `\graphicspath` resolves as under the build; pass `--keep-logs --synctex`. |
 | LaTeX Workshop | `%WORKSPACE_FOLDER%` is the *first* folder of a multi-root window, not the root file's. Use `%DIR%`.                                                                 |
-| latexindent    | conda-forge names it `latexindent.pl`, needs `perl-yaml-tiny` and `perl-file-homedir`, and cannot resolve on win-64 (it pins `perl *_perl5`; Windows perl differs).  |
+| latexindent    | conda-forge names it `latexindent.pl`, needs `perl-yaml-tiny` and `perl-file-homedir`.                                                                               |
 | latexindent    | Works only under `pixi run`: called directly, its shebang finds the system perl.                                                                                     |
 | latexindent    | With no project config it reindents whole files (347 of one deck's 463 lines). Add a config, or reformat in a commit of its own, before wiring it into a hook.       |
 | graphviz       | Run `dot -c` before `dot`: pixi skips the post-link script that registers its output formats.                                                                        |

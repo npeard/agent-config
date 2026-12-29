@@ -130,9 +130,9 @@ changes there and not here.
   missing from a core library can be shipped by a package. **One
   registry is not the world:** a package absent from the channel a
   project happens to use may be released upstream, so name the source
-  with the verdict ("not on conda-forge win-64") rather than asserting
-  it does not exist -- and check whether the ceiling is the project's
-  own pin rather than the ecosystem's.
+  with the verdict ("not on conda-forge osx-arm64") rather than
+  asserting it does not exist -- and check whether the ceiling is the
+  project's own pin rather than the ecosystem's.
 
 - **Stopping a background job does not stop what it spawned.** Killing a
   shell wrapper leaves its children running detached. Harmless for a

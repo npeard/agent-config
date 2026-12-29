@@ -64,7 +64,7 @@ waste the most time and money.
   notebook.
 - **You hear when it needs you.** A sound and a desktop notification
   when the work finishes or a tool needs permission, once per task
-  rather than once per subagent, on macOS, Linux and Windows.
+  rather than once per subagent, on macOS and Linux.
 - **Checks for your other projects, with no install.** The commit-time
   checks this repo runs on itself -- non-ASCII characters, plain-text
   math, functions too thin to exist -- are published as pre-commit hooks
@@ -87,18 +87,11 @@ on Codex `review-gate-record review`, which runs `codex review` at the
 reviewer role's tier. `codex review` ignores untracked files, so
 `review` refuses while any exist; `git add -N` them first.
 
-Then clone the repo and run the installer. macOS and Linux:
+Then clone the repo and run the installer (macOS and Linux):
 
 ```
 git clone https://github.com/npeard/agent-config.git
 agent-config/install.sh
-```
-
-Windows (PowerShell, no administrator rights needed):
-
-```
-git clone https://github.com/npeard/agent-config.git
-agent-config\install.ps1
 ```
 
 To update, `git pull` and run the installer again. `pixi run preflight`
@@ -112,8 +105,7 @@ A machine you rely on should run a release, not a working branch. Keep a
 dedicated ordinary clone (not a worktree) for it, checked out at a tag,
 and do your own edits elsewhere: the installed hooks, skills and
 `~/.claude/CLAUDE.md` point into this clone, so whatever it has checked
-out is what every session runs. On Windows use `install.ps1` with the
-same arguments.
+out is what every session runs.
 
 ```
 git clone https://github.com/npeard/agent-config.git agent-config-release
