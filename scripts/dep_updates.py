@@ -1112,11 +1112,7 @@ def main(argv: list[str]) -> int:
     if holder is not None:
         print(f"refresh already running (pid {holder})")
         return 0
-    trapped = [
-        getattr(signal, name)
-        for name in ("SIGTERM", "SIGBREAK")
-        if hasattr(signal, name)
-    ]
+    trapped = [signal.SIGTERM]
     # SystemExit unwinds the finally below, which kills the pixi children.
     previous = {
         signum: signal.signal(signum, lambda signum, _frame: sys.exit(128 + signum))
