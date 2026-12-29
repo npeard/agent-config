@@ -16,14 +16,8 @@ reason = "Python language service and type checker, chosen over Pylance for this
 [required."ms-python.python"]
 reason = "core Python extension: debugging, environment selection, test discovery"
 
-[required."ms-python.vscode-python-envs"]
-reason = "Python Environments UI; needs a pixi provider (below) to list pixi environments"
-
 [required."jjjermiah.pixi-vscode"]
-reason = "manages pixi projects and tasks -- the project-management half of the pixi pair; renan-r-santos.pixi-code is the other half"
-
-[required."renan-r-santos.pixi-code"]
-reason = "Python Environments provider that lets ms-python.vscode-python-envs select pixi environments -- the environments half of the pixi pair; jjjermiah.pixi-vscode is the other half"
+reason = "manages pixi projects and tasks from the editor"
 
 [required."openai.chatgpt"]
 reason = "Codex's VS Code integration, used alongside Claude Code"
@@ -33,3 +27,9 @@ reason = "reports notebook writes that never reach disk; cost about 4 hours once
 
 [forbidden."ms-python.vscode-pylance"]
 reason = "a second Python language server alongside ty, giving duplicate and conflicting diagnostics"
+
+[forbidden."ms-python.vscode-python-envs"]
+reason = "defaults to pip as package manager, so on pixi envs it polls `python -m pip list` and pops 'No module named pip'; pixi owns envs and packages, and interpreter selection works via python.defaultInterpreterPath. ms-python.python's pack installs it, so keep it installed but disabled"
+
+[forbidden."renan-r-santos.pixi-code"]
+reason = "pixi provider for ms-python.vscode-python-envs, which is forbidden above; useless without it"
