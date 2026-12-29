@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# claude-hook: PreToolUse Bash|PowerShell
+# claude-hook: PreToolUse Bash
 """Deny a subagent sleep-polling for a long job.
 
 A Bash call is capped near 590 s, so an agent waiting on an hour-long compute
@@ -14,8 +14,8 @@ orchestrator wait -- is only available to something that has an orchestrator.
 Commands are tokenized so a path, a quoted string or `grep sleep` is never
 mistaken for a sleep.
 
-What counts as a poll: any sleep inside an unbounded loop (`while`, `until`,
-PowerShell `do { } until`), or a bounded `for` whose sleeps add up to
+What counts as a poll: any sleep inside an unbounded loop (`while`, `until`),
+or a bounded `for` whose sleeps add up to
 POLL_SLEEP_SECONDS -- so a ten-try `for i in $(seq 10); ...; sleep 1` retry
 passes. A bounded loop's count is read from a literal word list, `$(seq ..)` or
 `{a..b}`; any other count is taken as one pass rather than guessed upward.
@@ -41,7 +41,7 @@ REASON = (
 )
 
 UNBOUNDED_LOOP_WORDS = frozenset({"while", "until"})
-BOUNDED_LOOP_WORDS = frozenset({"for", "foreach"})
+BOUNDED_LOOP_WORDS = frozenset({"for"})
 LITERAL_WORD = re.compile(r"[\w.:/+-]+")
 SEQ = re.compile(r"\$\(\s*seq((?:\s+-?\d+){1,3})\s*\)")
 BRACE_RANGE = re.compile(r"\{(-?\d+)\.\.(-?\d+)\}")
@@ -66,12 +66,6 @@ def sleep_seconds(words):
         # A non-numeric argument (`$N`, `infinity`) has no knowable duration; 0
         # allows it rather than risk denying ordinary work on a guess.
         return float(match[1]) * SLEEP_UNITS[match[2]] if match else 0
-    if name == "start-sleep":
-        flags = [w.lower() for w in words[1:] if w.startswith("-")]
-        if args and re.fullmatch(r"\d+(?:\.\d+)?", args[0]):
-            scale = 0.001 if any(f.startswith("-m") for f in flags) else 1
-            return float(args[0]) * scale
-        return 0
     return None
 
 
@@ -95,7 +89,7 @@ def passes(command, loop):
 
 
 def polls(command):
-    # Every rule needs a sleep, and a word reads `sleep` (or `start-sleep`)
+    # Every rule needs a sleep, and a word reads `sleep`
     # only if the text does once quotes and escapes are dropped; most
     # commands then skip the tokenizer.
     if "sleep" not in command.translate(UNQUOTE).lower():
@@ -118,7 +112,7 @@ def polls(command):
 def main():
     try:
         data = json.load(sys.stdin)
-        if "agent_id" not in data or data["tool_name"] not in ("Bash", "PowerShell"):
+        if "agent_id" not in data or data["tool_name"] != "Bash":
             return
         denied = polls(data["tool_input"]["command"])
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):

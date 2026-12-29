@@ -660,7 +660,6 @@ class TestRepoResolution:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setenv("HOME", str(tmp_path / "home"))
-        monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
         monkeypatch.setenv("AGENT_CONFIG_REPO", str(tmp_path / "override"))
         monkeypatch.delenv("CLAUDE_CONFIG_REPO", raising=False)
         assert friction.resolve_agent_config() == (tmp_path / "override").resolve()

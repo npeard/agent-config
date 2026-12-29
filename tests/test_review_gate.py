@@ -797,12 +797,9 @@ def codex(tmp_path_factory, monkeypatch):
     bin_dir.mkdir()
     script = bin_dir / "fake_codex.py"
     script.write_text(FAKE_CODEX)
-    if sys.platform == "win32":
-        (bin_dir / "codex.cmd").write_text(f'@"{sys.executable}" "{script}" %*\n')
-    else:
-        launcher = bin_dir / "codex"
-        launcher.write_text(f"#!{sys.executable}\n{FAKE_CODEX}")
-        launcher.chmod(0o755)
+    launcher = bin_dir / "codex"
+    launcher.write_text(f"#!{sys.executable}\n{FAKE_CODEX}")
+    launcher.chmod(0o755)
     home = tmp_path / "codex-home"
     (home / "agents").mkdir(parents=True)
     (home / "agents" / "reviewer.toml").write_text(
@@ -939,13 +936,12 @@ def registered_commands():
 
     interpreter, args = register_hooks.command_for(HOOK.name)
     claude = [interpreter, *args]
-    unix, _ = register_codex_hooks.command_for(
+    codex = register_codex_hooks.command_for(
         HOOK.parent.parent, HOOK.name, ("--handoff-on-stop",)
     )
-    return {"claude": claude, "codex": shlex.split(unix)}
+    return {"claude": claude, "codex": shlex.split(codex)}
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX Codex command form")
 @pytest.mark.parametrize("host", ["claude", "codex"])
 def test_registered_command_blocks_an_unreviewed_stop(repo, host):
     # Run as the host does: no test sys.path, no PYTHONPATH.
@@ -1031,11 +1027,6 @@ def test_content_above_the_hash_limit_is_keyed_on_its_stat(repo, over_limit_data
     assert snap(repo).state != first
 
 
-@pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="Windows' st_ctime is the creation time, which a rewrite keeps: "
-    "the gap HASH_LIMIT's comment accepts",
-)
 def test_a_rewrite_restoring_mtime_still_moves_ctime(repo, over_limit_data):
     # As cp -p does.
     info = over_limit_data.stat()
@@ -1172,9 +1163,6 @@ def test_clean_committed_files_are_keyed_without_reading_them(repo, monkeypatch)
     assert sorted(hashed) == [b'"fixture0.py"', b'"new.py"']
 
 
-@pytest.mark.skipif(
-    sys.platform == "win32", reason="Windows forbids '\"' and newline in names"
-)
 def test_paths_that_need_quoting_are_hashed(repo):
     commit(repo, "a.py")
     odd = repo / '"quoted\nname.py'
@@ -1249,7 +1237,7 @@ def test_feature_branch_probe_agrees_with_the_gate_without_a_default(repo):
 
 
 def test_committing_keeps_the_state_when_git_ignores_the_exec_bit(repo):
-    # core.filemode=false, Windows' default: a commit takes a tracked file's
+    # core.filemode=false: a commit takes a tracked file's
     # mode from the index and gives a new file 100644, whatever its stat says.
     run_git(repo, "config", "core.filemode", "false")
     script = repo / "run.sh"

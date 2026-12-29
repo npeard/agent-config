@@ -55,14 +55,9 @@ ALL_HOOKS = "task-list|SessionStart|ran;review-gate|Stop|block"
 
 
 def launcher(bin_dir: Path, name: str, target: str, body: str | None) -> None:
-    """A POSIX executable or a Windows .cmd, as tests/test_review_gate.py does;
-    with no body, a link to `target`."""
+    """An executable running `body`; with no body, a link to `target`."""
     if body is None:
         (bin_dir / name).symlink_to(target)
-    elif sys.platform == "win32":
-        script = bin_dir / f"fake_{name}.py"
-        script.write_text(body)
-        (bin_dir / f"{name}.cmd").write_text(f'@"{sys.executable}" "{script}" %*\n')
     else:
         path = bin_dir / name
         path.write_text(f"#!{sys.executable}\n{body}")
@@ -108,14 +103,9 @@ def hosts(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch):
     """Install fakes for the named hosts, run the smoke, return its result."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    if sys.platform == "win32":
-        # CreateProcess finds only git.exe, so a .cmd shim would not serve.
-        path = f"{bin_dir}{os.pathsep}{Path(shutil.which('git')).parent}"
-    else:
-        launcher(bin_dir, "git", shutil.which("git"), None)
-        launcher(bin_dir, "ps", shutil.which("ps"), None)
-        path = str(bin_dir)
-    monkeypatch.setenv("PATH", path)
+    launcher(bin_dir, "git", shutil.which("git"), None)
+    launcher(bin_dir, "ps", shutil.which("ps"), None)
+    monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.delenv("CODEX_HOME", raising=False)
 
     def run(capsys, *, timeout="60", home_arg=None, **fakes):
@@ -166,8 +156,7 @@ def test_both_hosts_pass_and_model_text_stays_in_the_log(hosts, capsys):
         "--sandbox",
         "read-only",
     ]
-    # resolve() both: macOS's /var is /private/var, and Windows' TEMP can be an
-    # 8.3 short name (RUNNER~1) that resolve() expands.
+    # resolve() both: macOS's /var is /private/var.
     assert Path(called["codex"]["cwd"]).resolve() == (logs / "codex" / "repo").resolve()
 
 
@@ -232,7 +221,6 @@ def assert_gone(pid):
     pytest.fail("the grandchild outlived the session")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process tree")
 def test_a_timeout_kills_the_session_and_its_grandchild(
     hosts, tmp_path, capsys, monkeypatch
 ):
@@ -251,7 +239,6 @@ def test_a_timeout_kills_the_session_and_its_grandchild(
     assert_gone(int(pidfile.read_text()))
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process tree")
 def test_a_normal_exit_signals_nothing(hosts, tmp_path, capsys):
     pidfile = tmp_path / "child.pid"
     hosts(capsys, claude={"trace": ALL_HOOKS, "child_pid": str(pidfile)})
@@ -262,7 +249,6 @@ def test_a_normal_exit_signals_nothing(hosts, tmp_path, capsys):
         os.kill(pid, signal.SIGKILL)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
 def test_the_session_shares_the_terminal_process_group(monkeypatch, tmp_path):
     """Ctrl-C and hangup reach the session only through the caller's group."""
     groups = []
@@ -278,7 +264,6 @@ def test_the_session_shares_the_terminal_process_group(monkeypatch, tmp_path):
     assert groups[0] == os.getpgrp()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process tree")
 def test_ctrl_c_during_the_wait_kills_the_session_tree(monkeypatch, tmp_path):
     pidfile = tmp_path / "child.pid"
     fake = tmp_path / "fake_claude.py"
@@ -305,7 +290,6 @@ def test_ctrl_c_during_the_wait_kills_the_session_tree(monkeypatch, tmp_path):
     assert_gone(int(pidfile.read_text()))
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process tree")
 @pytest.mark.parametrize("error", [ProcessLookupError, PermissionError])
 def test_a_tree_member_that_cannot_be_signalled_is_skipped(monkeypatch, error):
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
@@ -375,7 +359,6 @@ def test_missing_codex_config_means_no_approvals_yet(hosts, home, capsys):
     assert "/hooks" in lines["FAIL  codex hooks trusted"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="symlinks")
 def test_a_symlinked_codex_home_matches_approvals_keyed_by_the_real_path(tmp_path):
     base = tmp_path / "base"
     trust_codex(base, approved=True)  # keys name the real directory
@@ -399,7 +382,6 @@ def test_explicit_home_reaches_the_sessions_and_codex_home_follows_it(
 
 def test_home_is_expanded_and_resolved(hosts, home, capsys, monkeypatch):
     monkeypatch.setenv("HOME", str(home.parent))
-    monkeypatch.setenv("USERPROFILE", str(home.parent))  # Windows expanduser
     _, _, _, called = hosts(capsys, claude={"trace": ALL_HOOKS}, home_arg="~/home")
     assert called["claude"]["env"]["HOME"] == str(home.resolve())
 

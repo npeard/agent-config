@@ -4,13 +4,7 @@ hooks/hook_lib.py's tokenize(line) is what promotion-check.py,
 prose-writing.py and poll-guard.py call, tested against the contract rather
 than the implementation.
 
-shlex(posix=True) always treats "\\" as an escape character, which ate the
-separators out of a native Windows path like "C:\\Users\\...\\AGENTS.md" and
-made it fail to match the directory it lives in. Doubling the backslashes
-inside text shaped like a native Windows path is the fix under test, and the
-*shape* is the key, not the platform: the Bash tool on Windows runs Git Bash,
-so a POSIX escape in a command there is genuine and must survive untouched.
-Every case below therefore runs on every platform.
+Backslashes are POSIX escapes and must parse as such.
 """
 
 from __future__ import annotations
@@ -41,21 +35,10 @@ def tokenize():
     return HOOK_LIB.tokenize
 
 
-WINDOWS_PATH = r"C:\Users\me\Documents\Projects\agent-config\AGENTS.md"
 POSIX_PATH = "/home/me/Documents/Projects/agent-config/AGENTS.md"
 
 
-def test_native_windows_path_survives_as_one_token(tokenize):
-    """The regression this hook set exists to catch: a bare backslash-laden
-    Windows path must come back as a single token with its separators intact,
-    not eaten as shlex escape characters."""
-    tokens = tokenize(f"cat {WINDOWS_PATH}")
-    assert tokens == ["cat", WINDOWS_PATH]
-
-
 def test_posix_path_is_unchanged(tokenize):
-    """macOS/Linux behaviour must not change: a POSIX path has no backslashes
-    to double, so doubling must be a no-op for it regardless of platform."""
     tokens = tokenize(f"cat {POSIX_PATH}")
     assert tokens == ["cat", POSIX_PATH]
 
@@ -78,26 +61,9 @@ def test_unparsable_input_declines_by_returning_none_not_a_list():
     assert HOOK_LIB.tokenize("echo 'unterminated") is None
 
 
-def test_windows_path_survives_even_with_balanced_quotes(tokenize):
-    """A quoted Windows path -- the shape a session actually writes -- must
-    also keep its separators, not just a bare one."""
-    tokens = tokenize(f'cat "{WINDOWS_PATH}"')
-    assert tokens == ["cat", WINDOWS_PATH]
-
-
-def test_a_quoted_windows_path_containing_a_space_stays_one_token(tokenize):
-    """The doubling is applied to runs that stop at whitespace, so a quoted
-    path with a space in it is two runs. The quotes must still rejoin them."""
-    spaced = r"C:\Users\me\My Documents\CLAUDE.md"
-    assert tokenize(f'cat "{spaced}"') == ["cat", spaced]
-
-
 class TestPosixEscapesSurvive:
-    """A POSIX command must parse identically on every platform.
-
-    The Bash tool on Windows runs Git Bash, so backslashes in a command there
-    are genuine POSIX escapes. Doubling every backslash would corrupt these
-    two shapes, and the hooks that extract paths would invent a destination
+    """Backslashes in a command are genuine POSIX escapes. Mangling them would
+    corrupt these two shapes, and the hooks that extract paths would invent a destination
     that was never written -- the error hook_lib.tokenize declines to risk.
     """
 

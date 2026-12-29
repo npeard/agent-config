@@ -48,9 +48,8 @@ MESSAGE = (
 
 def promotable(file_path: str) -> bool:
     """Whether writing this path is the promotion decision this hook asks for."""
-    # Canonicalize before comparing: expanduser can return mixed separators
-    # on Windows ("C:\Users\me/Documents/..."), and hook payloads use
-    # forward slashes, so a raw startswith/fnmatch silently never matches.
+    # Canonicalize before comparing: a symlinked or relative path would
+    # otherwise never match a raw startswith/fnmatch.
     path = hook_lib.resolve(file_path).lower()
     # The trailing slash matters: a bare prefix test would also swallow a
     # sibling directory like "agent-config-other".

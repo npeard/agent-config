@@ -102,10 +102,8 @@ def command_for(filename):
     Per Claude Code's hooks reference, an entry with an `args` array is
     spawned directly with no shell -- each element is one literal argument,
     with no tokenization or quoting. A single joined string is instead
-    handed to a shell to tokenize (Git Bash or PowerShell on Windows, `sh -c`
-    elsewhere), which mangles any path containing a space and is ambiguous
-    on Windows where paths use backslashes. Splitting command/args sidesteps
-    the shell entirely, so this one path is correct on every platform.
+    handed to `sh -c` to tokenize, which mangles any path containing a
+    space. Splitting command/args sidesteps the shell entirely.
     """
     return str(INTERPRETER), [str(HOOKS_DIR / filename)]
 

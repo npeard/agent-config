@@ -62,21 +62,12 @@ def declared_hooks(repo: Path) -> tuple[HookSpec, ...]:
     return CODEX_HOOKS
 
 
-def command_for(repo: Path, filename: str, args: tuple[str, ...]) -> tuple[str, str]:
-    """Return quoted, absolute Unix and Windows command values for a hook.
-
-    Both layouts are asked for by name rather than taken from
-    `platform_paths.interpreter`, which answers for the host running now: a
-    single hooks.json entry describes both platforms at once, so deriving one
-    field from the live host wrote that host's path into both and left the
-    other platform's command pointing at an interpreter that is not there.
-    """
+def command_for(repo: Path, filename: str, args: tuple[str, ...]) -> str:
+    """Return the quoted, absolute command value for a hook."""
     repo = Path(repo).resolve()
     script = (repo / "hooks" / filename).resolve()
-    unix = platform_paths.posix_interpreter(repo)
-    windows = platform_paths.windows_interpreter(repo)
     tail = "".join(f" {arg}" for arg in args)
-    return f'"{unix}" "{script}"{tail}', f'"{windows}" "{script}"{tail}'
+    return f'"{platform_paths.interpreter(repo)}" "{script}"{tail}'
 
 
 def _paths_in(command: object) -> list[Path]:
@@ -92,19 +83,16 @@ def _owned(handler: object, repo: Path) -> bool:
     if not isinstance(handler, dict):
         return False
     hooks_dir = (Path(repo) / "hooks").resolve()
-    for key in ("command", "commandWindows"):
-        for path in _paths_in(handler.get(key)):
-            if path.parent == hooks_dir and path.suffix == ".py":
-                return True
-    return False
+    return any(
+        path.parent == hooks_dir and path.suffix == ".py"
+        for path in _paths_in(handler.get("command"))
+    )
 
 
 def _handler(repo: Path, spec: HookSpec) -> dict[str, object]:
-    command, command_windows = command_for(repo, spec.filename, spec.args)
     return {
         "type": "command",
-        "command": command,
-        "commandWindows": command_windows,
+        "command": command_for(repo, spec.filename, spec.args),
         "timeout": spec.timeout,
     }
 

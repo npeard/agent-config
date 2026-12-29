@@ -735,10 +735,8 @@ class TestEnvironmentAndHookRegistration:
         real_run = subprocess.run
 
         def run(argv, **kwargs):
-            # install.subprocess and platform_paths.subprocess are the same
-            # module object, so this also sees link_dir's mklink calls on
-            # Windows. Only the registration is redirected; everything else
-            # is passed straight through.
+            # Only the registration is redirected; everything else is passed
+            # straight through.
             registrars = {
                 str(REPO / "scripts" / "register_hooks.py"): "claude-register",
                 str(REPO / "scripts" / "register_codex_hooks.py"): "codex-register",

@@ -48,7 +48,6 @@ def run_hook(payload: dict, home: Path | None = None) -> str:
         env = {k: v for k, v in env.items() if k != "AGENT_CONFIG_REPO"} | {
             "CLAUDE_CONFIG_REPO": "",
             "HOME": str(home),
-            "USERPROFILE": str(home),
         }
     result = subprocess.run(
         [sys.executable, str(HOOK)],
@@ -115,9 +114,9 @@ def test_no_session_id_always_fires():
 
 
 class TestMatchesRealFilenames:
-    """The patterns are lowercase but os.path.normcase only lowercases on
-    Windows, so on macOS and Linux the hook silently never fired for the
-    real, capitalised filenames it exists to catch."""
+    """The patterns are lowercase, so a hook that did not lowercase the path
+    silently never fired for the real, capitalised filenames it exists to
+    catch."""
 
     @pytest.mark.parametrize(
         "path",
@@ -203,8 +202,7 @@ class TestInstalledSymlinkPaths:
         Keying on whether this machine happens to have the config installed
         meant the assertion skipped on every CI runner, so the case the
         hook's realpath exists for went unexercised exactly where nobody
-        would notice. link_dir is the installer's own primitive -- a junction
-        on Windows, a symlink elsewhere -- and needs elevation on neither.
+        would notice. link_dir is the installer's own primitive.
         """
         master = tmp_path / ".agents" / "agent-config"
         (master / "skills" / "quantikz").mkdir(parents=True)
@@ -224,7 +222,6 @@ class TestInstalledSymlinkPaths:
         env = os.environ | {
             "AGENT_CONFIG_REPO": str(override),
             "HOME": str(tmp_path),
-            "USERPROFILE": str(tmp_path),
         }
 
         def fires(path: Path) -> bool:
@@ -254,15 +251,6 @@ class TestInstalledSymlinkPaths:
         pp.link_dir(elsewhere, link)
         assert fired(write(str(link / "SKILL.md")), home=tmp_path)
 
-    @pytest.mark.skipif(
-        os.name == "nt",
-        reason=(
-            "creating a file symlink on Windows needs elevation or Developer "
-            "Mode; junctions are directory-only so they cannot substitute. "
-            "The hook's path-canonicalisation is still covered by the other "
-            "tests in this file."
-        ),
-    )
     def test_still_fires_for_a_symlink_outside_the_master_repo(self, tmp_path: Path):
         target = tmp_path / "CLAUDE.md"
         target.write_text("x")
@@ -298,12 +286,6 @@ class TestBashWrites:
             f"true; echo hi > {OTHER}/CLAUDE.md",
             f"(true);(true)&&(printf hi)>| {OTHER}/CLAUDE.md",
             f"wc -l <<<hello; printf x >> {OTHER}/CLAUDE.md",
-            pytest.param(
-                r"printf x > C:\Projects\other\CLAUDE.md",
-                marks=pytest.mark.skipif(
-                    sys.platform != "win32", reason="a drive path is relative on POSIX"
-                ),
-            ),
             r"cp from '/outside/a b/CLAUDE.md'",
         ],
     )
@@ -400,10 +382,10 @@ def registered_argv(host, filename, monkeypatch):
     import register_codex_hooks
 
     platform = register_codex_hooks.platform_paths
-    monkeypatch.setattr(platform, "posix_interpreter", lambda _: sys.executable)
-    monkeypatch.setattr(platform, "windows_interpreter", lambda _: sys.executable)
-    unix, windows = register_codex_hooks.command_for(HOOK.parent.parent, filename, ())
-    return windows if sys.platform == "win32" else shlex.split(unix)
+    monkeypatch.setattr(platform, "interpreter", lambda _: sys.executable)
+    return shlex.split(
+        register_codex_hooks.command_for(HOOK.parent.parent, filename, ())
+    )
 
 
 def run_registered(argv, command, event, cwd):

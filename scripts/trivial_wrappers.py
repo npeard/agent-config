@@ -295,7 +295,7 @@ def python_files(paths: list[str]) -> Iterator[Path]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Escape what cp1252 stdout cannot encode; see check_ascii.main.
+    # Escape what stdout cannot encode; see check_ascii.main.
     sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--gate", action="store_true", help="exit 1 on any failure")

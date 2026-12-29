@@ -155,14 +155,14 @@ class TestDoqsShape:
     def test_one_same_source_and_one_cross_source(self, project, fake):
         report = check(project, fake)
         assert report.applicable
-        assert report.platform == "win-64"
+        assert report.platform == "linux-aarch64"
         assert names(report.same_source) == [("ruff", "0.16.8")]
         assert names(report.cross_source) == [("pytorch-gpu", "2.14.0")]
         torch = report.cross_source[0]
         assert torch.pypi_name == "torch"
         assert (torch.source, torch.locked) == ("conda-forge", "2.13.0")
         assert torch.candidate_source == "pypi"
-        assert torch.wheel == "win_amd64 cp313 wheel"
+        assert torch.wheel == "manylinux_2_28_aarch64 cp313 wheel"
         assert torch.spec == ">=2.13"
         assert report.solve_error is None
         assert report.unchecked == []
@@ -175,15 +175,18 @@ class TestDoqsShape:
 
     def test_render_matches_the_spec_text(self, project, fake):
         summary, lines = dep_updates.render(check(project, fake), project)
-        assert summary == "dependency updates (win-64): 1 same-source, 1 cross-source"
+        assert (
+            summary
+            == "dependency updates (linux-aarch64): 1 same-source, 1 cross-source"
+        )
         assert "ruff: 0.15.15 -> 0.16.8 (pypi, env dev; pixi upgrade)" in lines
         assert (
             'pytorch-gpu -> torch: locked 2.13.0 (conda-forge, spec ">=2.13"); '
-            "PyPI has 2.14.0 (win_amd64 cp313 wheel) -- source switch "
+            "PyPI has 2.14.0 (manylinux_2_28_aarch64 cp313 wheel) -- source switch "
             "(manifest change)"
         ) in lines
         assert lines[-1].startswith("Ask the user whether to update")
-        # Bare `python` is the Microsoft Store stub on Windows, and the CLI
+        # Bare `python` may not be this project's, and the CLI
         # defaults to cwd, so the hint names the interpreter and project.
         script = Path(dep_updates.__file__).resolve()
         assert lines[-1].endswith(f'"{sys.executable}" "{script}" "{project}" --ack')
@@ -202,7 +205,7 @@ class TestDoqsShape:
 
 class TestSameSource:
     def test_virtual_package_platform_key_matches_and_others_drop(self, project, fake):
-        # The fixture holds ruff under win-64-cuda-13-0 and ruff, tqdm under
+        # The fixture holds ruff under linux-aarch64-cuda-13-0 and ruff, tqdm under
         # linux-64: only the former is this platform's.
         report = check(project, fake)
         assert [(f.name, f.envs) for f in report.same_source] == [("ruff", ["dev"])]
@@ -311,7 +314,9 @@ class TestUnexpectedPixiOutput:
         "stdout",
         [
             "not json",
-            json.dumps({"environment": {"dev": {"win-64": [{"explicit": True}]}}}),
+            json.dumps(
+                {"environment": {"dev": {"linux-aarch64": [{"explicit": True}]}}}
+            ),
             json.dumps([]),
         ],
     )
@@ -342,7 +347,7 @@ class TestCrossSource:
 
     def test_candidate_newer_than_the_proposal_is_reported(self, project, fake):
         fake.search["ruff"] = {
-            "win-64": [
+            "linux-aarch64": [
                 {
                     "name": "ruff",
                     "version": "0.16.9",
@@ -362,7 +367,7 @@ class TestCrossSource:
         assert tqdm.wheel is None
 
     def test_search_order_is_not_trusted(self, project, fake):
-        # The real output lists win-64 before noarch and 4.38.0 first; the
+        # The real output lists linux-aarch64 before noarch and 4.38.0 first; the
         # lexical maximum would be 4.9.0. The true maximum is 4.70.1.
         fake.set_locked("tqdm", "4.0.0")
         report = check(project, fake)
@@ -733,7 +738,7 @@ class TestRefreshLock:
         assert path.read_text() == "22"
 
     def test_an_old_lock_is_stale_even_with_a_live_pid(self, project):
-        # A reused pid, or a dead process whose handle Windows keeps open,
+        # A reused pid
         # would otherwise hold the lock forever; a refresh's budget is 120 s.
         path = self.lock(project)
         path.parent.mkdir(parents=True)
@@ -790,7 +795,7 @@ class TestAck:
         assert report.same_source == []
         assert report.cross_source == []
         summary, lines = dep_updates.render(report, project)
-        assert summary == "dependency updates (win-64): up to date"
+        assert summary == "dependency updates (linux-aarch64): up to date"
         assert lines == []
 
     def test_newer_release_reraises(self, project, fake):

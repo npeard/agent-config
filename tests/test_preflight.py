@@ -122,7 +122,7 @@ class TestDependencies:
         monkeypatch.setattr(preflight.dep_updates, "check", lambda *a, **k: found)
         report = preflight.Report()
         preflight.check_dependencies(report, project, offline=False)
-        assert statuses(report, "dependency updates (win-64)") == [WARN]
+        assert statuses(report, "dependency updates (linux-64)") == [WARN]
         assert any("pytorch-gpu -> torch" in line for line in report.rows[0][3])
 
     def test_clean_is_ok(self, project, monkeypatch):
@@ -133,7 +133,7 @@ class TestDependencies:
         )
         report = preflight.Report()
         preflight.check_dependencies(report, project, offline=False)
-        assert statuses(report, "dependency updates (win-64)") == [OK]
+        assert statuses(report, "dependency updates (linux-64)") == [OK]
 
     def test_a_non_pixi_project_is_silent(self, tmp_path):
         report = preflight.Report()
@@ -158,7 +158,7 @@ class TestDependencies:
         monkeypatch.setattr(preflight.dep_updates, "cached", lambda root, now: found)
         report = preflight.Report()
         preflight.check_dependencies(report, project, offline=True)
-        assert statuses(report, "dependency updates (win-64) (cached)") == [WARN]
+        assert statuses(report, "dependency updates (linux-64) (cached)") == [WARN]
 
     def hold_refresh_lock(self, project):
         # This test process is the live holder the real probe will find.
@@ -182,7 +182,7 @@ class TestDependencies:
         )
         report = preflight.Report()
         preflight.check_dependencies(report, project, offline=False)
-        label = "dependency updates (win-64) (as of 2026-09-22; refresh in progress)"
+        label = "dependency updates (linux-64) (as of 2026-09-22; refresh in progress)"
         assert statuses(report, label) == [WARN]
 
     def test_a_running_refresh_without_a_cache_says_so(self, project, monkeypatch):
@@ -760,11 +760,6 @@ class TestInterpreter:
         preflight.check_interpreter(report, tmp_path)
         assert statuses(report, "interpreter") == [WARN]
 
-    @pytest.mark.skipif(
-        os.name == "nt",
-        reason="os.symlink needs elevation or Developer Mode on Windows; the "
-        "junction path is covered by tests/test_platform_paths.py",
-    )
     def test_an_env_reached_through_a_symlink_is_local(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
@@ -949,7 +944,7 @@ class TestSkillsLinked:
         installed = self.project(tmp_path, "alpha")
         self.link(installed, "alpha", tmp_path / "skills" / "alpha")
         # link_dir requires a real target, unlike the dangling link this
-        # simulates, so the junction/symlink is built by hand here.
+        # simulates, so the symlink is built by hand here.
         gone = tmp_path / "skills" / "renamed-away"
         gone.mkdir()
         self.link(installed, "renamed-away", gone)
@@ -997,9 +992,8 @@ class TestSkillsLinked:
         assert "wrong target: alpha" in details(report, "skills linked")
 
     def test_a_copy_is_reported_rather_than_counted_as_linked(self, tmp_path: Path):
-        # The failure mode this check exists for: Git Bash's `ln -s` deep-copies
-        # instead of failing on a Windows machine without Developer Mode, so a
-        # copy looks installed and silently stops tracking the repo.
+        # The failure mode this check exists for: a copy looks installed and
+        # silently stops tracking the repo.
         installed = self.project(tmp_path, "alpha")
         shutil.copytree(tmp_path / "skills" / "alpha", installed / "alpha")
         report = preflight.Report()
@@ -1089,10 +1083,7 @@ class TestWorkflow:
         assert "move" not in details(report, self.label)
         assert "run" in details(report, self.label)
         run_git(new_path, "checkout", "--", "skills")
-        if platform_paths.WINDOWS:
-            dest.rmdir()
-        else:
-            dest.unlink()
+        dest.unlink()
         report = preflight.Report()
         preflight.check_workflow(report, root, home)
         assert statuses(report, self.label) == [WARN]

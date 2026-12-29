@@ -1046,8 +1046,7 @@ def check_skills(
     "manual step nothing verifies" class as the hook that shipped inert. A
     copy is reported separately from a missing link: it looks installed
     because `.exists()` cannot tell it apart from a real link, but it tracks
-    nothing, and Git Bash's `ln -s` produces exactly this on Windows without
-    Developer Mode instead of failing outright.
+    nothing.
 
     A link must target the named skill in this checkout or its main checkout:
     sessions in linked worktrees still consume the main installation. Silent
@@ -1056,7 +1055,7 @@ def check_skills(
     source = root / "skills"
     if not source.is_dir() or not (root / "install.py").is_file():
         return
-    # The optional sibling owns symlink and Windows junction handling.
+    # The optional sibling owns link handling.
     if platform_paths is None:
         return
     carried = {p.name for p in source.iterdir() if p.is_dir()}
@@ -1200,7 +1199,7 @@ def check_tests(report: Report, root: Path, run: bool) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Escape what cp1252 stdout cannot encode; see check_ascii.main.
+    # Escape what stdout cannot encode; see check_ascii.main.
     sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--with-tests", action="store_true", help="run the suite")

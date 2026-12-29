@@ -81,10 +81,6 @@ def test_shell_commands_split_on_separators_and_keep_an_empty_argument():
             [["true"], ["true"], ["printf", "hi"], ["&>", "out"]],
         ),
         (r"""echo '&&' ";" a\;b""", [["echo", "&&", ";", "a;b"]]),
-        (
-            r"printf x > C:\Projects\other\CLAUDE.md",
-            [["printf", "x", ">", r"C:\Projects\other\CLAUDE.md"]],
-        ),
     ],
 )
 def test_shell_commands_handle_compound_punctuation_and_literals(command, expected):

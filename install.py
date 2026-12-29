@@ -1,10 +1,8 @@
 #!/usr/bin/env python
-"""Install agent-config's host adapters. Safe to re-run, on any platform.
+"""Install agent-config's host adapters. Safe to re-run.
 
-Ported from install.sh, which could not run outside a POSIX shell and whose
-`ln -s` silently deep-copied on Windows -- printing "Linked ..." for a copy
-that would never track another edit. Every link written here is verified
-afterwards for that reason.
+Every link written here is verified afterwards: a copy where a link should
+be looks installed but never tracks another edit.
 
 The ordering below is load-bearing and was arrived at by fixing real
 failures. Dependencies come first: the pinned workflow checkout is fetched and
@@ -79,11 +77,7 @@ def clear(dest: Path) -> None:
     skill path was recursively deleted with no backup at all.
     """
     if platform_paths.is_link(dest):
-        # A junction is removed as a directory, a symlink as a file.
-        if not dest.is_symlink():
-            dest.rmdir()
-        else:
-            dest.unlink()
+        dest.unlink()
     elif dest.exists():
         back_up(dest)
 

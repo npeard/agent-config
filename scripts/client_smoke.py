@@ -153,22 +153,13 @@ def kill_tree(proc: subprocess.Popen) -> None:
     """Kill an unreaped session and everything it spawned: the native codex
     under its npm wrapper is a grandchild that would otherwise keep running
     and billing. Never by group id, since the session shares the caller's."""
-    if sys.platform == "win32":
-        # check=False: taskkill reports "not found" for a session that has
-        # already exited, which is the outcome wanted.
-        subprocess.run(
-            ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-            capture_output=True,
-            check=False,
-        )
-    else:
-        for pid in descendants(proc.pid):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                # Exited since the snapshot, or its pid now belongs to
-                # someone else's process; neither may crash the check.
-                pass
+    for pid in descendants(proc.pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            # Exited since the snapshot, or its pid now belongs to
+            # someone else's process; neither may crash the check.
+            pass
     proc.wait()
 
 
@@ -413,7 +404,6 @@ def main(argv: list[str] | None = None) -> int:
         env = {
             **os.environ,
             "HOME": str(home),
-            "USERPROFILE": str(home),
             "CODEX_HOME": str(codex_home),
         }
     workdir = Path(tempfile.mkdtemp(prefix="client-smoke-"))

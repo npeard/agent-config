@@ -524,7 +524,7 @@ def check_evidence(root: Path = REPO_ROOT) -> list[Finding]:
 
 
 # Internal CLIs also have a main guard, even without a shebang or executable
-# mode (which Windows checkouts cannot use to distinguish them).
+# mode (which a core.filemode=false checkout cannot use to distinguish them).
 MAIN_GUARD = re.compile(r"""^if __name__ == (["'])__main__\1:""", re.MULTILINE)
 
 

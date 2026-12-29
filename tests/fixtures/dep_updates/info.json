@@ -1,5 +1,5 @@
 {
- "platform": "win-64",
+ "platform": "linux-aarch64",
  "environments_info": [
   {
    "name": "default",
@@ -8,8 +8,8 @@
    ],
    "platforms": [
     {
-     "name": "win-64-cuda-13-0",
-     "subdir": "win-64",
+     "name": "linux-aarch64-cuda-13-0",
+     "subdir": "linux-aarch64",
      "virtual_packages": [
       "cuda=13.0"
      ]
@@ -45,8 +45,8 @@
      "virtual_packages": []
     },
     {
-     "name": "win-64-cuda-13-0",
-     "subdir": "win-64",
+     "name": "linux-aarch64-cuda-13-0",
+     "subdir": "linux-aarch64",
      "virtual_packages": [
       "cuda=13.0"
      ]
@@ -71,8 +71,8 @@
    ],
    "platforms": [
     {
-     "name": "win-64-cuda-13-0",
-     "subdir": "win-64",
+     "name": "linux-aarch64-cuda-13-0",
+     "subdir": "linux-aarch64",
      "virtual_packages": [
       "cuda=13.0"
      ]

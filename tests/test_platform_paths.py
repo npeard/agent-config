@@ -1,9 +1,7 @@
 """The platform seam.
 
-Junctions, not symlinks, are how Windows links a directory without
-Developer Mode or elevation. Git Bash's `ln -s` does not fail on such a
-machine -- it silently deep-copies -- so linking is verified, never
-trusted, and verify_link() is the guard that catches the copy.
+Linking is verified, never trusted: verify_link() is the guard that
+catches a copy where a link should be.
 """
 
 from __future__ import annotations
@@ -13,7 +11,6 @@ import os
 import subprocess
 from pathlib import Path
 
-import pytest
 from conftest import run_git
 
 REPO = Path(__file__).resolve().parent.parent
@@ -25,50 +22,13 @@ spec.loader.exec_module(platform_paths)
 
 
 class TestInterpreter:
-    def test_names_this_platforms_layout(self):
+    def test_is_the_dev_envs_bin_python(self):
         got = platform_paths.interpreter(Path("/repo"))
-        if os.name == "nt":
-            assert got.name == "python.exe"
-            assert got.parent.name == "dev"
-        else:
-            assert got.name == "python"
-            assert got.parent.name == "bin"
-
-    def test_is_under_the_dev_env(self):
-        got = platform_paths.interpreter(Path("/repo"))
-        assert ".pixi" in got.parts and "envs" in got.parts and "dev" in got.parts
-
-    def test_the_per_platform_forms_do_not_depend_on_the_running_host(self):
-        """Both are needed at once when writing a config that names the two
-        platforms in one entry, so neither may consult os.name."""
-        windows = platform_paths.windows_interpreter(Path("/repo"))
-        posix = platform_paths.posix_interpreter(Path("/repo"))
-        assert windows.name == "python.exe"
-        assert windows.parent.name == "dev"
-        assert posix.name == "python"
-        assert posix.parent.name == "bin"
-        assert windows != posix
-
-    def test_the_live_form_is_one_of_the_two_per_platform_forms(self):
-        """Keeps interpreter() a selection between the layouts above rather
-        than a third, independently drifting spelling of the same path."""
-        repo = Path("/repo")
-        assert platform_paths.interpreter(repo) in (
-            platform_paths.windows_interpreter(repo),
-            platform_paths.posix_interpreter(repo),
-        )
+        assert got == Path("/repo/.pixi/envs/dev/bin/python")
 
 
 class TestVscodeUserDir:
-    def test_windows_layout(self, monkeypatch):
-        monkeypatch.setattr(platform_paths, "WINDOWS", True)
-        home = Path("/Users/me")
-        assert platform_paths.vscode_user_dir(home) == (
-            home / "AppData" / "Roaming" / "Code" / "User"
-        )
-
     def test_macos_layout(self, monkeypatch):
-        monkeypatch.setattr(platform_paths, "WINDOWS", False)
         monkeypatch.setattr(platform_paths.sys, "platform", "darwin")
         home = Path("/Users/me")
         assert platform_paths.vscode_user_dir(home) == (
@@ -76,7 +36,6 @@ class TestVscodeUserDir:
         )
 
     def test_linux_layout(self, monkeypatch):
-        monkeypatch.setattr(platform_paths, "WINDOWS", False)
         monkeypatch.setattr(platform_paths.sys, "platform", "linux")
         home = Path("/home/me")
         assert platform_paths.vscode_user_dir(home) == (
@@ -124,12 +83,7 @@ class TestLinkDir:
         src = tmp_path / "src"
         src.mkdir()
         dest = tmp_path / "dest"
-        try:
-            dest.symlink_to(Path("src"), target_is_directory=True)
-        except OSError:
-            # Windows without Developer Mode: os.symlink raises WinError 1314,
-            # and a junction cannot hold a relative target at all.
-            pytest.skip("this platform cannot create a relative symlink")
+        dest.symlink_to(Path("src"), target_is_directory=True)
         # Somewhere with no "src" of its own, so a cwd-anchored resolve
         # produces a path that does not exist rather than a different one.
         elsewhere = tmp_path / "elsewhere"
@@ -143,25 +97,6 @@ class TestLinkDir:
         assert not platform_paths.is_link(plain)
         assert platform_paths.link_target(plain) is None
 
-    @pytest.mark.skipif(os.name != "nt", reason="exercises the mklink guard")
-    def test_a_reported_success_that_is_not_a_link_still_raises(
-        self, tmp_path, monkeypatch
-    ):
-        # mklink returning 0 is not proof of a link: this is the scenario
-        # verify_link() exists to catch after the fact, and link_dir() must
-        # refuse to report success for it in the first place.
-        src = tmp_path / "src"
-        src.mkdir()
-        dest = tmp_path / "dest"
-
-        def fake_run(*args, **kwargs):
-            dest.mkdir()  # a plain directory, not a junction
-            return subprocess.CompletedProcess(args, returncode=0, stdout="", stderr="")
-
-        monkeypatch.setattr(platform_paths.subprocess, "run", fake_run)
-        with pytest.raises(OSError):
-            platform_paths.link_dir(src, dest)
-
 
 class TestVerifyLink:
     def test_a_real_link_into_the_repo_verifies(self, tmp_path):
@@ -172,8 +107,7 @@ class TestVerifyLink:
         assert platform_paths.verify_link(dest, repo)
 
     def test_a_copy_is_refused(self, tmp_path):
-        # Exactly what Git Bash's `ln -s` silently produces on a machine
-        # without Developer Mode. It must not read as a successful install.
+        # A copy must not read as a successful install.
         import shutil
 
         repo = tmp_path / "repo"

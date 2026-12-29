@@ -94,19 +94,7 @@ MESSAGES = {
     "permission": "Needs your permission",
 }
 
-# Bare names resolve against the platform's own sound set. macOS has one at
-# a known path; Windows does not, so each SOUNDS entry's macOS name is mapped
-# to a file that ships in C:\Windows\Media rather than left unresolvable --
-# which is why every ping was silent there. Keyed by SOUNDS' *values*, not
-# its roles: sound_argv() below only ever sees the resolved name ("Hero"),
-# never which role ("done") asked for it -- the same string an environment
-# override like CLAUDE_NOTIFY_SOUND_DONE could substitute.
-WINDOWS_SOUNDS = {
-    SOUNDS["done"]: r"C:\Windows\Media\tada.wav",
-    SOUNDS["permission"]: r"C:\Windows\Media\Windows Notify.wav",
-    SOUNDS["question"]: r"C:\Windows\Media\Windows Ding.wav",
-}
-
+# Bare names resolve against macOS's own sound set, at a known path.
 MAC_SOUND_DIR = Path("/System/Library/Sounds")
 # Absolute paths rather than a PATH lookup, because a hook inherits whatever
 # environment the host had and Homebrew's bin is often not on it.
@@ -156,16 +144,9 @@ def reason(data):
 def looks_like_a_path(name):
     """Whether a sound name is a path rather than a bare system-sound name.
 
-    A property of the STRING, not of the host: checking against os.sep (or
-    handing the string to the host's native Path) makes the classification
-    depend on which platform is running the check rather than which platform
-    wrote the string. That misclassifies a Windows-style CLAUDE_NOTIFY_SOUND_*
-    override read on a POSIX host (os.sep is "/", so "C:\\...\\tada.wav" looks
-    bare) and, in the mirror direction, a POSIX-style override read on
-    Windows. Testing for either separator plus a drive-letter prefix covers
-    both shapes on every host.
+    A path contains a separator; a bare name does not.
     """
-    return "/" in name or "\\" in name or (len(name) >= 2 and name[1] == ":")
+    return "/" in name
 
 
 def sound_argv(name):
@@ -182,41 +163,12 @@ def sound_argv(name):
                 return None
             path = str(candidate)
         return ["afplay", "-v", str(VOLUME), path]
-    if path is None and os.name == "nt":
-        # Windows has no named system sound set either, but the handful of
-        # macOS names SOUNDS actually uses are known ahead of time, so they
-        # resolve through this table instead of a filesystem lookup like
-        # macOS's.
-        candidate = WINDOWS_SOUNDS.get(name)
-        # Checked for the same reason the darwin branch checks: C:\Windows\
-        # Media is not identical across SKUs and locales -- Server, N and
-        # LTSC ship subsets -- and SoundPlayer.PlaySync() on a missing file
-        # throws into stderr this hook discards, which is indistinguishable
-        # from the sound being off. os.path.exists rather than Path(...).is_file:
-        # Path() picks WindowsPath/PosixPath from the live os.name, so a test
-        # (or a host with a foreign-shaped candidate) that disagrees with the
-        # real interpreter build gets a silently mis-rendered path instead of
-        # an honest answer -- os.path defers to the same posixpath/ntpath
-        # module either way and stats the string as given.
-        path = (
-            candidate if candidate is not None and os.path.exists(candidate) else None
-        )
     if path is None:
-        # Nothing left to resolve against: a name absent from both tables
+        # Nothing left to resolve against: a bare name off macOS
         # plays nothing rather than handing the player a path that does not
         # exist, which fails invisibly -- the same reasoning as the darwin
         # branch above.
         return None
-    if os.name == "nt":
-        # PowerShell single-quoted strings escape ' by doubling it; nothing
-        # else is special inside them, so this is the whole escaping rule.
-        quoted = path.replace("'", "''")
-        return [
-            "powershell",
-            "-NoProfile",
-            "-Command",
-            f"(New-Object Media.SoundPlayer '{quoted}').PlaySync()",
-        ]
     for player in ("paplay", "aplay"):
         found = shutil.which(player)
         if found:
@@ -239,21 +191,6 @@ def banner_argv(title, message):
         )
         script = f'display notification "{body}" with title "{heading}"'
         return ["osascript", "-e", script]
-    if os.name == "nt":
-        # A balloon through the shell's own notify area: it needs no
-        # third-party module, unlike the toast APIs.
-        # Single-quoted PowerShell strings: only ' is special, doubled.
-        ps_title, ps_message = (
-            "'" + t.replace("'", "''") + "'" for t in (title, message)
-        )
-        script = (
-            "[reflection.assembly]::LoadWithPartialName('System.Windows.Forms')|Out-Null;"
-            "$n=New-Object System.Windows.Forms.NotifyIcon;"
-            "$n.Icon=[System.Drawing.SystemIcons]::Information;$n.Visible=$true;"
-            f"$n.ShowBalloonTip(5000,{ps_title},{ps_message},'Info');"
-            "Start-Sleep -Seconds 5;$n.Dispose()"
-        )
-        return ["powershell", "-NoProfile", "-Command", script]
     notify_send = shutil.which("notify-send")
     if notify_send:
         return [notify_send, "--app-name=Claude Code", title, message]
@@ -278,8 +215,7 @@ def spawn(argv):
     A Stop hook runs while the user is looking at the prompt, so waiting out
     a one-second sound would add a one-second pause to every turn.
     start_new_session detaches the child from this process group so the sound
-    survives the hook exiting; it is accepted and ignored on Windows, so no
-    platform branch is needed here.
+    survives the hook exiting.
 
     Returns whether anything started.
     """

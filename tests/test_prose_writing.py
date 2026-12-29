@@ -352,7 +352,7 @@ class TestPathCasePreservation:
 
     Asserted against the function rather than through the subprocess contract
     because macOS is case-insensitive: a behavioural test passes here whether
-    or not the bug is present, and would only fail on the Linux and Windows
+    or not the bug is present, and would only fail on the Linux
     platforms pixi.toml declares. That is exactly the shape of bug worth
     pinning where it can actually be seen.
     """

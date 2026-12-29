@@ -135,16 +135,10 @@ def read_disabled_from(db: Path) -> set[str] | None:
 
 def _normalize_path(path: Path) -> str:
     """A form of `path` that compares equal across the spellings the same
-    location can have -- a Windows-lowercased drive letter, a differing
-    case elsewhere, a relative segment, or a trailing separator.
-
-    normcase lowercases and normalizes separators on Windows, where the
-    filesystem is case-insensitive, and is a no-op on POSIX, where it is
-    not -- exactly the "case-folded" comparison Review Focus 5 asks for,
-    without hand-rolling a per-OS rule this repo already keeps in one
-    place (platform_paths.WINDOWS).
+    location can have -- a relative segment, a symlink or a trailing
+    separator.
     """
-    return os.path.normcase(str(Path(path).resolve()))
+    return str(Path(path).resolve())
 
 
 _IDE_PROBLEM = "Claude Code IDE integration not connected to this workspace"
@@ -305,12 +299,6 @@ def render(report: ExtReport) -> tuple[str, list[str]]:
 
 def _run_code(argv: list[str]) -> subprocess.CompletedProcess | None:
     """Run `code` for real, or None when it cannot be found.
-
-    Resolved with shutil.which first rather than handed to subprocess.run
-    as a bare name: VS Code installs `code` on Windows as `code.cmd`, and
-    CreateProcess -- unlike a shell -- does not consult PATHEXT to find it,
-    so the bare name raises FileNotFoundError there even though `code` is
-    genuinely on PATH and a shell invocation of it works.
 
     Off PATH, `code` is looked for in the macOS app bundle before giving
     up. A missing `code` means this machine has no VS Code -- the whole check

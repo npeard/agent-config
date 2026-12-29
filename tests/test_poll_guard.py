@@ -63,7 +63,6 @@ def test_a_subagent_poll_is_denied_with_the_reason():
     ("command", "tool"),
     [
         ("(true);(true)&&(sleep 2m)", "Bash"),
-        ("do { Start-Sleep -Milliseconds 5 } until (Test-Path out.h5)", "PowerShell"),
     ],
 )
 def test_compound_poll_is_denied_through_the_hook(command, tool):
@@ -88,14 +87,10 @@ def test_unusable_stdin_is_silent_with_a_clean_exit(body):
         "for i in $(seq 100); do test -f out && break; sleep 5; done",
         "for i in {1..20}; do sleep 3; done",
         "for i in $(seq 0 2 10); do sleep 10; done",
-        "do { Start-Sleep 5 } until (Test-Path out.h5)",
         "until test -f out.h5\ndo\n  sleep 30\ndone",
         "sleep 120",
         "sleep 2m",
         "cd run && sleep 60",
-        "while (-not (Test-Path out.h5)) { Start-Sleep -Seconds 30 }",
-        "Start-Sleep -Seconds 120",
-        "Start-Sleep 120",
     ],
 )
 def test_sleep_polling_is_a_poll(command):
@@ -115,8 +110,6 @@ def test_sleep_polling_is_a_poll(command):
         "git log --grep='until sleep'",
         "python run.py",
         "sleep",
-        "Start-Sleep -Seconds 2",
-        "Start-Sleep -Milliseconds 500",
         # Unknowable duration, so treated as 0 s: a false deny would block work.
         "sleep $N",
         "sleep infinity",
@@ -125,19 +118,10 @@ def test_sleep_polling_is_a_poll(command):
         "for i in 1 2 3; do sleep 1; done",
         "for i in {1..5}; do sleep 2; done",
         "for f in *.log; do gzip $f; sleep 1; done",
-        "foreach ($i in 1..10) { Start-Sleep 1 }",
     ],
 )
 def test_commands_that_only_mention_or_briefly_use_sleep_are_not_polls(command):
     assert not poll_guard.polls(command)
-
-
-def test_native_windows_path_survives_tokenizing(hook_lib):
-    # Without the path fix shlex reads `\U`, `\t` as escapes and drops the
-    # backslashes; a loop rule would deny anyway, so assert on the tokens.
-    assert hook_lib.shell_commands(r"cat C:\Users\x\tmp\new") == [
-        ["cat", r"C:\Users\x\tmp\new"]
-    ]
 
 
 @pytest.mark.parametrize("body", ["[1]", "null"])
@@ -155,8 +139,3 @@ def test_non_object_stdin_is_silent(body, monkeypatch, capsys):
 )
 def test_malformed_or_foreign_input_is_silent(payload, monkeypatch, capsys):
     assert main_output(payload, monkeypatch, capsys) == ""
-
-
-def test_the_powershell_tool_is_checked_too(monkeypatch, capsys):
-    out = main_output(call("Start-Sleep 120", tool="PowerShell"), monkeypatch, capsys)
-    assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"

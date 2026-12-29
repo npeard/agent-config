@@ -1,9 +1,7 @@
 """Every file read or write names its encoding.
 
-Windows defaults to the ANSI codepage (cp1252 on the machine this was
-written for), so a bare read_text() crashes on any non-ASCII byte -- which
-is how `pixi run audit` came to be unusable there while macOS stayed green.
-The same default applies to the builtin open() in text mode, where the
+A bare read_text() decodes with the locale's encoding, so under a non-UTF-8
+locale it crashes on any non-ASCII byte. The same default applies to the builtin open() in text mode, where the
 failure is quieter: a mis-decoded marker line simply compares unequal, so
 a former audit hook re-appended the same obligation on every commit instead of
 raising.

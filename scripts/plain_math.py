@@ -10,7 +10,7 @@ Usage:
     python scripts/plain_math.py [--gate] PATH...
 
 PATH is a file, a directory searched recursively, or a glob (expanded here,
-since Windows shells do not). Prints
+since a quoted glob reaches it unexpanded). Prints
 ``path:line:col: kind: "token" -> suggestion`` per finding. Report mode exits
 0; ``--gate`` exits 1 on any finding. A file that cannot be read or parsed
 fails in both modes, since nothing was checked.
@@ -848,7 +848,7 @@ def files(paths: list[str]) -> Iterator[Path]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Escape what cp1252 stdout cannot encode; see check_ascii.main.
+    # Escape what stdout cannot encode; see check_ascii.main.
     sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--gate", action="store_true", help="exit 1 on any finding")

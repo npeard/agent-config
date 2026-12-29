@@ -12,7 +12,6 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -228,39 +227,15 @@ class TestReason:
 
 
 class TestPathClassification:
-    """looks_like_a_path() must read the STRING, not the host.
-
-    The prior implementation tested `os.sep in name`, which reads os.sep --
-    host state -- rather than the string's own shape. That classified a
-    Windows-style override string as a bare name on any POSIX host (os.sep
-    is "/", absent from "C:\\Windows\\Media\\tada.wav") and, symmetrically,
-    a POSIX-style override as bare on Windows. Every case below asserts the
-    same answer regardless of monkeypatched os.sep/os.name, which the old
-    version could not satisfy.
-    """
-
     @pytest.mark.parametrize(
-        "name",
-        [
-            r"C:\Windows\Media\tada.wav",
-            "/System/Library/Sounds/Hero.aiff",
-            "relative/unix.wav",
-            r"relative\windows.wav",
-            "C:bare-drive-relative.wav",
-        ],
+        "name", ["/System/Library/Sounds/Hero.aiff", "relative/unix.wav"]
     )
-    def test_any_path_shaped_string_is_a_path_on_every_host(
-        self, notify, monkeypatch, name
-    ):
-        for fake_sep in ("/", "\\"):
-            monkeypatch.setattr(os, "sep", fake_sep)
-            assert notify.looks_like_a_path(name) is True
+    def test_a_path_shaped_string_is_a_path(self, notify, name):
+        assert notify.looks_like_a_path(name) is True
 
     @pytest.mark.parametrize("name", ["Hero", "Tink", "Glass", ""])
-    def test_a_bare_name_is_never_a_path_on_any_host(self, notify, monkeypatch, name):
-        for fake_sep in ("/", "\\"):
-            monkeypatch.setattr(os, "sep", fake_sep)
-            assert notify.looks_like_a_path(name) is False
+    def test_a_bare_name_is_never_a_path(self, notify, name):
+        assert notify.looks_like_a_path(name) is False
 
 
 class TestSoundResolution:
@@ -271,11 +246,6 @@ class TestSoundResolution:
         mac_sounds_present(notify, monkeypatch, tmp_path)
         argv = notify.sound_argv("Hero")
         assert argv[0] == "afplay"
-        # str(Path(...)) rather than a hardcoded "/System/..." string: on a
-        # PosixPath (the real target, macOS) the separator is "/" either way,
-        # but a dev box running this test under WindowsPath renders "\", and
-        # the resolution logic under test is platform-agnostic, not the
-        # separator convention pathlib happens to print.
         assert argv[-1] == str(notify.MAC_SOUND_DIR / "Hero.aiff")
 
     def test_a_path_is_used_as_given(self, notify, monkeypatch):
@@ -292,48 +262,9 @@ class TestSoundResolution:
         assert notify.sound_argv("") is None
 
     def test_a_bare_name_off_macos_plays_nothing(self, notify, monkeypatch):
-        """No other platform has a named system sound set to resolve against.
-
-        os.name is mocked alongside sys.platform: Windows resolves a bare
-        name through WINDOWS_SOUNDS regardless of what sys.platform claims,
-        since that table exists for a real Windows interpreter, not a
-        platform label -- so simulating "neither macOS nor Windows" has to
-        clear both.
-        """
+        """No other platform has a named system sound set to resolve against."""
         monkeypatch.setattr(sys, "platform", "linux")
-        monkeypatch.setattr(os, "name", "posix")
         assert notify.sound_argv("Hero") is None
-
-    def test_a_windows_sound_that_is_not_on_this_machine_plays_nothing(
-        self, notify, monkeypatch
-    ):
-        """The same guard the darwin branch has, for the same reason.
-
-        C:\\Windows\\Media is not identical across SKUs and locales -- Server,
-        N and LTSC ship subsets, and "Windows Notify Messaging.wav" is one of
-        the files that can be absent. SoundPlayer.PlaySync() on a missing file
-        throws into stderr this hook discards, which is indistinguishable from
-        the sound being off.
-        """
-        monkeypatch.setattr(sys, "platform", "win32")
-        monkeypatch.setattr(os, "name", "nt")
-        monkeypatch.setitem(
-            notify.WINDOWS_SOUNDS, "Funk", r"C:\Windows\Media\NoSuchSound.wav"
-        )
-        assert notify.sound_argv("Funk") is None
-
-    def test_a_windows_sound_that_is_present_still_plays(
-        self, notify, monkeypatch, tmp_path
-    ):
-        """The other half: the check must not mute a name that does resolve."""
-        monkeypatch.setattr(sys, "platform", "win32")
-        monkeypatch.setattr(os, "name", "nt")
-        real = tmp_path / "tada.wav"
-        real.write_bytes(b"")
-        monkeypatch.setitem(notify.WINDOWS_SOUNDS, "Hero", str(real))
-        argv = notify.sound_argv("Hero")
-        assert argv is not None
-        assert str(real) in argv[-1]
 
     def test_the_volume_is_passed_to_the_player(self, notify, monkeypatch, tmp_path):
         monkeypatch.setattr(sys, "platform", "darwin")

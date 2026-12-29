@@ -89,18 +89,13 @@ def spawn_refresh(argv):
     DEVNULL so the host, which reads this hook's stdout to EOF, is not held
     open until the refresh finishes.
     """
-    if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-        extra = {"creationflags": flags}
-    else:
-        extra = {"start_new_session": True}
     subprocess.Popen(
         argv,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         close_fds=True,
-        **extra,
+        start_new_session=True,
     )
 
 

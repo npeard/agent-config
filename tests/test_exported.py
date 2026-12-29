@@ -106,8 +106,8 @@ def test_installed_commands_run(tmp_path):
     subprocess.run(
         [sys.executable, "-m", "venv", "--system-site-packages", str(venv)], check=True
     )
-    bin_dir = venv / ("Scripts" if os.name == "nt" else "bin")
-    python = bin_dir / ("python.exe" if os.name == "nt" else "python")
+    bin_dir = venv / "bin"
+    python = bin_dir / "python"
     subprocess.run(
         [
             *(str(python), "-m", "pip", "install", "-q"),

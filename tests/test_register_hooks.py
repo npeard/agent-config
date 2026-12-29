@@ -9,7 +9,6 @@ so preflight reports it instead.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -142,7 +141,7 @@ class TestMerge:
         assert len(settings["hooks"]["PostToolUse"]) == 1
         hook = settings["hooks"]["PostToolUse"][0]["hooks"][0]
         assert hook["args"][0].endswith(str(Path("hooks") / "promotion-check.py"))
-        expected = "python.exe" if os.name == "nt" else "/.pixi/envs/dev/bin/python"
+        expected = "/.pixi/envs/dev/bin/python"
         assert expected in hook["command"]
 
     def test_migrates_the_new_form_idempotently(self):
@@ -450,7 +449,7 @@ class TestMainContract:
 
 class TestSpacedRepoPath:
     """A repo path containing a space -- "/Users/me/My Projects/..." -- is
-    ordinary on macOS and Windows alike. Legacy joined commands were parsed
+    ordinary on macOS. Legacy joined commands were parsed
     with str.split(), which shredded such a path into fragments that named no
     file, so repo_hook_in returned None and prune could never unregister a
     stale hook on those machines. The command+args write path was already
@@ -544,6 +543,6 @@ class TestInterpreterPrerequisite:
 
     def test_command_names_the_project_interpreter(self):
         command, args = register_hooks.command_for("task-list.py")
-        expected = "python.exe" if os.name == "nt" else "/.pixi/envs/dev/bin/python"
+        expected = "/.pixi/envs/dev/bin/python"
         assert expected in command
         assert args[0].endswith(str(Path("hooks") / "task-list.py"))

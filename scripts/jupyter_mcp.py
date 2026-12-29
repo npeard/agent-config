@@ -42,25 +42,16 @@ def lab_command(port: int, token: str, root: Path) -> list[str]:
 
 
 def start_detached(argv: list[str]) -> None:
-    """Launch `argv` so it outlives this process and opens no console window.
+    """Launch `argv` so it outlives this process.
 
     A server that is a child of the agent session dies at every restart.
     """
-    if sys.platform == "win32":
-        flags = (
-            subprocess.DETACHED_PROCESS
-            | subprocess.CREATE_NEW_PROCESS_GROUP
-            | subprocess.CREATE_NO_WINDOW
-        )
-        extra = {"creationflags": flags}
-    else:
-        extra = {"start_new_session": True}
     subprocess.Popen(
         argv,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        **extra,
+        start_new_session=True,
     )
 
 
@@ -92,7 +83,7 @@ def mcp_add_command(port: int, token: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Escape what cp1252 stdout cannot encode; see check_ascii.main.
+    # Escape what stdout cannot encode; see check_ascii.main.
     sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, required=True)

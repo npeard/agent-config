@@ -150,9 +150,8 @@ class TestUnreadableFiles:
         self, tmp_path: Path, monkeypatch, capsys
     ):
         """Monkeypatched rather than chmod(0o000): that does not stop root
-        reading a file, and on Windows os.chmod only toggles the read-only
-        bit. pixi.toml declares win-64, and pytest-as-root is normal in a
-        container, so a chmod-based test fails where the code is correct.
+        reading a file, and pytest-as-root is normal in a container, so a
+        chmod-based test fails where the code is correct.
         """
         path = write(tmp_path, "a.md", "plain\n")
 
@@ -242,7 +241,7 @@ class TestPathsWithSpaces:
         self, git_repo: Path, monkeypatch
     ):
         """git emits paths as UTF-8; decoding them with the locale codepage
-        (cp1252 on Windows) raised on the 0x81 byte of this name."""
+        (e.g. cp1252) raised on the 0x81 byte of this name."""
         name = "\u03c1_notes.md"
         write(git_repo, name, "plain\n")
         subprocess.run(["git", "add", name], cwd=git_repo, check=True)

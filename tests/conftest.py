@@ -23,12 +23,12 @@ sys.path.insert(0, str(REPO_ROOT / "hooks"))
 
 
 def dep_report(dep_updates, **changes):
-    """A clean win-64 DepReport with ``changes`` applied.
+    """A clean linux-64 DepReport with ``changes`` applied.
 
     Takes the module because the hook and preflight each reach dep_updates
     through their own loaded reference.
     """
-    report = dep_updates._blank(True, "win-64")
+    report = dep_updates._blank(True, "linux-64")
     for key, value in changes.items():
         setattr(report, key, value)
     return report

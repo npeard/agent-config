@@ -98,8 +98,7 @@ REQUEST_SECONDS = 5.0
 # ~25 s, most of it `pixi list` (see _locked).
 CLI_BUDGET_SECONDS = 120.0
 # A lock older than this is stale whatever its pid says: the pid may have
-# been reused, and on Windows a dead process whose handle is still open
-# reads as alive. Five budgets, so a live refresh is never taken over.
+# been reused. Five budgets, so a live refresh is never taken over.
 LOCK_STALE_SECONDS = 600.0
 UPGRADE = ["pixi", "upgrade", "--dry-run", "--no-install", "--json"]
 # What pixi output of an unforeseen shape raises when parsed. preflight
@@ -110,8 +109,6 @@ STDERR_LINES = 8
 
 # PyPI wheel platform tags that install on each pixi platform.
 PLATFORM_TAGS = {
-    "win-64": r"win_amd64",
-    "win-arm64": r"win_arm64",
     "linux-64": r"(many|musl)linux\w*_x86_64",
     "linux-aarch64": r"(many|musl)linux\w*_aarch64",
     "osx-64": r"macosx_\w+_(x86_64|universal2|intel)",
@@ -286,8 +283,8 @@ def _reason(exc: BaseException) -> str:
 def _solve_excerpt(stderr: str) -> str:
     """The solver's message, flattened to ASCII, from ``Error`` to ``help:``.
 
-    pixi draws its error as a tree of box characters, which a cp1252
-    Windows console cannot print; the words survive the ASCII filter. WARN
+    pixi draws its error as a tree of box characters, which a non-UTF-8
+    console cannot print; the words survive the ASCII filter. WARN
     lines before the error (a stray PIXI_PROJECT_MANIFEST, say) are noise.
     """
     lines = [
@@ -319,7 +316,7 @@ def _side_version(side: dict) -> str:
 def _same_source(upgrade: dict, platform: str) -> list[Finding]:
     """Explicit proposals for this platform, deduplicated across envs.
 
-    Platform keys carry a virtual-package suffix (``win-64-cuda-13-0``), so
+    Platform keys carry a virtual-package suffix (``linux-64-cuda-13-0``), so
     match on the prefix.
     """
     found: dict[str, Finding] = {}
@@ -385,7 +382,7 @@ def _locked(pool, run: Run, info: dict, platform: str, deadline: float):
 
     Only envs solved for this platform are listed, matched on ``subdir``
     because the platform ``name`` carries any virtual-package suffix
-    (``win-64-cuda-13-0``). They are listed in parallel because ``pixi
+    (``linux-64-cuda-13-0``). They are listed in parallel because ``pixi
     list`` is slow on a project with an editable path dependency (~21 s per
     env on one project, against 0.2 s without one). One env failing does not
     discard the others.
@@ -462,7 +459,7 @@ def _conda_identity(pypi_name: str, reverse: dict[str, list[str]]) -> str:
 
     Lowercased and not PEP 503-normalized, because conda-forge keeps PyPI's
     separators: ``pixi search`` finds ``ruamel.yaml`` and ``zope.interface``
-    on win-64 and exits 1 for ``ruamel-yaml`` and ``zope-interface``
+    and exits 1 for ``ruamel-yaml`` and ``zope-interface``
     (checked 2026-09-23), so normalizing reported both as absent.
     """
     name = pypi_name.lower()
@@ -910,8 +907,8 @@ def ack(root: Path, report: DepReport) -> None:
 def render(report: DepReport, root: Path) -> tuple[str, list[str]]:
     """A summary line and the detail lines under it, for the project at root.
 
-    The ack hint names the running interpreter, because bare `python` is
-    the Microsoft Store stub on Windows, and the project, because the CLI
+    The ack hint names the running interpreter, because bare `python` may
+    not be this project's, and the project, because the CLI
     defaults to cwd, which the reader of a hook's context need not share.
     """
     if not report.applicable:
@@ -978,9 +975,7 @@ def live_run(root: Path) -> Run:
     """The real ``run``: pixi in ``root``, killed at its timeout.
 
     Popen rather than subprocess.run so that each child is registered in
-    ``_children`` while it runs. ``CREATE_NO_WINDOW`` because the detached
-    refresh has no console, and Windows gives a console child of such a
-    process a visible window of its own.
+    ``_children`` while it runs.
     """
 
     def run(argv: list[str], timeout: float) -> subprocess.CompletedProcess:
@@ -993,7 +988,6 @@ def live_run(root: Path) -> Run:
             encoding="utf-8",
             errors="replace",
             cwd=root,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ) as proc:
             _children.add(proc)
             try:
@@ -1053,8 +1047,8 @@ def acquire_lock(
             holder = lock_holder(path, now=now, pid_alive=pid_alive)
             if holder is not None:
                 return holder
-            # Windows refuses to unlink a file a peer still has open
-            # mid-write; the next attempt then reads the peer's pid.
+            # An unlink that fails (a peer's permissions, a race) leaves the
+            # next attempt to read whatever pid is there.
             try:
                 path.unlink()
             except OSError:

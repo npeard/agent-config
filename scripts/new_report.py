@@ -109,8 +109,7 @@ SNAKEFILE = Template("""\
 # FIGURES is the registry (figure name -> figures/plot_*.py stem) that
 # report-check compares with the #fig calls in the document and the scripts on
 # disk. A figure joins with its script, its entry here, and a rule whose
-# inputs are the script and every data file it reads. Commands use no shell
-# builtins, so they run under cmd.exe, PowerShell and bash.
+# inputs are the script and every data file it reads.
 
 FIGURES = {"example": "plot_example"}
 # The document is DOCUMENT.typ, so several reports can share a directory.
@@ -291,7 +290,7 @@ def ignore(repo: Path, report: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Escape what cp1252 stdout cannot encode; see check_ascii.main.
+    # Escape what stdout cannot encode; see check_ascii.main.
     sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -312,11 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     if repo is None:
         print(f"{report}: not inside a git repository", file=sys.stderr)
         return 1
-    try:
-        root = Path(os.path.commonpath([report, shared]))
-    except ValueError:  # different Windows drives: no Typst root holds both
-        print(f"{report} and {shared} must share a root (same drive)", file=sys.stderr)
-        return 1
+    root = Path(os.path.commonpath([report, shared]))
     smk = shared / "report.smk"
     match = ROOT_LINE.search(smk.read_text(encoding="utf-8")) if smk.exists() else None
     if match and not report.is_relative_to(fixed := (shared / match[1]).resolve()):

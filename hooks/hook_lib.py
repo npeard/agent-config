@@ -16,12 +16,6 @@ import re
 import shlex
 from pathlib import Path
 
-# A native Windows path: drive letter, colon, backslash, then everything up to
-# the next whitespace or shell metacharacter. Only backslashes inside a match
-# are doubled below.
-NATIVE_WINDOWS_PATH = re.compile(r"(?<![A-Za-z0-9_.\-])[A-Za-z]:\\[^\s\"'|&;<>()]*")
-
-
 # shlex returns quoted and unquoted words as the same string and glues runs
 # such as `)>|`. Keep literal punctuation distinct until the runs are split.
 OPERATORS = re.compile(r"&>>?|>>|>\||>&|<&|<<<?|&&|\|\||\|&|[();&|<>]")
@@ -51,12 +45,6 @@ class Operator(str):
 def tokenize(line: str) -> "list[str] | None":
     """Tokens for one shell line, or None if it cannot be read at all.
 
-    shlex(posix=True) treats "\\" as an escape and eats the separators of a
-    path like "C:\\Users\\x\\CLAUDE.md", so backslashes are doubled inside
-    native Windows paths only, keyed on the text's shape rather than os.name:
-    Git Bash on Windows legitimately carries POSIX escapes (`a\\ b`,
-    `-exec rm {} \\;`) that doubling would break.
-
     An unbalanced quote returns None rather than a guess, so a hook never
     invents a destination that was never written. NUL input returns None
     because NUL is the marker below, and a command cannot contain it anyway.
@@ -66,8 +54,7 @@ def tokenize(line: str) -> "list[str] | None":
     """
     if "\0" in line:
         return None
-    doubled = NATIVE_WINDOWS_PATH.sub(lambda m: m.group(0).replace("\\", "\\\\"), line)
-    protected = LITERAL.sub(lambda m: m.group(0).translate(PROTECTED), doubled)
+    protected = LITERAL.sub(lambda m: m.group(0).translate(PROTECTED), line)
     lexer = shlex.shlex(protected, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     out = []
@@ -258,14 +245,11 @@ def stamp_dir(name: str) -> Path:
 
     On POSIX the temp directory is shared, so an unnamespaced directory created
     by another user is not writable by this one -- and a guard that cannot
-    write its marker re-fires on every call. Windows %TEMP% is already
-    per-user and has no getuid, so the suffix is omitted there.
+    write its marker re-fires on every call.
     """
     import tempfile
 
-    getuid = getattr(os, "getuid", None)
-    suffix = f"-{getuid()}" if getuid else ""
-    return Path(tempfile.gettempdir()) / f"{name}{suffix}"
+    return Path(tempfile.gettempdir()) / f"{name}-{os.getuid()}"
 
 
 def claim(name: str, key: str) -> bool:

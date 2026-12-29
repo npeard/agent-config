@@ -168,29 +168,6 @@ def test_plotting_imports_without_matplotlib():
     )
 
 
-@pytest.mark.skipif(
-    sys.platform != "win32",
-    reason="POSIX absolute paths always share /, so only Windows drives can differ",
-)
-def test_refuses_dirs_without_a_common_root(repo, capsys):
-    # A drive other than the repo's, which need not exist: nothing is written.
-    other = "Q:" if not str(repo).upper().startswith("Q:") else "R:"
-    code = new_report.main(
-        [
-            str(repo / "reports/demo"),
-            "--shared",
-            f"{other}/shared",
-            "--title",
-            TITLE,
-            "--author",
-            AUTHOR,
-        ]
-    )
-    assert code == 1
-    assert "share a root" in capsys.readouterr().err
-    assert tree(repo) == set()
-
-
 def test_refuses_a_report_outside_the_existing_shared_root(repo, capsys):
     """The first report fixed ROOT at reports/; one outside could not build."""
     scaffold(repo, "reports/demo")

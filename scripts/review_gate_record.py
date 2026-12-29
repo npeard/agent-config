@@ -50,9 +50,7 @@ GIT_BUDGET = 7
 # read on every Stop. It is keyed so whether or not git has its blob, which
 # keeps the key across `git add` and commit. On POSIX every write moves ctime
 # and no call sets it, so a rewrite that restores mtime (`cp -p`) still
-# changes the key. On Windows st_ctime has been the creation time, which an
-# in-place rewrite keeps, and SetFileTime can restore mtime: there such a
-# rewrite goes unseen, a gap accepted for files this large. A committed clean
+# changes the key. A committed clean
 # file stays keyed on stat too, so a rebase, stash or branch switch that
 # rewrites it with the same content changes the state once; keying it on its
 # blob once committed would instead change the state on every commit. Both
@@ -183,7 +181,7 @@ def directory_key(full, deadline):
 
 
 def trusts_exec_bit(root, deadline):
-    """core.filemode: when false (Windows' default) a commit takes a tracked
+    """core.filemode: when false (e.g. on some network or FAT filesystems) a commit takes a tracked
     file's mode from the index and gives a new file 100644."""
     value = run_git(
         root,

@@ -17,7 +17,6 @@ import sqlite3
 import subprocess
 from pathlib import Path
 
-import pytest
 import vscode_extensions
 
 REPO = Path(__file__).resolve().parent.parent
@@ -285,35 +284,6 @@ class TestIdeCheck:
         )
         assert report.ide is not None
 
-    @pytest.mark.skipif(
-        os.name != "nt",
-        reason="case folding is Windows-only by design: _normalize_path "
-        "relies on normcase, a no-op on POSIX",
-    )
-    def test_windows_lowercased_drive_and_case_still_matches(self, tmp_path):
-        """Review Focus 5: a project path containing spaces, matched against
-        the lock's workspaceFolders, which Windows lowercases (e.g.
-        'c:\\\\Users\\\\...'). Compared as normalized, case-folded resolved
-        paths, not verbatim strings."""
-        root = tmp_path / "My Project" / "has spaces"
-        root.mkdir(parents=True)
-        # Simulate what Windows actually writes: a lowercased drive letter
-        # and a differently-cased tail, as the plan's captured fact states.
-        mangled = str(root.resolve()).lower()
-        ide_dir = self.make_lock(tmp_path, 28330, pid=4242, workspace_folders=[mangled])
-        standard = make_standard()
-        report = vscode_extensions.check(
-            standard,
-            **check_defaults(
-                run=fake_run([]),
-                root=root,
-                env=IDE_ENV,
-                ide_dir=ide_dir,
-                pid_alive=lambda pid: True,
-            ),
-        )
-        assert report.ide is None
-
     def test_outside_claude_code_skips_the_check(self, tmp_path):
         # The hook also runs under Codex, which never sets
         # CLAUDE_CODE_SSE_PORT; only Claude Code sets CLAUDECODE.
@@ -542,23 +512,12 @@ class TestReadDisabledFrom:
 
 
 class TestRunCode:
-    """_run_code's own contract: resolve `code` through PATH like a shell
-    would, not like a bare CreateProcess call.
-
-    On Windows, VS Code installs `code` as `code.cmd`; subprocess.run does
-    not consult PATHEXT the way a shell does, so handing it the bare name
-    raised FileNotFoundError for a `code` that genuinely was on PATH -- the
-    exact bug this locks in against a regression.
-    """
+    """_run_code's own contract: resolve `code` through PATH."""
 
     def _make_fake_code(self, tmp_path):
-        if os.name == "nt":
-            script = tmp_path / "code.cmd"
-            script.write_text("@echo fake.extension.one\r\n", encoding="utf-8")
-        else:
-            script = tmp_path / "code"
-            script.write_text("#!/bin/sh\necho fake.extension.one\n", encoding="utf-8")
-            script.chmod(0o755)
+        script = tmp_path / "code"
+        script.write_text("#!/bin/sh\necho fake.extension.one\n", encoding="utf-8")
+        script.chmod(0o755)
         return script
 
     def test_resolves_a_path_shim_and_runs_it(self, tmp_path, monkeypatch):

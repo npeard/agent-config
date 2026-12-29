@@ -51,7 +51,7 @@ def run(cwd, *args: str, timeout: float) -> str:
     """Stripped stdout of a read-only git command run in `cwd`; raises on any
     failure."""
     out = run_bytes(cwd, *args, timeout=timeout, stdin=None, ok_codes=(0,))
-    # UTF-8, not the locale codepage: cp1252 cannot decode every branch name.
+    # UTF-8, not the locale encoding, which may not decode every branch name.
     return out.decode("utf-8", errors="replace").strip()
 
 
