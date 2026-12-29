@@ -918,9 +918,7 @@ class TestSkillsLinked:
     """
 
     def project(self, root: Path, *names: str) -> Path:
-        # Gated on install.py, not install.sh: the installer is
-        # platform-dispatched (install.ps1 on Windows), and install.py is the
-        # one file present under every dispatch.
+        # Gated on install.py, the installer itself; install.sh is its shim.
         (root / "install.py").write_text("", encoding="utf-8")
         for name in names:
             (root / "skills" / name).mkdir(parents=True)
@@ -1045,7 +1043,7 @@ class TestWorkflow:
         preflight.check_workflow(report, root, home)
         assert statuses(report, self.label) == [WARN]
         assert "missing" in details(report, self.label)
-        assert preflight._install_hint() in details(report, self.label)
+        assert preflight.INSTALL_HINT in details(report, self.label)
 
     def test_usable_pin_requires_both_registrations(self, git_repo: Path, monkeypatch):
         root = make_installable_project(git_repo)
@@ -1367,29 +1365,6 @@ class TestRunsAloneWithoutItsSiblings:
         report = module.Report()
         module.check_instructions(report, tmp_path, home)
         assert report.rows == []
-
-
-class TestInstallHintWithoutTheSibling:
-    """The fallback branch added when platform_paths became optional. It is
-    one boolean, but it is the boolean that decides whether a Windows user is
-    told to run install.sh -- the wrong command entirely, not a cosmetic
-    mismatch."""
-
-    def test_the_sibling_decides_when_it_is_present(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        class Stub:
-            WINDOWS = True
-
-        monkeypatch.setattr(preflight, "platform_paths", Stub)
-        assert preflight._install_hint() == "./install.ps1"
-
-    def test_os_name_decides_when_it_is_absent(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.setattr(preflight, "platform_paths", None)
-        monkeypatch.setattr(preflight.os, "name", "nt")
-        assert preflight._install_hint() == "./install.ps1"
-        monkeypatch.setattr(preflight.os, "name", "posix")
-        assert preflight._install_hint() == "./install.sh"
 
 
 URL = "https://github.com/npeard/agent-config"

@@ -27,7 +27,6 @@ import gitutil
 REQUIRED_CHECKS = (
     "test (ubuntu-latest)",
     "test (macos-latest)",
-    "test (windows-latest)",
     "quality",
 )
 TAG = re.compile(r"v\d+\.\d+\.\d+")

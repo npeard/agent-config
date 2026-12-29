@@ -933,7 +933,7 @@ def check_hooks(report: Report, root: Path) -> None:
     report.add(
         WARN,
         "hooks registered",
-        f"{len(drift)} out of date: {'; '.join(drift[:2])} ({_install_hint()})",
+        f"{len(drift)} out of date: {'; '.join(drift[:2])} ({INSTALL_HINT})",
     )
 
 
@@ -980,21 +980,7 @@ def check_codex_hooks(report: Report, root: Path) -> None:
     )
 
 
-def _install_hint() -> str:
-    """The installer command for this platform, for use in remediation hints.
-
-    Git Bash's `ln -s` silently deep-copies instead of failing on a Windows
-    machine without Developer Mode, so the two platforms need different
-    installers -- telling a Windows user to run install.sh names the wrong
-    command entirely, not just a cosmetic mismatch.
-
-    Falls back to os.name when the sibling was not copied along. That is the
-    one platform fact this file can answer for itself -- it is what
-    platform_paths.WINDOWS is defined as -- and a remediation hint is worth
-    more approximately right than absent.
-    """
-    windows = platform_paths.WINDOWS if platform_paths else os.name == "nt"
-    return "./install.ps1" if windows else "./install.sh"
+INSTALL_HINT = "./install.sh"
 
 
 def check_instructions(report: Report, root: Path, home: Path) -> None:
@@ -1018,7 +1004,7 @@ def check_instructions(report: Report, root: Path, home: Path) -> None:
             report.add(
                 WARN,
                 label,
-                f"{dest}: missing or stale ({_install_hint()})",
+                f"{dest}: missing or stale ({INSTALL_HINT})",
             )
     roles = installation_contract.codex_role_adapters(root, home)
     stale = [
@@ -1032,7 +1018,7 @@ def check_instructions(report: Report, root: Path, home: Path) -> None:
         report.add(
             WARN,
             "Codex roles",
-            f"{'; '.join(problems)} ({_install_hint()})",
+            f"{'; '.join(problems)} ({INSTALL_HINT})",
         )
     elif roles:
         report.add(OK, "Codex roles", f"{len(roles)} current")
@@ -1116,7 +1102,7 @@ def check_skills(
     report.add(
         WARN,
         label,
-        f"{installed}: {'; '.join(parts)} ({_install_hint()})",
+        f"{installed}: {'; '.join(parts)} ({INSTALL_HINT})",
     )
 
 
@@ -1130,7 +1116,7 @@ def check_workflow(report: Report, root: Path, home: Path) -> None:
         if not (root / "install.py").is_file():
             return
     label = "pinned Superpowers workflow"
-    repair = f"run {_install_hint()} from {root}"
+    repair = f"run {INSTALL_HINT} from {root}"
     pin = contract.workflow_pin(home)
     if problem := contract.workflow_pin_problem(pin):
         if platform_paths.is_link(pin) or (pin.exists() and not pin.is_dir()):
@@ -1175,12 +1161,12 @@ def check_repo_link(report: Report, root: Path, home: Path) -> None:
         report.add(OK, "repo linked", f"{dest} -> {expected}")
     elif target is None:
         problem = "not a link" if dest.exists() else "missing"
-        report.add(WARN, "repo linked", f"{dest}: {problem} ({_install_hint()})")
+        report.add(WARN, "repo linked", f"{dest}: {problem} ({INSTALL_HINT})")
     else:
         report.add(
             WARN,
             "repo linked",
-            f"{dest}: points at {target}, not {expected} ({_install_hint()})",
+            f"{dest}: points at {target}, not {expected} ({INSTALL_HINT})",
         )
 
 
