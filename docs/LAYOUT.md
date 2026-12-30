@@ -406,7 +406,9 @@ Codex usage carries no prices, so it never estimates a cost.
   of the default until a local review, a simplification starting from
   the reviewed state and a verification of its result (narrative and
   results reviews for `.typ`/`.tex`) are logged since the last hand-off
-  for the current tree (the docstring has the measured case).
+  for the current tree (the docstring has the measured case). A small
+  change, measured by the recorder, needs only the review and the
+  verification.
 - `hooks/notify.py` -- plays a sound and posts a desktop banner when the
   turn genuinely comes back to you: the work finished (`Stop`), a tool
   wants permission (`Notification`), or Claude is asking a question
