@@ -480,6 +480,55 @@ def test_and_and_redirect_are_not_background(command, repo, monkeypatch, capsys)
     assert pre(command, monkeypatch, capsys) is None
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        # An `&` in a heredoc body or a quoted word is data, not a shell operator.
+        "python3 - <<'E'\nup = (states >> n) & 1\nE",
+        "cat > edit.py <<'E'\nx = a & b\nE\npython edit.py",
+        "python -c 'print(6 & 3)'",
+        # A closing `wait` keeps every job inside the call.
+        "(pixi run lint > a) &\n(pixi run build > b) &\nwait; tail a b",
+        "python a.py & python b.py & wait",
+        "(python a.py & wait)",
+        "for f in a b; do python t.py $f & done; wait",
+    ],
+)
+def test_nothing_outliving_the_call_is_not_detached(command, repo, monkeypatch, capsys):
+    assert pre(command, monkeypatch, capsys) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 - <<'E' &\nprint(1)\nE",
+        "python a.py & wait; python b.py &",
+        "python a.py & wait $other",
+        "python a.py & echo wait",
+        "(python a.py &); wait",  # wait only sees its own shell's jobs
+        "(python a.py &); (wait)",
+        "nohup python a.py & wait",
+        "exec nohup python a.py",
+    ],
+)
+def test_a_job_that_can_outlive_the_call_is_detached(
+    command, repo, monkeypatch, capsys
+):
+    assert pre(command, monkeypatch, capsys)["permissionDecision"] == "ask"
+
+
+def test_exec_does_not_hide_a_background_job(repo, monkeypatch, capsys):
+    command = "export OMP_NUM_THREADS=6; exec pixi run python -u -m sims.job > log 2>&1"
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": command, "run_in_background": True},
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    compute_guard.main()
+    assert "ask" in capsys.readouterr().out
+
+
 def test_gate_message_says_where_a_relative_path_resolves(repo, monkeypatch, capsys):
     reason = pre(LAUNCH, monkeypatch, capsys)["permissionDecisionReason"]
     assert "resolves against <git-dir>" in reason
