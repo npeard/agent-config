@@ -18,8 +18,9 @@ PreToolUse: a benchmark/timing command while the 1-minute load average exceeds
 half the cores asks the user, showing the busiest processes, because timings
 taken on a loaded machine are meaningless and the user may want to defer.
 
-PreToolUse: a detached launch (`nohup`/`setsid`, `run_in_background`, or a
-lone `&`, before an interpreter or task runner, not pytest) asks unless the
+PreToolUse: a detached launch (`nohup`/`setsid`, `run_in_background`, or an
+`&` job not closed by a plain `wait`, with an interpreter or task runner in the
+command, not pytest) asks unless the
 repo's git dir holds `compute-gate` pointing at a complete review file for the
 current HEAD (see GATE). A `COMPUTE_PILOT=1` prefix exempts the pilot itself.
 
@@ -49,8 +50,11 @@ PostToolUse: a test run that took over SLOW_TEST_SECONDS gets a note, using the
 
 Commands are tokenized, so `grep -n pytest` or `cat bench.md` never matches:
 only the command word, and for interpreters and task runners their arguments,
-are inspected. Known false negatives (all fail open): a command hidden in
-`bash -c '...'` is one quoted word; caps set in a pixi activation env or via
+are inspected. Heredoc bodies are dropped first: matching a bare `&` in the
+raw text made NumPy's `(a >> 2) & 1` in an edit script half of all launch
+prompts. Known false negatives (all fail open): a command hidden in
+`bash -c '...'` is one quoted word, and one in a heredoc or a quote spanning
+lines is not read; caps set in a pixi activation env or via
 threadpoolctl in a conftest are invisible, so such a repo costs one denied
 round trip before the explicit caps are accepted.
 """
@@ -80,6 +84,7 @@ WRAPPERS = {
     "nohup": set(),
     "setsid": set(),
     "command": set(),
+    "exec": {"-a"},
     "time": {"-o", "--output", "-f", "--format"},
     "timeout": {"-s", "--signal", "-k", "--kill-after"},
     "nice": {"-n", "--adjustment"},
@@ -302,19 +307,49 @@ MAIN = "main"
 REVIEW_LINES = (r"sha: (\S+)", r"pilot_wall_s: [\d.]+", r"projected_wall_s: [\d.]+")
 
 
-# A lone `&`: not `&&`, nor the `&` of `|&`, `>&`, `&>`, `;&`.
-LONE_AMP = re.compile(r"(?<![&|;>])&(?![&>])")
+# A lone `&`: not `&&`, nor the `&` of `|&`, `>&`, `<&`, `&>`, `;&`.
+LONE_AMP = re.compile(r"(?<![&|;<>])&(?![&>])")
 SHELL_KEYWORDS = frozenset({"do", "then", "else", "elif", "!", "(", "{"})
+# Comments and quoted text, matched in one pass: a quote in a comment and a `#`
+# in a quote must each be read as what encloses them.
+INERT = re.compile(
+    rf"(?<![^\s;&|()])#[^\n]*|\$'(?:\\.|[^'\\])*'|{hook_lib.LITERAL.pattern}",
+    re.DOTALL,
+)
+# A plain `wait` straight after the last `&`, past the `done` of its loops.
+COLLECTED = re.compile(r"\s*(?:done\s*[;\n]\s*)*wait\s*(?:[;\n]|$)")
+# Jobs `wait` cannot see: disowned, or in a piped loop, which bash runs in a
+# subshell.
+UNSEEN = re.compile(r"\bdisown\b|\|\s*(?:while|until|for)\b")
+
+
+def leaves_a_job(command):
+    """Whether an `&` job may outlive the shell call.
+
+    Only the plain `a & b & wait` shape is exempt. A job inside any group, a
+    `wait` that is conditional or later, or a `disown` still counts: a needless
+    prompt is cheaper than modelling which shell owns which job.
+    """
+    text = INERT.sub(lambda m: "" if m[0].startswith("#") else "_", command)
+    amps = [m.end() for m in LONE_AMP.finditer(text)]
+    if not amps:
+        return False
+    grouped = any(
+        text.count(opener, 0, at) != text.count(closer, 0, at)
+        for at in amps
+        for opener, closer in ("()", "{}")
+    )
+    return bool(grouped or UNSEEN.search(text) or not COLLECTED.match(text, amps[-1]))
 
 
 def detached_launches(command, raw, background):
     """Whether the command launches a long job detached.
 
-    Over-inclusive on purpose: a background flag or lone `&` anywhere makes
-    every runner in the command count, so `(a; b) &` and `x; job &` cannot
-    slip through a parser that is never going to be exact.
+    Over-inclusive on purpose: a background flag or uncollected `&` anywhere
+    makes every runner in the command count, so `(a; b) &` and `x; job &`
+    cannot slip through a parser that is never going to be exact.
     """
-    detached_form = background or bool(LONE_AMP.search(command))
+    detached_form = background or leaves_a_job(command)
     for words in raw:
         while words and words[0] in SHELL_KEYWORDS:
             words = words[1:]
@@ -327,7 +362,8 @@ def detached_launches(command, raw, background):
         inner, _ = unwrap(words)
         if not (inner and RUNNERS.fullmatch(base(inner[0])) and not is_pytest(inner)):
             continue
-        if detached_form or base(words[0]) in DETACHERS:
+        wrappers = words[: len(words) - len(inner)]
+        if detached_form or DETACHERS.intersection(map(base, wrappers)):
             return True
     return False
 
@@ -444,8 +480,9 @@ def record_author(path, agent, cwd):
 
 
 def pre(command, cwd, background, agent):
-    raw = hook_lib.shell_commands(command)
-    if detached_launches(command, raw, background) and not gate_recorded(cwd, agent):
+    shell = hook_lib.without_heredocs(command)
+    raw = hook_lib.shell_commands(shell)
+    if detached_launches(shell, raw, background) and not gate_recorded(cwd, agent):
         if agent:
             hook_lib.deny(GATE + " Report back to the orchestrator.")
         else:
@@ -480,9 +517,8 @@ def post(command, duration_ms):
     seconds = duration_ms / 1000
     if seconds <= SLOW_TEST_SECONDS:
         return
-    if not any(
-        is_pytest(words) for words, _ in map(unwrap, hook_lib.shell_commands(command))
-    ):
+    raw = hook_lib.shell_commands(hook_lib.without_heredocs(command))
+    if not any(is_pytest(words) for words, _ in map(unwrap, raw)):
         return
     print(
         json.dumps(

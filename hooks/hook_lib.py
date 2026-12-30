@@ -106,7 +106,7 @@ NON_WRITING_REDIRECTS = frozenset({"<", "<&", ">&"})
 # Without it a herestring like `wc -l <<<hello` was read as opening a
 # heredoc delimited by "hello", so every following command was discarded
 # as body -- and a `git commit` after one went unseen.
-HEREDOC = re.compile(r"(?<!<)<<-?\s*([\"\']?)([A-Za-z_][A-Za-z0-9_]*)\1")
+HEREDOC = re.compile(r"(?<!<)<<-?\s*\\?([\"\']?)([A-Za-z_][\w.-]*)\1")
 # Every named argument is a destination.
 WRITES_ITS_ARGUMENTS = frozenset({"tee"})
 # The last named argument is the destination.
@@ -119,17 +119,22 @@ def without_heredocs(command: str) -> str:
     A body is data being written, not commands being run, so its text must not
     be parsed for redirections of its own. Dropping it also makes the line
     split below safe: otherwise a body line is indistinguishable from the next
-    command.
+    command. Without a terminator nothing is dropped: `1 << n` in a quote or
+    arithmetic looks like an opening, and would hide every later command.
     """
     lines = command.splitlines()
     kept, index = [], 0
     while index < len(lines):
         kept.append(lines[index])
         for match in HEREDOC.finditer(lines[index]):
-            delimiter = match.group(2)
-            index += 1
-            while index < len(lines) and lines[index].strip() != delimiter:
-                index += 1
+            # `EOF)` also ends a heredoc inside `$(...)`; keep the parenthesis.
+            end = re.compile(rf"\s*{re.escape(match.group(2))}\s*(\).*)?")
+            for at in range(index + 1, len(lines)):
+                if closed := end.fullmatch(lines[at]):
+                    index = at
+                    if closed[1]:
+                        kept.append(closed[1])
+                    break
         index += 1
     return "\n".join(kept)
 
