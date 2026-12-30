@@ -490,7 +490,7 @@ def test_and_and_redirect_are_not_background(command, repo, monkeypatch, capsys)
         # A closing `wait` keeps every job inside the call.
         "(pixi run lint > a) &\n(pixi run build > b) &\nwait; tail a b",
         "python a.py & python b.py & wait",
-        "(python a.py & wait)",
+        "cat > e.py <<'END-X'\nx = a & b\nEND-X\npython e.py",
         "for f in a b; do python t.py $f & done; wait",
     ],
 )
@@ -509,6 +509,17 @@ def test_nothing_outliving_the_call_is_not_detached(command, repo, monkeypatch, 
         "(python a.py &); (wait)",
         "nohup python a.py & wait",
         "exec nohup python a.py",
+        "python -c 'print(1 << n)'\npython t.py &",
+        "cat > e.py <<EOF-1\nx = 1\nEOF-1\npython e.py &",
+        "python t.py --tag run#3 &",
+        "{ python a.py & } & wait",
+        "cat l | while read f; do python t.py $f & done; wait",
+        'python a.py & [ -n "$X" ] && wait',
+        "python a.py & wait | tee x",
+        "python a.py & disown; wait",
+        "python a.py & disown; python b.py & wait",
+        "python prep.py\n./go --msg 'a\nb' &",
+        "# don't\npython a.py &\n# can't",
     ],
 )
 def test_a_job_that_can_outlive_the_call_is_detached(

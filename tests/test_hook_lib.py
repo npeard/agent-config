@@ -143,3 +143,16 @@ def test_a_worktree_trace_dir_comes_from_git_only_when_probing(tmp_path):
 
 def test_no_repo_means_no_trace_dir(tmp_path):
     assert hook_lib.trace_git_dir(tmp_path, probe=True, timeout=5) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "kept"),
+    [
+        ("cat <<'END-X'\nbody\nEND-X\nls", "cat <<'END-X'\nls"),
+        ("cat <<\\EOF\nbody\nEOF\nls", "cat <<\\EOF\nls"),
+        ("cat <<A <<B\na\nA\nb\nB\nls", "cat <<A <<B\nls"),
+        ("echo $((1 << n))\nls", "echo $((1 << n))\nls"),  # a shift, no terminator
+    ],
+)
+def test_only_a_terminated_heredoc_body_is_dropped(command, kept):
+    assert hook_lib.without_heredocs(command) == kept

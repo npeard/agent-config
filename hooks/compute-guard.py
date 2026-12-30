@@ -19,7 +19,7 @@ half the cores asks the user, showing the busiest processes, because timings
 taken on a loaded machine are meaningless and the user may want to defer.
 
 PreToolUse: a detached launch (`nohup`/`setsid`, `run_in_background`, or an
-`&` job no later `wait` collects, with an interpreter or task runner in the
+`&` job not closed by a plain `wait`, with an interpreter or task runner in the
 command, not pytest) asks unless the
 repo's git dir holds `compute-gate` pointing at a complete review file for the
 current HEAD (see GATE). A `COMPUTE_PILOT=1` prefix exempts the pilot itself.
@@ -310,31 +310,33 @@ REVIEW_LINES = (r"sha: (\S+)", r"pilot_wall_s: [\d.]+", r"projected_wall_s: [\d.
 SHELL_KEYWORDS = frozenset({"do", "then", "else", "elif", "!", "(", "{"})
 
 
-def leaves_a_job(command):
-    """Whether an `&` job can outlive the shell call.
+# A lone `&`: not `&&`, nor the `&` of `|&`, `>&`, `&>`, `;&`.
+LONE_AMP = re.compile(r"(?<![&|;>])&(?![&>])")
+COMMENT_LINE = re.compile(r"^\s*#.*$", re.MULTILINE)
+# A plain `wait` straight after the last `&`, past the `done` of its loops.
+COLLECTED = re.compile(r"\s*(?:done\s*[;\n]\s*)*wait\s*(?:[;\n]|$)")
+# Jobs `wait` cannot see: disowned, or in a piped loop, which bash runs in a
+# subshell.
+UNSEEN = re.compile(r"\bdisown\b|\|\s*(?:while|until|for)\b")
 
-    A bare `wait` collects the jobs of its own shell only, so a job started
-    in a subshell that closes without waiting has escaped.
+
+def leaves_a_job(command):
+    """Whether an `&` job may outlive the shell call.
+
+    Only the plain `a & b & wait` shape is exempt. A job inside any group, a
+    `wait` that is conditional or later, or a `disown` still counts: a needless
+    prompt is cheaper than modelling which shell owns which job.
     """
-    pending, depth = set(), 0  # subshell depths holding an uncollected job
-    for line in command.splitlines():
-        words = []
-        for token in [*(hook_lib.tokenize(line) or ()), hook_lib.Operator(";")]:
-            if not (isinstance(token, hook_lib.Operator) and token.separates):
-                words.append(token)
-                continue
-            if words == ["wait"]:
-                pending.discard(depth)
-            words = []
-            if token == "&":
-                pending.add(depth)
-            elif token == "(":
-                depth += 1
-            elif token == ")":
-                if depth in pending:
-                    return True
-                depth -= 1
-    return bool(pending)
+    text = hook_lib.LITERAL.sub("_", COMMENT_LINE.sub("", command))
+    amps = [m.end() for m in LONE_AMP.finditer(text)]
+    if not amps:
+        return False
+    grouped = any(
+        text.count(opener, 0, at) != text.count(closer, 0, at)
+        for at in amps
+        for opener, closer in ("()", "{}")
+    )
+    return bool(grouped or UNSEEN.search(text) or not COLLECTED.match(text, amps[-1]))
 
 
 def detached_launches(command, raw, background):
