@@ -3,6 +3,9 @@
 # claude-hook: UserPromptSubmit
 """Require local review, simplification and verification before a hand-off.
 
+A small change (the recorder's SMALL_CHANGE_LINES, no report touched) needs one
+review and verification of the final tree; a larger one the whole sequence.
+
 Seven of 14 orchestrated deliveries in transcript mining reached the user
 before review ran. `<git-dir>/review-gate.log` holds one
 `<branch>\t<kind>\t<state>` line per completed step, written only by
@@ -61,7 +64,7 @@ def load_script(name):
 PRODUCED_BY = {
     "code-review": "high-effort local code review",
     "simplify": "simplify-changes after local code review",
-    "verify": "verification after simplify-changes",
+    "verify": "verification of the resulting tree",
     "narrative-review": "narrative reviewer per writing-orchestration",
     "results-review": "results reviewer per writing-orchestration",
 }
@@ -82,7 +85,7 @@ def cycle(branch, events):
 
 
 def stop(data, recorder, state, required, events, handoff_on_stop):
-    gaps = recorder.missing(required, state.state, events)
+    gaps = recorder.missing(required, state, events)
     if not gaps:
         if handoff_on_stop:
             recorder.append(state.git_dir, state.branch, "handoff", state.state)
@@ -110,7 +113,7 @@ def stop(data, recorder, state, required, events, handoff_on_stop):
 
 
 def prompt_submit(data, recorder, state, required, events):
-    if recorder.missing(required, state.state, events):
+    if recorder.missing(required, state, events):
         return
     try:
         friction = load_script("friction")
@@ -190,7 +193,7 @@ def evaluate(data, event, recorder, where, events, deadline):
     state = recorder.snapshot_of(where, deadline)
     if not state or state.branch == state.default:
         return
-    required = recorder.required_kinds(state.changed)
+    required = recorder.required_kinds(state.changed, state.small)
     if not required:
         return
     if event == "Stop":

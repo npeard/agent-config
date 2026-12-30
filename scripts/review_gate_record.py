@@ -35,8 +35,22 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import gitutil
+from trivial_wrappers import is_test
 
 CODE_REVIEWS = ("code-review", "simplify", "verify")
+SMALL_REVIEWS = ("code-review", "verify")
+# Changed code lines, tests aside, up to which one review and a verified final
+# tree are enough. In a three-task pilot the full sequence cost 3.7 times a
+# plain session, nearly all of it review, with no measurable gain on changes
+# this size. A mechanical size, not the agent's own judgement, picks the path.
+SMALL_CHANGE_LINES = 100
+# How far a small change may grow after its review and still count as fixes to
+# it; past this the new code needs its own look. Replaced code does not grow
+# the change, so a rewrite after the review is not detected.
+FIX_LINES = 30
+# Logged just before each review. Kept out of the state, whose format an older
+# pinned recorder shares with this checkout's hook.
+REVIEWED_LINES = "reviewed-lines"
 PROSE_REVIEWS = ("narrative-review", "results-review")
 KINDS = (*CODE_REVIEWS, *PROSE_REVIEWS, "handoff")
 QUERIES = ("snapshot", "diff", "simplify-input", "review")
@@ -65,9 +79,15 @@ CODE_SUFFIXES = (
     ".sh",
     ".js",
     ".ts",
+    ".jsx",
+    ".tsx",
     ".rs",
+    ".go",
+    ".java",
     ".c",
+    ".h",
     ".cpp",
+    ".hpp",
     ".toml",
     ".yaml",
     ".yml",
@@ -91,6 +111,8 @@ class Snapshot:
     state: str
     changed: set[str]
     untracked: list[str]
+    lines: int | None
+    small: bool
 
 
 @dataclass
@@ -342,8 +364,11 @@ def snapshot_of(where, deadline):
     )
     changed = {*names(diffed), *new_files}
     digest = hashlib.sha256()
-    for path, key in sorted(content_keys(root, changed, deadline).items()):
+    keys = content_keys(root, changed, deadline)
+    for path, key in sorted(keys.items()):
         digest.update(os.fsencode(path) + b"\0" + os.fsencode(key) + b"\0")
+    lines = changed_lines(root, base, keys, new_files, deadline)
+    is_report = any(path.endswith(PROSE_SUFFIXES) for path in changed)
     return Snapshot(
         branch,
         default,
@@ -354,7 +379,42 @@ def snapshot_of(where, deadline):
         f"{base}:{digest.hexdigest()}",
         changed,
         new_files,
+        lines,
+        small=not is_report and lines is not None and lines <= SMALL_CHANGE_LINES,
     )
+
+
+def changed_lines(root, base, keys, untracked, deadline):
+    """Code lines added and deleted, tests aside, or None where a file git
+    calls binary, one above HASH_LIMIT or an unreadable one leaves the size
+    unknown."""
+    counted = {
+        path
+        for path in keys
+        if path.endswith(CODE_SUFFIXES) and not is_test(Path(path))
+    }
+    if any(":stat:" in keys[path] for path in counted):  # above HASH_LIMIT
+        return None
+    if not counted:
+        return 0
+    code = [f":(top,glob)**/*{suffix}" for suffix in CODE_SUFFIXES]
+    flags = ("--numstat", "--no-renames", "-z")
+    stats = git_bytes(root, deadline, "diff", *flags, base, "--", *code, stdin=None)
+    total = 0
+    for entry in names(stats):
+        added, deleted, path = entry.split("\t", 2)
+        if path in counted:
+            if added == "-":
+                return None
+            total += int(added) + int(deleted)
+    for path in counted.intersection(untracked):
+        try:
+            content = (root / path).read_bytes()
+        except OSError:
+            return None
+        # As git counts them, so committing the file keeps the size.
+        total += content.count(b"\n") + (content[-1:] not in (b"", b"\n"))
+    return total
 
 
 def patch(current, deadline):
@@ -391,10 +451,10 @@ def patch(current, deadline):
     return b"".join(parts)
 
 
-def required_kinds(changed):
+def required_kinds(changed, small):
     kinds = ()
     if any(path.endswith(CODE_SUFFIXES) for path in changed):
-        kinds += CODE_REVIEWS
+        kinds += SMALL_REVIEWS if small else CODE_REVIEWS
     if any(path.endswith(PROSE_SUFFIXES) for path in changed):
         kinds += PROSE_REVIEWS
     return kinds
@@ -429,7 +489,11 @@ def since_handoff(events):
     return last
 
 
-def missing(required, state, events):
+def missing(required, current, events):
+    """The required kinds `current` does not yet satisfy. Without simplify in
+    `required` (a small change) one review stands while its findings are
+    fixed, and verification covers the fixed tree."""
+    state = current.state
     last = since_handoff(events)
     code_pos, reviewed = last.get("code-review", (-1, ""))
     simplify_pos, transition = last.get("simplify", (-1, ""))
@@ -439,10 +503,22 @@ def missing(required, state, events):
         and code_pos < simplify_pos
         and transition == f"{reviewed}>{state}"
     )
+    size_pos, size = last.get(REVIEWED_LINES, (-1, ""))
+    only_fixes = (
+        reviewed.partition(":")[0] == current.base
+        and size_pos == code_pos - 1  # logged with this review
+        and size.isdigit()
+        and current.lines is not None
+        and current.lines - int(size) <= FIX_LINES
+    )
+    one_review = "simplify" not in required and (reviewed == state or only_fixes)
+    ready_pos = code_pos if one_review else simplify_pos
     satisfied = {
-        "code-review": reviewed == state or simplified,
+        "code-review": reviewed == state or simplified or one_review,
         "simplify": simplified,
-        "verify": simplified and simplify_pos < verify_pos and verified == state,
+        "verify": (simplified or one_review)
+        and ready_pos < verify_pos
+        and verified == state,
         **{kind: kind in last for kind in PROSE_REVIEWS},
     }
     return [kind for kind in required if not satisfied[kind]]
@@ -462,12 +538,18 @@ def record(current, kind, *, from_state=None):
         ):
             raise ValueError("Simplification must start from a completed local review")
         state = f"{from_state}>{state}"
-    if kind == "verify" and (
-        from_state != state or "simplify" in missing(CODE_REVIEWS, state, events)
-    ):
-        raise ValueError("Verification must cover the state produced by simplification")
-    if kind == "handoff" and missing(required_kinds(current.changed), state, events):
+    if kind == "verify":
+        needed = SMALL_REVIEWS if current.small else CODE_REVIEWS
+        if from_state != state or missing(needed, current, events) not in ([], [kind]):
+            raise ValueError(
+                "Verification must cover the final state, after a completed "
+                "local review and, for a change that is not small, simplification"
+            )
+    required = required_kinds(current.changed, current.small)
+    if kind == "handoff" and missing(required, current, events):
         raise ValueError("Hand-off requires completed review and verification")
+    if kind == "code-review" and current.lines is not None:
+        append(current.git_dir, current.branch, REVIEWED_LINES, current.lines)
     append(current.git_dir, current.branch, kind, state)
 
 

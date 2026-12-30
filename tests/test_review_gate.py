@@ -44,15 +44,16 @@ def missing(cwd):
     if not current or current.branch == current.default:
         return []
     return recorder.missing(
-        recorder.required_kinds(current.changed),
-        current.state,
+        recorder.required_kinds(current.changed, current.small),
+        current,
         recorder.branch_events(current.git_dir, current.branch),
     )
 
 
-def commit(repo, name):
+def commit(repo, name, lines=recorder.SMALL_CHANGE_LINES + 1):
+    """Commit a new file, by default one too long for the small-change path."""
     (repo / name).parent.mkdir(parents=True, exist_ok=True)
-    (repo / name).write_text(name)
+    (repo / name).write_text(f"{name}\n" * lines)
     run_git(repo, "add", "-f", name)
     run_git(repo, "commit", "-qm", name)
 
@@ -117,12 +118,128 @@ def review(repo):
 
 
 def test_required_kinds_code_and_prose():
-    assert recorder.required_kinds(["a.py"]) == ("code-review", "simplify", "verify")
-    assert recorder.required_kinds(["p.tex", "README.md"]) == (
-        "narrative-review",
-        "results-review",
-    )
-    assert recorder.required_kinds(["README.md"]) == ()
+    full = ("code-review", "simplify", "verify")
+    assert recorder.required_kinds(["a.py"], small=False) == full
+    assert recorder.required_kinds(["a.py"], small=True) == ("code-review", "verify")
+    for small in (True, False):
+        assert recorder.required_kinds(["p.tex", "README.md"], small) == (
+            "narrative-review",
+            "results-review",
+        )
+        assert recorder.required_kinds(["README.md"], small) == ()
+
+
+def test_a_small_change_needs_one_review_and_a_verified_final_tree(repo, stop):
+    commit(repo, "a.py", lines=3)
+    assert missing(repo) == ["code-review", "verify"]
+    with pytest.raises(ValueError, match="Verification"):
+        record(repo, "verify")
+    record(repo, "code-review")
+    (repo / "a.py").write_text("fixed\n")  # acting on the findings
+    assert missing(repo) == ["verify"]
+    record(repo, "verify")
+    assert missing(repo) == []
+    assert stop() is None
+    (repo / "a.py").write_text("edited after verification\n")
+    assert missing(repo) == ["verify"]
+
+
+def test_new_work_after_the_review_of_a_small_change_needs_another(repo):
+    commit(repo, "a.py", lines=1)
+    record(repo, "code-review")
+    commit(repo, "fix.py", lines=recorder.FIX_LINES)
+    assert missing(repo) == ["verify"]
+    commit(repo, "b.py", lines=1)
+    assert missing(repo) == ["code-review", "verify"]
+
+
+def test_records_from_an_older_recorder_still_satisfy_the_gate(repo):
+    """A project pinning an older release logs no size, and its verify needs
+    the full sequence, while the machine-wide hook runs this checkout."""
+    commit(repo, "a.py", lines=1)
+    current = snap(repo)
+    assert current.state.count(":") == 1
+    for kind, state in (
+        ("code-review", current.state),
+        ("simplify", f"{current.state}>{current.state}"),
+        ("verify", current.state),
+    ):
+        recorder.append(current.git_dir, current.branch, kind, state)
+    assert missing(repo) == []
+    (repo / "a.py").write_text("edited\n")
+    assert missing(repo) == ["code-review", "verify"]
+
+
+def test_a_moved_merge_base_needs_another_review(repo):
+    commit(repo, "a.py", lines=1)
+    record(repo, "code-review")
+    run_git(repo, "checkout", "-q", "main")
+    commit(repo, "upstream.py", lines=1)
+    run_git(repo, "checkout", "-q", "feature")
+    run_git(repo, "rebase", "-q", "main")
+    assert missing(repo) == ["code-review", "verify"]
+
+
+def test_verification_must_follow_the_review_of_a_small_change(repo):
+    commit(repo, "a.py", lines=3)
+    record(repo, "code-review")
+    record(repo, "verify")
+    record(repo, "code-review")
+    assert missing(repo) == ["verify"]
+
+
+def test_growing_past_the_limit_brings_back_the_full_review(repo):
+    commit(repo, "a.py", lines=recorder.SMALL_CHANGE_LINES)
+    record(repo, "code-review")
+    record(repo, "verify")
+    assert missing(repo) == []
+    commit(repo, "b.py", lines=1)
+    assert missing(repo) == list(recorder.CODE_REVIEWS)
+
+
+@pytest.mark.parametrize("tracked", [True, False])
+def test_only_code_outside_tests_counts_towards_the_limit(repo, tracked):
+    many = recorder.SMALL_CHANGE_LINES + 1
+    for name in ("tests/helpers.py", "pkg/test_a.py", "conftest.py", "data.csv"):
+        commit(repo, name, lines=many)
+    for name in ("test/runtests.jl", "web/a.spec.ts", "b_test.py"):
+        commit(repo, name, lines=many)
+    commit(repo, "a.py", lines=2)
+    assert snap(repo).small
+    (repo / "pkg" / "new.py").write_text("x\n" * many)
+    if tracked:
+        run_git(repo, "add", "-A")
+    assert not snap(repo).small
+
+
+def test_deleted_lines_count_towards_the_limit(git_repo):
+    commit(git_repo, "old.py")
+    run_git(git_repo, "checkout", "-qb", "feature")
+    run_git(git_repo, "rm", "-q", "old.py")
+    assert not snap(git_repo).small
+
+
+@pytest.mark.parametrize("tracked", [True, False])
+def test_a_file_above_the_hash_limit_is_not_small_and_not_read(
+    repo, monkeypatch, tracked
+):
+    monkeypatch.setattr(recorder, "HASH_LIMIT", 10)
+    monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail(f"read {self}"))
+    (repo / "big.yaml").write_text("x" * 11)
+    if tracked:
+        run_git(repo, "add", "-A")
+    assert not snap(repo).small
+
+
+def test_an_unreadable_code_path_is_not_small(repo):
+    (repo / "loop.py").symlink_to("loop.py")
+    assert not snap(repo).small
+
+
+def test_a_change_touching_a_report_is_never_small(repo):
+    commit(repo, "a.py", lines=1)
+    commit(repo, "report.typ", lines=1)
+    assert not snap(repo).small
 
 
 def test_missing_none_when_reviewed_simplified_and_verified(repo):
@@ -662,15 +779,17 @@ def test_staged_and_unstaged_edits_that_cancel_keep_the_reviewed_state(repo):
     # it unchanged are still covered by the earlier review.
     commit(repo, "a.py")
     current = snap(repo)
+    committed = (repo / "a.py").read_text()
     (repo / "a.py").write_text("staged\n")
     run_git(repo, "add", "a.py")
-    (repo / "a.py").write_text("a.py")
+    (repo / "a.py").write_text(committed)
     assert snap(repo).state == current.state
     record(repo, "code-review", from_state=current.state)
 
 
 def test_committing_reviewed_content_keeps_the_gate_closed(repo, stop):
     commit(repo, "a.py")
+    commit(repo, "large.py")  # so the edits below never make the change small
     (repo / "a.py").write_text("edited before review\n")
     (repo / "b.py").write_text("untracked before review\n")
     review(repo)
@@ -824,6 +943,7 @@ def test_codex_review_uses_the_reviewer_role_and_records_the_snapshot(
     repo, codex, capsys
 ):
     commit(repo, "a.py")
+    commit(repo, "large.py")
     (repo / "a.py").write_text("unstaged edit\n")
     before = snap(repo).state
     code, _, _, called = codex(repo, capsys)
@@ -1158,7 +1278,13 @@ def test_clean_committed_files_are_keyed_without_reading_them(repo, monkeypatch)
         return real_run(cmd, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", capture)
-    monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail(f"read {self}"))
+    real_read = Path.read_bytes
+
+    def read_untracked_only(self):
+        assert self.name == "new.py", f"read {self}"
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_untracked_only)
     snap(repo)
     assert sorted(hashed) == [b'"fixture0.py"', b'"new.py"']
 
