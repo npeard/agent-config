@@ -364,9 +364,10 @@ def snapshot_of(where, deadline):
     )
     changed = {*names(diffed), *new_files}
     digest = hashlib.sha256()
-    for path, key in sorted(content_keys(root, changed, deadline).items()):
+    keys = content_keys(root, changed, deadline)
+    for path, key in sorted(keys.items()):
         digest.update(os.fsencode(path) + b"\0" + os.fsencode(key) + b"\0")
-    lines = changed_lines(root, base, changed, new_files, deadline)
+    lines = changed_lines(root, base, keys, new_files, deadline)
     is_report = any(path.endswith(PROSE_SUFFIXES) for path in changed)
     return Snapshot(
         branch,
@@ -383,33 +384,27 @@ def snapshot_of(where, deadline):
     )
 
 
-def changed_lines(root, base, changed, untracked, deadline):
+def changed_lines(root, base, keys, untracked, deadline):
     """Code lines added and deleted, tests aside, or None where a file git
     calls binary, one above HASH_LIMIT or an unreadable one leaves the size
     unknown."""
     counted = {
         path
-        for path in changed
+        for path in keys
         if path.endswith(CODE_SUFFIXES) and not is_test(Path(path))
     }
-    for path in counted:
-        try:
-            if (root / path).lstat().st_size > HASH_LIMIT:
-                return None
-        except (FileNotFoundError, NotADirectoryError):
-            continue  # deleted: only its old lines count
-        except OSError:
-            return None
+    if any(":stat:" in keys[path] for path in counted):  # above HASH_LIMIT
+        return None
     if not counted:
         return 0
     code = [f":(top,glob)**/*{suffix}" for suffix in CODE_SUFFIXES]
     flags = ("--numstat", "--no-renames", "-z")
     stats = git_bytes(root, deadline, "diff", *flags, base, "--", *code, stdin=None)
     total = 0
-    for entry in filter(None, stats.split(b"\0")):
-        added, deleted, path = entry.split(b"\t", 2)
-        if os.fsdecode(path) in counted:
-            if added == b"-":
+    for entry in names(stats):
+        added, deleted, path = entry.split("\t", 2)
+        if path in counted:
+            if added == "-":
                 return None
             total += int(added) + int(deleted)
     for path in counted.intersection(untracked):

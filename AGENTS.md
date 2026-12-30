@@ -19,7 +19,8 @@ Weigh that cost against the value a line provides:
   hand-rolled ones, unless a specific reason rules them out.
 - The same weighing applies to agent time: delegate independent pieces
   large enough to repay a subagent's start-up reading, in parallel, at
-  the cheapest model that holds accuracy. Do smaller work directly.
+  the cheapest model that holds accuracy. Do smaller work directly,
+  except on Codex, where `worker` roles write the code.
 - When you hear hooves, think horses: before proposing a new model or
   method, show with evidence which current assumption fails -- see
   `auto-research`.
@@ -50,12 +51,12 @@ measures the size and blocks a hand-off that lacks its steps.
 
 Stop for me at only two points: the spec, which for bounded work is a
 short design in chat, and the final report. Between them act
-autonomously, overriding the per-section gates in `brainstorming`. Break
-out early only for a genuine design bifurcation, a spec proven
-unmeetable, speculative performance work (below), or an irreversible or
-outward-facing action. Neither uncertainty nor a question with a viable
-"ship as-is" answer qualifies: state the assumption, continue, raise it
-in the final report.
+autonomously, overriding the other stops in `brainstorming` and
+`writing-plans`. Break out early only for a genuine design bifurcation,
+a spec proven unmeetable, speculative performance work (below), or an
+irreversible or outward-facing action. Neither uncertainty nor a
+question with a viable "ship as-is" answer qualifies: state the
+assumption, continue, raise it in the final report.
 
 ## Agent evolution
 

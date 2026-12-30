@@ -64,8 +64,10 @@ Nothing downgrades mid-task.
 and the final report (step 7). For a Spike or Bounded task the nod in
 the table above is the first of the two, not a third.
 
-This deliberately **overrides** `brainstorming`'s per-section approvals,
-which exist for supervised use. Consolidate them into the step 2 gate.
+This deliberately **overrides** the other stops in `brainstorming` (pick
+an approach, approve each part) and `writing-plans` (choose an execution
+method), which exist for supervised use. Consolidate them into the step
+2 gate.
 
 Break out early only for:
 
@@ -252,14 +254,15 @@ compute, step 6 covers only the diff since this review. Why:
 Order matters, and the obvious order is wrong. It runs before every
 hand-off, follow-ups included, over the whole branch, once per hand-off.
 
-**A small change takes the short path:** steps 1 and 2 below, fix what
-survives yourself, then step 7. The gate decides what is small: at most
-`SMALL_CHANGE_LINES` changed code lines (`review_gate_record.py`), tests
-aside, and no `.typ` or `.tex` file. Re-review only when a fix for a
-serious finding rewrote the logic, or when the gate asks because the
-change grew by more than `FIX_LINES` since. Take the full sequence at
-any size when the change feeds long compute, backs a published claim, or
-alters an interface others depend on; the gate cannot see those.
+**A small change takes the short path:** items 1 and 2 below, fix what
+survives yourself (on Codex, through a `worker` role), then item 7. The
+gate decides what is small: at most `SMALL_CHANGE_LINES` changed code
+lines (`review_gate_record.py`), tests aside, and no `.typ` or `.tex`
+file. Re-review only when a fix for a serious finding rewrote the logic,
+or when the gate asks because the change grew by more than `FIX_LINES`
+since. Take the full sequence at any size when the change feeds long
+compute, backs a published claim, or alters an interface others depend
+on; the gate cannot see those.
 
 **Local review, not PR review.** On Claude Code it is the bundled
 `/code-review` at high effort over the working diff; on Codex it is
@@ -273,8 +276,8 @@ untracked files, so `review` refuses to run while any exist:
 `git add -N` each new file (or ignore it) first. Inside the Codex
 sandbox it must run escalated; a sandbox failure is not a clean review.
 To pin the tier for every `codex review`, set `review_model` in your own
-`~/.codex/config.toml`. A PR review (`/code-review <PR>`) is a separate
-operation at step 7 and satisfies nothing here.
+`~/.codex/config.toml`. A PR review (`/code-review:code-review <PR>`) is
+a separate operation at step 7 and satisfies nothing here.
 
 **Invoking the recorder.** `review-gate-record` below is on PATH only
 where the project pins agent-config. Elsewhere run it as

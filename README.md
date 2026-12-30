@@ -31,8 +31,8 @@ waste the most time and money.
 ## What you get
 
 - **Hand off a whole task.** The agent follows one sequence --
-  understand, specify, branch, implement with subagents, verify, review,
-  integrate -- built on
+  understand, specify, branch, implement (with subagents for the larger
+  pieces), verify, review, integrate -- built on
   [superpowers](https://github.com/obra/superpowers). It stops for you
   at the finished spec and at the final report, and works on its own in
   between. Papers and thesis chapters run the same sequence, with a
