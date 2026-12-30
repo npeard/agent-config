@@ -144,6 +144,25 @@ def test_a_small_change_needs_one_review_and_a_verified_final_tree(repo, stop):
     assert missing(repo) == ["verify"]
 
 
+def test_new_work_after_the_review_of_a_small_change_needs_another(repo):
+    commit(repo, "a.py", lines=1)
+    record(repo, "code-review")
+    commit(repo, "fix.py", lines=recorder.FIX_LINES)
+    assert missing(repo) == ["verify"]
+    commit(repo, "b.py", lines=1)
+    assert missing(repo) == ["code-review", "verify"]
+
+
+def test_a_moved_merge_base_needs_another_review(repo):
+    commit(repo, "a.py", lines=1)
+    record(repo, "code-review")
+    run_git(repo, "checkout", "-q", "main")
+    commit(repo, "upstream.py", lines=1)
+    run_git(repo, "checkout", "-q", "feature")
+    run_git(repo, "rebase", "-q", "main")
+    assert missing(repo) == ["code-review", "verify"]
+
+
 def test_verification_must_follow_the_review_of_a_small_change(repo):
     commit(repo, "a.py", lines=3)
     record(repo, "code-review")
@@ -166,6 +185,8 @@ def test_only_code_outside_tests_counts_towards_the_limit(repo, tracked):
     many = recorder.SMALL_CHANGE_LINES + 1
     for name in ("tests/helpers.py", "pkg/test_a.py", "conftest.py", "data.csv"):
         commit(repo, name, lines=many)
+    for name in ("test/runtests.jl", "web/a.spec.ts", "b_test.py"):
+        commit(repo, name, lines=many)
     commit(repo, "a.py", lines=2)
     assert snap(repo).small
     (repo / "pkg" / "new.py").write_text("x\n" * many)
@@ -179,6 +200,23 @@ def test_deleted_lines_count_towards_the_limit(git_repo):
     run_git(git_repo, "checkout", "-qb", "feature")
     run_git(git_repo, "rm", "-q", "old.py")
     assert not snap(git_repo).small
+
+
+@pytest.mark.parametrize("tracked", [True, False])
+def test_a_file_above_the_hash_limit_is_not_small_and_not_read(
+    repo, monkeypatch, tracked
+):
+    monkeypatch.setattr(recorder, "HASH_LIMIT", 10)
+    monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail(f"read {self}"))
+    (repo / "big.yaml").write_text("x" * 11)
+    if tracked:
+        run_git(repo, "add", "-A")
+    assert not snap(repo).small
+
+
+def test_an_unreadable_code_path_is_not_small(repo):
+    (repo / "loop.py").symlink_to("loop.py")
+    assert not snap(repo).small
 
 
 def test_a_change_touching_a_report_is_never_small(repo):

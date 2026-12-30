@@ -256,9 +256,10 @@ hand-off, follow-ups included, over the whole branch, once per hand-off.
 survives yourself, then step 7. The gate decides what is small: at most
 `SMALL_CHANGE_LINES` changed code lines (`review_gate_record.py`), tests
 aside, and no `.typ` or `.tex` file. Re-review only when a fix for a
-serious finding rewrote the logic. Take the full sequence at any size
-when the change feeds long compute, backs a published claim, or alters
-an interface others depend on; the gate cannot see those.
+serious finding rewrote the logic, or when the gate asks because the
+change grew by more than `FIX_LINES` since. Take the full sequence at
+any size when the change feeds long compute, backs a published claim, or
+alters an interface others depend on; the gate cannot see those.
 
 **Local review, not PR review.** On Claude Code it is the bundled
 `/code-review` at high effort over the working diff; on Codex it is

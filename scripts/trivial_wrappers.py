@@ -224,7 +224,7 @@ def is_test(path: Path) -> bool:
     return (
         name == "conftest.py"
         or name.startswith("test_")
-        or name.endswith("_test.py")
+        or path.stem.endswith(("_test", ".test", ".spec"))
         or bool({"tests", "test"} & set(path.parts[:-1]))
     )
 

@@ -3,7 +3,7 @@
     review-gate-record [-C DIR] [--from STATE] KIND
 
 `snapshot` prints the state of the hand-off: the merge base with the default
-branch plus a digest of git blob ids for every path (tracked and untracked)
+branch, the changed code lines, and a digest of git blob ids for every path (tracked and untracked)
 that differs from it, except that a file above HASH_LIMIT is keyed on its
 stat rather than read. Committing reviewed content keeps the state; any edit
 changes it. Take it before a local review or verification and pass it back
@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import gitutil
+from trivial_wrappers import is_test
 
 CODE_REVIEWS = ("code-review", "simplify", "verify")
 SMALL_REVIEWS = ("code-review", "verify")
@@ -43,6 +44,9 @@ SMALL_REVIEWS = ("code-review", "verify")
 # plain session, nearly all of it review, with no measurable gain on changes
 # this size. A mechanical size, not the agent's own judgement, picks the path.
 SMALL_CHANGE_LINES = 100
+# How far a small change may grow after its review and still count as fixes to
+# it; past this the new code needs its own look.
+FIX_LINES = 30
 PROSE_REVIEWS = ("narrative-review", "results-review")
 KINDS = (*CODE_REVIEWS, *PROSE_REVIEWS, "handoff")
 QUERIES = ("snapshot", "diff", "simplify-input", "review")
@@ -71,9 +75,15 @@ CODE_SUFFIXES = (
     ".sh",
     ".js",
     ".ts",
+    ".jsx",
+    ".tsx",
     ".rs",
+    ".go",
+    ".java",
     ".c",
+    ".h",
     ".cpp",
+    ".hpp",
     ".toml",
     ".yaml",
     ".yml",
@@ -351,6 +361,8 @@ def snapshot_of(where, deadline):
     digest = hashlib.sha256()
     for path, key in sorted(content_keys(root, changed, deadline).items()):
         digest.update(os.fsencode(path) + b"\0" + os.fsencode(key) + b"\0")
+    lines = changed_lines(root, base, changed, new_files, deadline)
+    is_report = any(path.endswith(PROSE_SUFFIXES) for path in changed)
     return Snapshot(
         branch,
         default,
@@ -358,50 +370,51 @@ def snapshot_of(where, deadline):
         base,
         root,
         git_dir,
-        f"{base}:{digest.hexdigest()}",
+        # The size follows from the content, so it never splits equal states.
+        f"{base}:{digest.hexdigest()}:{'?' if lines is None else lines}",
         changed,
         new_files,
-        is_small(root, base, changed, new_files, deadline),
+        small=not is_report and lines is not None and lines <= SMALL_CHANGE_LINES,
     )
 
 
-def counts_towards_size(path):
-    folder, _, name = path.rpartition("/")
-    is_test = name.startswith(("test_", "conftest.")) or "tests" in folder.split("/")
-    return path.endswith(CODE_SUFFIXES) and not is_test
-
-
-def is_small(root, base, changed, untracked, deadline):
-    """Whether the change is within SMALL_CHANGE_LINES and touches no report."""
-    if any(path.endswith(PROSE_SUFFIXES) for path in changed):
-        return False
+def changed_lines(root, base, changed, untracked, deadline):
+    """Code lines added and deleted, tests aside, or None where a file git
+    calls binary, one above HASH_LIMIT or an unreadable one leaves the size
+    unknown."""
+    counted = {
+        path
+        for path in changed
+        if path.endswith(CODE_SUFFIXES) and not is_test(Path(path))
+    }
+    for path in counted:
+        try:
+            if (root / path).lstat().st_size > HASH_LIMIT:
+                return None
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # deleted: only its old lines count
+        except OSError:
+            return None
+    if not counted:
+        return 0
     code = [f":(top,glob)**/*{suffix}" for suffix in CODE_SUFFIXES]
-    stats = git_bytes(
-        root,
-        deadline,
-        "diff",
-        "--numstat",
-        "--no-renames",
-        "-z",
-        base,
-        "--",
-        *code,
-        SCRATCH,
-        stdin=None,
-    )
+    flags = ("--numstat", "--no-renames", "-z")
+    stats = git_bytes(root, deadline, "diff", *flags, base, "--", *code, stdin=None)
     total = 0
     for entry in filter(None, stats.split(b"\0")):
         added, deleted, path = entry.split(b"\t", 2)
-        if counts_towards_size(os.fsdecode(path)):
-            if added == b"-":  # git calls it binary, so its size is unknown
-                return False
+        if os.fsdecode(path) in counted:
+            if added == b"-":
+                return None
             total += int(added) + int(deleted)
-    for path in filter(counts_towards_size, untracked):
+    for path in counted.intersection(untracked):
         try:
-            total += len((root / path).read_bytes().splitlines())
+            content = (root / path).read_bytes()
         except OSError:
-            return False
-    return total <= SMALL_CHANGE_LINES
+            return None
+        # As git counts them, so committing the file keeps the size.
+        total += content.count(b"\n") + (content[-1:] not in (b"", b"\n"))
+    return total
 
 
 def patch(current, deadline):
@@ -476,10 +489,22 @@ def since_handoff(events):
     return last
 
 
+def only_fixes_since(reviewed, state):
+    """Whether `state` can be `reviewed` with its findings fixed: the same
+    merge base, grown by at most FIX_LINES."""
+    try:
+        (base, _, lines), (new_base, _, new_lines) = (
+            value.split(":") for value in (reviewed, state)
+        )
+        return base == new_base and int(new_lines) - int(lines) <= FIX_LINES
+    except ValueError:  # an older record, or a size that is unknown
+        return False
+
+
 def missing(required, state, events):
     """The required kinds not yet satisfied for `state`. Without simplify in
-    `required` (a small change) one review of the branch stands while its
-    findings are fixed, and verification covers the fixed tree."""
+    `required` (a small change) one review stands while its findings are
+    fixed, and verification covers the fixed tree."""
     last = since_handoff(events)
     code_pos, reviewed = last.get("code-review", (-1, ""))
     simplify_pos, transition = last.get("simplify", (-1, ""))
@@ -489,7 +514,7 @@ def missing(required, state, events):
         and code_pos < simplify_pos
         and transition == f"{reviewed}>{state}"
     )
-    one_review = "simplify" not in required and ":" in reviewed
+    one_review = "simplify" not in required and only_fixes_since(reviewed, state)
     ready_pos = code_pos if one_review else simplify_pos
     satisfied = {
         "code-review": reviewed == state or simplified or one_review,
