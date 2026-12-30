@@ -17,9 +17,9 @@ Weigh that cost against the value a line provides:
 - Reuse and generalize existing code before writing new.
 - Prefer standard-library or well-established third-party solutions over
   hand-rolled ones, unless a specific reason rules them out.
-- The same weighing applies to agent time, in any task: dispatch
-  subagents in parallel for independent subtasks rather than in
-  sequence, at the cheapest model that holds accuracy.
+- The same weighing applies to agent time: delegate independent pieces
+  large enough to repay a subagent's start-up reading, in parallel, at
+  the cheapest model that holds accuracy. Do smaller work directly.
 - When you hear hooves, think horses: before proposing a new model or
   method, show with evidence which current assumption fails -- see
   `auto-research`.
@@ -41,19 +41,21 @@ a host without the superpowers plugin (Codex), run
 `python scripts/workflow_procedure.py <name>` in this agent-config
 checkout and follow the SKILL.md whose path it prints.
 
-Before every hand-off, follow-ups included: local code review at high
-effort once over the whole branch (a re-review of a fix diff after it
-runs at medium, correctness only), then `simplify-changes`, then
-verification of the resulting tree. The `review-gate` hook blocks a
-hand-off that lacks them.
+Before every hand-off, follow-ups included: one local code review at
+high effort over the whole branch, then verification of the final tree.
+Beyond a small change, or for long compute, published claims or a shared
+interface, run the full sequence: re-review fixes at medium, correctness
+only, and `simplify-changes` before verifying. The `review-gate` hook
+measures the size and blocks a hand-off that lacks its steps.
 
-Stop for me at only two points: the finished spec and the final report.
-Between them act autonomously, overriding the per-section gates in
-`brainstorming` and the checkpoints in `executing-plans`. Break out
-early only for a genuine design bifurcation, a spec proven unmeetable,
-or an irreversible or outward-facing action. Neither uncertainty nor a
-question with a viable "ship as-is" answer qualifies: state the
-assumption, continue, raise it in the final report.
+Stop for me at only two points: the spec, which for bounded work is a
+short design in chat, and the final report. Between them act
+autonomously, overriding the per-section gates in `brainstorming`. Break
+out early only for a genuine design bifurcation, a spec proven
+unmeetable, speculative performance work (below), or an irreversible or
+outward-facing action. Neither uncertainty nor a question with a viable
+"ship as-is" answer qualifies: state the assumption, continue, raise it
+in the final report.
 
 ## Agent evolution
 
