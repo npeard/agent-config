@@ -298,10 +298,10 @@ from the Claude Code and Codex adapters.
 
 To release, set `version` in `pyproject.toml`, merge to `main`, tag that
 commit `vX.Y.Z` to match, and push the tag. CI publishes the GitHub
-Release only once the tagged commit is on `main` and its test jobs on
-all three platforms and the Linux quality job have passed; rerunning a
-release that already published is harmless. Never move a tag once
-pushed: projects pin it.
+Release only once the tagged commit is on `main` and its Linux and macOS
+test jobs and the Linux quality job have passed; rerunning a release
+that already published is harmless. Never move a tag once pushed:
+projects pin it.
 
 ## License
 
