@@ -536,14 +536,9 @@ def test_a_job_that_can_outlive_the_call_is_detached(
 
 def test_exec_does_not_hide_a_background_job(repo, monkeypatch, capsys):
     command = "export OMP_NUM_THREADS=6; exec pixi run python -u -m sims.job > log 2>&1"
-    payload = {
-        "hook_event_name": "PreToolUse",
-        "tool_name": "Bash",
-        "tool_input": {"command": command, "run_in_background": True},
-    }
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    compute_guard.main()
-    assert "ask" in capsys.readouterr().out
+    launch = {"command": command, "run_in_background": True}
+    block = out("PreToolUse", command, monkeypatch, capsys, tool_input=launch)
+    assert block["permissionDecision"] == "ask"
 
 
 def test_gate_message_says_where_a_relative_path_resolves(repo, monkeypatch, capsys):

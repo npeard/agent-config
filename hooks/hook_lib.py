@@ -132,7 +132,8 @@ def without_heredocs(command: str) -> str:
             for at in range(index + 1, len(lines)):
                 if closed := end.fullmatch(lines[at]):
                     index = at
-                    kept += [closed[1]] if closed[1] else []
+                    if closed[1]:
+                        kept.append(closed[1])
                     break
         index += 1
     return "\n".join(kept)
