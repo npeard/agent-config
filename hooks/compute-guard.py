@@ -310,9 +310,14 @@ REVIEW_LINES = (r"sha: (\S+)", r"pilot_wall_s: [\d.]+", r"projected_wall_s: [\d.
 SHELL_KEYWORDS = frozenset({"do", "then", "else", "elif", "!", "(", "{"})
 
 
-# A lone `&`: not `&&`, nor the `&` of `|&`, `>&`, `&>`, `;&`.
-LONE_AMP = re.compile(r"(?<![&|;>])&(?![&>])")
-COMMENT_LINE = re.compile(r"^\s*#.*$", re.MULTILINE)
+# A lone `&`: not `&&`, nor the `&` of `|&`, `>&`, `<&`, `&>`, `;&`.
+LONE_AMP = re.compile(r"(?<![&|;<>])&(?![&>])")
+# Comments and quoted text, matched in one pass: a quote in a comment and a `#`
+# in a quote must each be read as what encloses them.
+INERT = re.compile(
+    r"""(?<![^\s;&|()])#[^\n]*|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\\.""",
+    re.DOTALL,
+)
 # A plain `wait` straight after the last `&`, past the `done` of its loops.
 COLLECTED = re.compile(r"\s*(?:done\s*[;\n]\s*)*wait\s*(?:[;\n]|$)")
 # Jobs `wait` cannot see: disowned, or in a piped loop, which bash runs in a
@@ -327,7 +332,7 @@ def leaves_a_job(command):
     `wait` that is conditional or later, or a `disown` still counts: a needless
     prompt is cheaper than modelling which shell owns which job.
     """
-    text = hook_lib.LITERAL.sub("_", COMMENT_LINE.sub("", command))
+    text = INERT.sub(lambda m: "" if m[0].startswith("#") else "_", command)
     amps = [m.end() for m in LONE_AMP.finditer(text)]
     if not amps:
         return False

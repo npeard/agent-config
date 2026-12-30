@@ -127,9 +127,13 @@ def without_heredocs(command: str) -> str:
     while index < len(lines):
         kept.append(lines[index])
         for match in HEREDOC.finditer(lines[index]):
-            rest = [line.strip() for line in lines[index + 1 :]]
-            if match.group(2) in rest:
-                index += 1 + rest.index(match.group(2))
+            # `EOF)` also ends a heredoc inside `$(...)`; keep the parenthesis.
+            end = re.compile(rf"\s*{re.escape(match.group(2))}\s*(\).*)?")
+            for at in range(index + 1, len(lines)):
+                if closed := end.fullmatch(lines[at]):
+                    index = at
+                    kept += [closed[1]] if closed[1] else []
+                    break
         index += 1
     return "\n".join(kept)
 

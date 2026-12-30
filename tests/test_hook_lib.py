@@ -151,6 +151,7 @@ def test_no_repo_means_no_trace_dir(tmp_path):
         ("cat <<'END-X'\nbody\nEND-X\nls", "cat <<'END-X'\nls"),
         ("cat <<\\EOF\nbody\nEOF\nls", "cat <<\\EOF\nls"),
         ("cat <<A <<B\na\nA\nb\nB\nls", "cat <<A <<B\nls"),
+        ("X=$(cat <<EOF\nhi > f\nEOF)\nls", "X=$(cat <<EOF\n)\nls"),
         ("echo $((1 << n))\nls", "echo $((1 << n))\nls"),  # a shift, no terminator
     ],
 )
