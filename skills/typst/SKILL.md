@@ -144,7 +144,7 @@ equation.
 wrapped branch text runs into the tag's column and overprints it --
 silent, exit 0, and invisible in the source. Shorten the branch (often
 it repeats something already stated on the line above) or check the
-render. This is the same class as container overflow below, but it
+render. This is the same class as container overflow above, but it
 happens in normal flow with no fixed height anywhere.
 
 A scaffolded report calls `#attribution(author, title)` (from the shared

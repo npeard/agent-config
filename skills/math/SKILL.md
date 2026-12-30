@@ -128,7 +128,7 @@ proof tree is unreadable.
 
 ## Boundaries
 
-`writing-orchestration` owns the prose spine and the three review axes;
+`writing-orchestration` owns the prose spine and the four review axes;
 this skill is the mechanism behind one of them -- Claim integrity's
 "every claim traces to a citation, a figure, a derivation, or the
 author's own result". Do not restate those axes here.

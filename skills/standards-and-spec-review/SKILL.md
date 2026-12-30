@@ -66,8 +66,7 @@ Distinguish a hard violation from a judgement call, and say which.
 Run `pixi run thresholds` before reading for rule 6. It reports
 assertion bounds the diff loosened, which is the mechanical half of that
 rule; a reviewer eyeballing diffs for widened thresholds is doing by
-hand what a script already does, and the script was reachable from
-nothing until this line existed.
+hand what a script already does.
 
 In `branch` mode, also run
 `pixi run --manifest-path ~/.agents/agent-config/pixi.toml surface-area --repo ABSOLUTE_REPO --package NAME --base <fixed-point>`
@@ -113,8 +112,8 @@ Standards: N findings, worst: <one line>
 Spec: M findings, worst: <one line>
 ```
 
-Rank within each axis, never across them. Keep each axis under roughly
-400 words; a reviewer that returns an essay does not get read.
+Rank within each axis, never across them. Keep each axis to its
+findings; a reviewer that returns an essay does not get read.
 
 If an axis is clean, say so in one line. "No findings" is a real and
 useful result, and padding it with speculative nits makes every future
