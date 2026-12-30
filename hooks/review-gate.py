@@ -85,7 +85,7 @@ def cycle(branch, events):
 
 
 def stop(data, recorder, state, required, events, handoff_on_stop):
-    gaps = recorder.missing(required, state.state, events)
+    gaps = recorder.missing(required, state, events)
     if not gaps:
         if handoff_on_stop:
             recorder.append(state.git_dir, state.branch, "handoff", state.state)
@@ -113,7 +113,7 @@ def stop(data, recorder, state, required, events, handoff_on_stop):
 
 
 def prompt_submit(data, recorder, state, required, events):
-    if recorder.missing(required, state.state, events):
+    if recorder.missing(required, state, events):
         return
     try:
         friction = load_script("friction")

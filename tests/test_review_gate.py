@@ -45,7 +45,7 @@ def missing(cwd):
         return []
     return recorder.missing(
         recorder.required_kinds(current.changed, current.small),
-        current.state,
+        current,
         recorder.branch_events(current.git_dir, current.branch),
     )
 
@@ -150,6 +150,23 @@ def test_new_work_after_the_review_of_a_small_change_needs_another(repo):
     commit(repo, "fix.py", lines=recorder.FIX_LINES)
     assert missing(repo) == ["verify"]
     commit(repo, "b.py", lines=1)
+    assert missing(repo) == ["code-review", "verify"]
+
+
+def test_records_from_an_older_recorder_still_satisfy_the_gate(repo):
+    """A project pinning an older release logs no size, and its verify needs
+    the full sequence, while the machine-wide hook runs this checkout."""
+    commit(repo, "a.py", lines=1)
+    current = snap(repo)
+    assert current.state.count(":") == 1
+    for kind, state in (
+        ("code-review", current.state),
+        ("simplify", f"{current.state}>{current.state}"),
+        ("verify", current.state),
+    ):
+        recorder.append(current.git_dir, current.branch, kind, state)
+    assert missing(repo) == []
+    (repo / "a.py").write_text("edited\n")
     assert missing(repo) == ["code-review", "verify"]
 
 
