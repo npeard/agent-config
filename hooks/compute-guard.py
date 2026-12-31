@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# claude-hook: PreToolUse Bash|Write|Edit
-# claude-hook: PostToolUse Bash|Write|Edit
+# claude-hook: PreToolUse Bash
+# claude-hook: PostToolUse Bash
 """Keep shared-machine compute honest: thread caps, a load gate, slow-test notice.
 
 Transcript mining over 14 days and four projects found 1,222 pytest runs
@@ -15,35 +15,19 @@ core in numpy/torch: 12 workers drove load to 136). Not rewritten through
 updatedInput, which would bypass the permission system.
 
 PreToolUse: a benchmark/timing command while the 1-minute load average exceeds
-half the cores asks the user, showing the busiest processes, because timings
-taken on a loaded machine are meaningless and the user may want to defer.
+half the cores gets a note naming the busiest processes, because timings taken
+on a loaded machine are meaningless. A subagent is denied instead, so the
+decision to wait goes back to its orchestrator.
 
-PreToolUse: a detached launch (`nohup`/`setsid`, `run_in_background`, or an
-`&` job not closed by a plain `wait`, with an interpreter or task runner in the
-command, not pytest) asks unless the
-repo's git dir holds `compute-gate` pointing at a complete review file for the
-current HEAD (see GATE). A `COMPUTE_PILOT=1` prefix exempts the pilot itself.
-
-A doqs session launched three batches (~25 h) after only a
-per-task diff review and a profile; the whole-branch code-review and simplify,
-run after all compute, found a wrong gain ratio, no stall exit and a redundant
-hot loop, forcing a re-run. The rule was read, but a weaker review stood in for
-it, and nothing tied a launch to the gate. Keying on HEAD re-gates a new batch
-after any commit. Known false negatives: a launcher script, and a review file
-written without doing the review.
-
-Threat model: the gate stops a LAZY agent skipping the independent review,
-not a deliberately adversarial one; checks are kept simple so that skipping
-fails, rather than chasing every way round them. Authorship is recorded, not
-requested: after a completed Write or Edit of a file in `<git-dir>/compute-reviews/`, the
-tool call's agent_id (or "main") is appended to `compute-reviews/.authors`,
-keyed by the file's resolved path and a hash of its bytes; a Write or Edit of
-a `compute-reviews/.authors` is denied. The gate wants the `compute-gate` target inside
-`<git-dir>/compute-reviews/` with a recorded author that is a subagent other
-than the launching one, so the launcher cannot pass it by writing the review
-itself. A review written or edited via Bash leaves no author record, or one whose
-hash no longer matches the file, so the gate fails for it, and Bash is not
-otherwise restricted (reads stay allowed).
+PreToolUse: the first detached launch (`nohup`/`setsid`, `run_in_background`, or
+an `&` job not closed by a plain `wait`, with an interpreter or task runner in
+the command, not pytest) per session and agent is denied with LAUNCH_NOTE; the
+same command re-issued passes. A doqs session launched three batches (~25 h)
+whose review, run after all the compute, found a wrong gain ratio, no stall exit
+and a redundant hot loop, forcing a re-run. Only the agent can tell such a batch
+from a two-minute job, so the note states the criterion and leaves the decision
+to it. Nothing here asks the user: an ask on every launch stopped unattended
+sessions for jobs that were almost all short.
 
 PostToolUse: a test run that took over SLOW_TEST_SECONDS gets a note, using the
 `duration_ms` the host supplies (so no start time is stored).
@@ -52,19 +36,17 @@ Commands are tokenized, so `grep -n pytest` or `cat bench.md` never matches:
 only the command word, and for interpreters and task runners their arguments,
 are inspected. Heredoc bodies are dropped first: matching a bare `&` in the
 raw text made NumPy's `(a >> 2) & 1` in an edit script half of all launch
-prompts. Known false negatives (all fail open): a command hidden in
+matches. Known false negatives (all fail open): a command hidden in
 `bash -c '...'` is one quoted word, and one in a heredoc or a quote spanning
 lines is not read; caps set in a pixi activation env or via
 threadpoolctl in a conftest are invisible, so such a repo costs one denied
 round trip before the explicit caps are accepted.
 """
 
-import hashlib
 import json
 import os
 import re
 import sys
-from pathlib import Path
 
 import hook_lib
 
@@ -286,25 +268,14 @@ def load_report():
 
 
 DETACHERS = frozenset({"nohup", "setsid"})
-GATE = (
-    "Detached long-job launch with no compute review recorded for this HEAD. "
-    "workflow-orchestration step 5: profile one unit at production size, have a "
-    "fresh subagent (not you) review the imported modules plus that profile for "
-    "cheap speedups, and have that subagent write its review with the Write tool "
-    "(a shell write leaves no author record and fails the gate; the launching "
-    "agent may not author it) to "
-    "<git-dir>/compute-reviews/<HEAD sha>.md with lines `sha: <HEAD>`, "
-    "`pilot_wall_s: <n>`, `projected_wall_s: <n>`, and `cheap_wins:` followed by "
-    "`- ` items (applied, or why rejected). Point <git-dir>/compute-gate at that "
-    "file (a relative path there resolves against <git-dir>, not the cwd; "
-    "an absolute path is safest). Launch the pilot itself with a COMPUTE_PILOT=1 prefix. Skip only for "
-    "a job under about an hour."
+LAUNCH_NOTE = (
+    "First detached launch this session. If the job will run under about an hour, "
+    "re-issue the same command; it will pass. If longer, first profile one unit at "
+    "production size and have a fresh subagent review the imported modules and that "
+    "profile for bugs and cheap speedups (batching, device placement, grid size, "
+    "caching), then launch. This applies to every later launch too, and is not "
+    "repeated. See compute-job-safety."
 )
-PILOT = "COMPUTE_PILOT=1"
-REVIEW_DIR = "compute-reviews"
-AUTHORS = ".authors"
-MAIN = "main"
-REVIEW_LINES = (r"sha: (\S+)", r"pilot_wall_s: [\d.]+", r"projected_wall_s: [\d.]+")
 
 
 # A lone `&`: not `&&`, nor the `&` of `|&`, `>&`, `<&`, `&>`, `;&`.
@@ -328,7 +299,7 @@ def leaves_a_job(command):
 
     Only the plain `a & b & wait` shape is exempt. A job inside any group, a
     `wait` that is conditional or later, or a `disown` still counts: a needless
-    prompt is cheaper than modelling which shell owns which job.
+    note is cheaper than modelling which shell owns which job.
     """
     text = INERT.sub(lambda m: "" if m[0].startswith("#") else "_", command)
     amps = [m.end() for m in LONE_AMP.finditer(text)]
@@ -353,12 +324,8 @@ def detached_launches(command, raw, background):
     for words in raw:
         while words and words[0] in SHELL_KEYWORDS:
             words = words[1:]
-        pilot = False
         while words and ASSIGNMENT.match(words[0]):
-            pilot = pilot or words[0] == PILOT
             words = words[1:]
-        if pilot or not words:
-            continue
         inner, _ = unwrap(words)
         if not (inner and RUNNERS.fullmatch(base(inner[0])) and not is_pytest(inner)):
             continue
@@ -368,125 +335,18 @@ def detached_launches(command, raw, background):
     return False
 
 
-def review_complete(path, head):
-    """Whether the review file carries every required line for HEAD."""
-    try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return False
-    found = [
-        next((m for line in lines if (m := re.fullmatch(pat, line.strip()))), None)
-        for pat in REVIEW_LINES
-    ]
-    if not all(found) or found[0].group(1) != head:
-        return False
-    for i, line in enumerate(lines):
-        if line.strip() == "cheap_wins:":
-            # Only the list directly under the key: a `- ` bullet in a later
-            # section is not a cheap-win item.
-            first = next((x.strip() for x in lines[i + 1 :] if x.strip()), "")
-            return first.startswith("- ")
-    return False
+def add_context(event, text):
+    output = {"hookEventName": event, "additionalContext": text}
+    print(json.dumps({"hookSpecificOutput": output}))
 
 
-def git_ids(cwd):
-    """(git dir, HEAD sha) of cwd, or None outside a repo."""
-    # Own subprocess call: this hook is not wired to scripts/gitutil (review-gate loads it by path).
-    import subprocess
-
-    try:
-        out = subprocess.run(
-            ["git", "rev-parse", "--absolute-git-dir", "HEAD"],
-            cwd=cwd,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=3,
-        ).stdout.splitlines()  # not split(): the git dir may contain spaces
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return (Path(out[0]), out[1]) if len(out) == 2 else None
-
-
-def same_file(a, b):
-    """Whether two paths name one file, tolerant of case-insensitive volumes
-    and symlinks; False if either is missing."""
-    try:
-        return os.path.samefile(a, b)
-    except OSError:
-        return False
-
-
-def authored_by(review):
-    """Who last wrote the review file at resolved path `review`, or None with
-    no record or a file changed since (a Bash edit)."""
-    try:
-        lines = (review.parent / AUTHORS).read_text(encoding="utf-8").splitlines()
-        current = hashlib.sha256(review.read_bytes()).hexdigest()
-    except OSError:
-        return None
-    records = [
-        p
-        for p in (x.split("\t") for x in lines)
-        if len(p) == 3 and same_file(p[0], review)
-    ]
-    return records[-1][1] if records and records[-1][2] == current else None
-
-
-def gate_recorded(cwd, agent):
-    """Whether `compute-gate` in cwd's git dir names a complete review of the
-    current HEAD, inside `compute-reviews/`, written by a subagent other than
-    `agent`, the launching call's agent_id (None for main); True outside a
-    repo, where there is nothing to key on."""
-    ids = git_ids(cwd)
-    if ids is None:
-        return True
-    git_dir, head = ids
-    try:
-        named = (git_dir / "compute-gate").read_text(encoding="utf-8").strip()
-    except OSError:
-        return False
-    # Relative to the git dir, not the hook's cwd; an absolute path wins.
-    review = (git_dir / named).resolve()
-    if not same_file(review.parent, git_dir / REVIEW_DIR):
-        return False
-    return review_complete(review, head) and authored_by(review) not in (
-        None,
-        MAIN,
-        agent,
-    )
-
-
-def review_dir_entry(path):
-    """(in the review dir, is its author log), compared casefolded as the
-    filesystem may be."""
-    in_dir = path.parent.name.casefold() == REVIEW_DIR
-    return in_dir, path.name.casefold() == AUTHORS
-
-
-def record_author(path, agent, cwd):
-    """Append the author and content hash of the review file at `path`, just
-    written."""
-    target = Path(cwd, path).resolve()
-    in_dir, is_log = review_dir_entry(target)
-    if not in_dir or is_log:
-        return
-    # The file's own repo, not the hook's cwd: a subagent may run elsewhere.
-    ids = git_ids(target.parent)
-    if ids and same_file(target.parent, ids[0] / REVIEW_DIR):
-        entry = f"{target}\t{agent or MAIN}\t{hashlib.sha256(target.read_bytes()).hexdigest()}\n"
-        with (target.parent / AUTHORS).open("a", encoding="utf-8") as log:
-            log.write(entry)
-
-
-def pre(command, cwd, background, agent):
+def pre(command, background, session, agent):
     shell = hook_lib.without_heredocs(command)
     raw = hook_lib.shell_commands(shell)
-    if detached_launches(shell, raw, background) and not gate_recorded(cwd, agent):
-        if agent:
-            hook_lib.deny(GATE + " Report back to the orchestrator.")
-        else:
-            hook_lib.ask(GATE + " Approve only if the gate was passed.")
+    if detached_launches(shell, raw, background) and hook_lib.claim_for(
+        "compute-guard", session, agent, "launch", fallback=False
+    ):
+        hook_lib.deny(LAUNCH_NOTE)
         return
     if uncapped_xdist(raw):
         hook_lib.deny(
@@ -503,14 +363,12 @@ def pre(command, cwd, background, agent):
         if not report:
             return
         if agent:
-            # notify.py silences subagent permission prompts, so an ask there
-            # would block with nobody told; deny and hand the decision back.
             hook_lib.deny(
                 report + "Stop and report back to the orchestrator that the "
                 "machine is busy; do not wait or retry."
             )
         else:
-            hook_lib.ask(report + "Approve to run anyway, or deny to wait.")
+            add_context("PreToolUse", report + "Rerun later before using them.")
 
 
 def post(command, duration_ms):
@@ -520,46 +378,26 @@ def post(command, duration_ms):
     raw = hook_lib.shell_commands(hook_lib.without_heredocs(command))
     if not any(is_pytest(words) for words, _ in map(unwrap, raw)):
         return
-    print(
-        json.dumps(
-            {
-                "hookSpecificOutput": {
-                    "hookEventName": "PostToolUse",
-                    "additionalContext": (
-                        f"The test run took {seconds:.0f} s. A dev-loop test run "
-                        "should finish in seconds. Before rerunning: (a) check "
-                        "machine load, (b) run with --durations=15 and mark the "
-                        "slowest tests `slow`, (c) check thread caps "
-                        "(OMP/MKL/OPENBLAS_NUM_THREADS). See compute-job-safety."
-                    ),
-                }
-            }
-        )
+    add_context(
+        "PostToolUse",
+        f"The test run took {seconds:.0f} s. A dev-loop test run should finish in "
+        "seconds. Before rerunning: (a) check machine load, (b) run with "
+        "--durations=15 and mark the slowest tests `slow`, (c) check thread caps "
+        "(OMP/MKL/OPENBLAS_NUM_THREADS). See compute-job-safety.",
     )
 
 
 def main():
     try:
         data = json.load(sys.stdin)
-        cwd = data.get("cwd") or os.getcwd()
-        if data["tool_name"] in ("Write", "Edit"):
-            path = data["tool_input"]["file_path"]
-            if data["hook_event_name"] == "PostToolUse":
-                record_author(path, data.get("agent_id"), cwd)
-            elif all(review_dir_entry(Path(cwd, path).resolve())):
-                hook_lib.deny(
-                    "The review author log is written by this hook only; "
-                    "write the review file itself."
-                )
-            return
         if data["tool_name"] != "Bash":
             return
         command = data["tool_input"]["command"]
         if data["hook_event_name"] == "PreToolUse":
             pre(
                 command,
-                cwd,
                 data["tool_input"].get("run_in_background") is True,
+                data.get("session_id"),
                 data.get("agent_id"),
             )
         elif data["hook_event_name"] == "PostToolUse":

@@ -26,12 +26,15 @@ until that is resolved.
 - Determine the durable outputs and whether the program overwrites,
   truncates, appends, checkpoints, or writes a temporary file before
   publishing a result.
-- For a job expected to run over about an hour, pass the compute gate in
-  `workflow-orchestration` step 5 first (profile at production size,
-  then a fresh-subagent review file, written with the Write tool:
-  `compute-guard` records its author and refuses a review authored by
-  the launcher; a shell-written review has no author and fails), and do
-  not edit the code it imports while it runs.
+- For a job expected to run over about an hour, review before launching:
+  profile one unit at production size, then give a fresh subagent the
+  imported modules and that profile, asking for bugs and cheap speedups
+  (batching, device placement, grid size against information gained,
+  vectorization, caching). Apply or reject each with a reason. Then do
+  not edit the code the job imports while it runs. Why: a batch of about
+  25 hours had to be rerun for defects a review then found.
+  `compute-guard` states this once per session, by refusing the first
+  detached launch; for a shorter job, re-issue the command.
 
 ## Long jobs: launch detached and return
 

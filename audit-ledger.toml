@@ -503,6 +503,5 @@ finding_id = "8411aa0c1814"
 note = """
 The thread-cap denial echoes the command the agent itself issued. The
 busy-machine report carries only numeric CPU usage and process IDs. The
-compute gate compares the git HEAD and review-file contents and uses a fixed
-reason.
+detached-launch denial is a fixed string.
 """

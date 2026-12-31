@@ -96,7 +96,9 @@ def stop(data, recorder, state, required, events, handoff_on_stop):
     if handoffs and handoffs[-1] == state.state:
         return
     key = cycle(state.branch, events)
-    if hook_lib.claim_for("review-gate", data.get("session_id"), None, key):
+    if hook_lib.claim_for(
+        "review-gate", data.get("session_id"), None, key, fallback=True
+    ):
         print(
             json.dumps(
                 {
@@ -139,7 +141,11 @@ def not_evaluated(data, event, why, key, git_dir, probe):
         event == "Stop"
         and not data.get("stop_hook_active")
         and hook_lib.claim_for(
-            "review-gate", data.get("session_id"), None, f"unevaluated\0{key}"
+            "review-gate",
+            data.get("session_id"),
+            None,
+            f"unevaluated\0{key}",
+            fallback=True,
         )
     ):
         print(

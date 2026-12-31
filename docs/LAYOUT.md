@@ -399,9 +399,10 @@ Codex usage carries no prices, so it never estimates a cost.
 - `hooks/poll-guard.py` -- denies a subagent's sleep-polling Bash call
   (the docstring has the measured case and the rules).
 - `hooks/compute-guard.py` -- denies uncapped `pytest -n` (with the
-  capped command to re-issue), asks before a benchmark on a loaded
-  machine, and notes a test run over 120 s (the docstring has the
-  measured case).
+  capped command to re-issue), denies a session's first detached launch
+  once with the review criterion for long jobs, and notes a benchmark on
+  a loaded machine and a test run over 120 s. It never asks the user
+  (the docstring has the measured case).
 - `hooks/review-gate.py` -- blocks a main-session Stop on a branch ahead
   of the default until a local review, a simplification starting from
   the reviewed state and a verification of its result (narrative and
