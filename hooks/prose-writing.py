@@ -41,11 +41,9 @@ outside this repo and outside its checks, so a hook that needs only the
 stdlib keeps working when that file is stale.
 """
 
-import fnmatch
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path, PurePosixPath
 
 import hook_lib
@@ -92,36 +90,6 @@ EXCLUDED_STEMS = frozenset(
     }
 )
 
-# Generated output, dependencies, agent configuration, and session-scoped
-# scaffolding. `build/` matters most for these projects: a Snakemake pipeline
-# writes .tex into it, and advising a rewrite of a generated file is worse
-# than useless. `.claude/` matters because agent and command definitions are
-# Markdown but are configuration -- advising the writing skills while someone
-# authors a hook is the same noise EXCLUDED_NAMES exists to prevent.
-EXCLUDED_PATHS = (
-    # One level, not two: `*/skills/*/*` let a flat `skills/foo.md` through.
-    "*/skills/*",
-    "*/.claude/*",
-    "*/.codex/*",
-    "*/memory/*",
-    "*/docs/superpowers/*",
-    "*/scratch/*",
-    # This harness directs agents to write throwaway files to a scratchpad
-    # path, so a jotted .md note there would otherwise spend the project's
-    # one advisory on a file nobody will read.
-    "*/scratchpad/*",
-    "*/_build/*",
-    "*/.github/*",
-    "*/.git/*",
-    "*/node_modules/*",
-    "*/site-packages/*",
-    "*/build/*",
-    "*/.pixi/*",
-    "*/.venv/*",
-    "*/.tox/*",
-    "*/.snakemake/*",
-)
-
 MESSAGE = (
     "About to write prose{target}. For a paper, talk, thesis, report or "
     "README, invoke the scientific-writing skill and name the genre. Run the "
@@ -140,16 +108,9 @@ def relevant(path: str) -> bool:
     is_readme = PurePosixPath(path).stem == "readme"
     if path.startswith(MASTER_REPO + "/") and not is_readme:
         return False
-    # Asked of the platform rather than pattern-matched, because the temp
-    # directory is /tmp, /private/tmp or /var/folders/... depending on the
-    # machine, and prose written there is by definition throwaway.
-    if path.startswith(hook_lib.resolve(tempfile.gettempdir()).lower() + "/"):
-        return False
     if PurePosixPath(path).stem in EXCLUDED_STEMS:
         return False
-    # fnmatchcase, not fnmatch: `path` is already lowercased, so fnmatch's
-    # platform-dependent normcase would be a second, invisible normalization.
-    return not any(fnmatch.fnmatchcase(path, p) for p in EXCLUDED_PATHS)
+    return not hook_lib.not_a_draft(path)
 
 
 def project_root(path: str) -> str:

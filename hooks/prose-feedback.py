@@ -42,14 +42,12 @@ Stdlib only: the interpreter that runs a hook is named in
 ~/.claude/settings.json, outside this repo and its checks.
 """
 
-import fnmatch
 import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -67,36 +65,6 @@ MASTER_REPO = hook_lib.resolve(
 ).lower()
 SUFFIXES = (".tex", ".typ")
 
-# Generated output, dependencies, agent configuration, and session-scoped
-# scaffolding. `build/` matters most for these projects: a Snakemake pipeline
-# writes .tex into it, and advising a rewrite of a generated file is worse
-# than useless. The rest are kept in step with prose-writing.py's list, so
-# the two hooks agree on what counts as a draft. prose-writing.py's stem
-# screen is not copied: every stem on it (readme, todo, ...) names a Markdown
-# or text file, never a .tex or .typ.
-EXCLUDED_PATHS = (
-    # One level, not two: `*/skills/*/*` let a file directly in skills/ through.
-    "*/skills/*",
-    "*/.claude/*",
-    "*/.codex/*",
-    "*/memory/*",
-    "*/docs/superpowers/*",
-    "*/scratch/*",
-    # This harness directs agents to write throwaway files to a scratchpad
-    # path, and measuring a file nobody will read is noise.
-    "*/scratchpad/*",
-    "*/_build/*",
-    "*/.github/*",
-    "*/.git/*",
-    "*/node_modules/*",
-    "*/site-packages/*",
-    "*/build/*",
-    "*/.pixi/*",
-    "*/.venv/*",
-    "*/.tox/*",
-    "*/.snakemake/*",
-)
-
 # Codex's apply_patch carries the patch text where Bash carries a command, and
 # names each file it writes in a header line. "Move to" is the file that
 # exists afterwards when an update renames.
@@ -112,14 +80,7 @@ def relevant(path: str) -> bool:
     # sibling directory like "agent-config-other".
     if path.startswith(MASTER_REPO + "/"):
         return False
-    # Asked of the platform rather than pattern-matched, because the temp
-    # directory is /tmp, /private/tmp or /var/folders/... depending on the
-    # machine, and prose written there is by definition throwaway.
-    if path.startswith(hook_lib.resolve(tempfile.gettempdir()).lower() + "/"):
-        return False
-    # fnmatchcase, not fnmatch: `path` is already lowercased, so fnmatch's
-    # platform-dependent normcase would be a second, invisible normalization.
-    return not any(fnmatch.fnmatchcase(path, p) for p in EXCLUDED_PATHS)
+    return not hook_lib.not_a_draft(path)
 
 
 SCRIPTS = Path(os.path.realpath(__file__)).resolve().parent.parent / "scripts"

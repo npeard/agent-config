@@ -245,6 +245,49 @@ def resolve(path: str) -> str:
     return os.path.realpath(os.path.normpath(path)).replace(os.sep, "/")
 
 
+# Generated output, dependencies, agent configuration, and session-scoped
+# scaffolding: prose-shaped files that are nobody's draft. `build/` matters
+# most, since a Snakemake pipeline writes .tex into it, and advising a rewrite
+# of a generated file is worse than useless. `.claude/` matters because agent
+# and command definitions are Markdown but are configuration.
+NOT_A_DRAFT = (
+    # One level, not two: `*/skills/*/*` let a flat `skills/foo.md` through.
+    "*/skills/*",
+    "*/.claude/*",
+    "*/.codex/*",
+    "*/memory/*",
+    "*/docs/superpowers/*",
+    "*/scratch/*",
+    # The harness directs agents to write throwaway files to a scratchpad path.
+    "*/scratchpad/*",
+    "*/_build/*",
+    "*/.github/*",
+    "*/.git/*",
+    "*/node_modules/*",
+    "*/site-packages/*",
+    "*/build/*",
+    "*/.pixi/*",
+    "*/.venv/*",
+    "*/.tox/*",
+    "*/.snakemake/*",
+)
+
+
+def not_a_draft(path: str) -> bool:
+    """True if a resolved, lowercased path is throwaway, generated or config."""
+    import fnmatch
+    import tempfile
+
+    # Asked of the platform rather than pattern-matched, because the temp
+    # directory is /tmp, /private/tmp or /var/folders/... depending on the
+    # machine, and prose written there is by definition throwaway.
+    if path.startswith(resolve(tempfile.gettempdir()).lower() + "/"):
+        return True
+    # fnmatchcase, not fnmatch: `path` is already lowercased, so fnmatch's
+    # platform-dependent normcase would be a second, invisible normalization.
+    return any(fnmatch.fnmatchcase(path, p) for p in NOT_A_DRAFT)
+
+
 def stamp_dir(name: str) -> Path:
     """Where a hook's markers live, namespaced per user.
 
