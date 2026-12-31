@@ -7,12 +7,12 @@ the prompt cache is cold, so the whole context is written again at full
 price. Past a few hundred thousand tokens a fresh agent that reads a report
 file is cheaper on every turn.
 
-Both costs were measured: workflow-orchestration examples.md cases 1
-(resumes after a session-limit reset) and 2 (fix rounds resumed into one
-agent).
+Both costs were measured. After a session-limit reset, four resumes found a
+cold cache and rewrote 373k to 722k tokens each. Elsewhere one implementer grew
+from 44k to 366k context in its first run and about 100k more per resumed fix
+round, until the user stopped it at 724k.
 
-This denies rather than advises: the rule already exists in the
-orchestration skill and a resume is one message away. It only acts when the
+This denies rather than advises: a resume is one message away. It only acts when the
 target resolves, by id or spawn name, to a subagent transcript on disk, so a
 message to `main` or any other name passes untouched -- blocking ordinary
 messaging would be worse than the bug.

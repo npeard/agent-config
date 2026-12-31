@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # claude-hook: PreToolUse Write|Edit|Bash
-"""Name the writing spine when a prose file is about to be written.
+"""Name the writing skills when a prose file is about to be written.
 
 The skill descriptions alone are a weak trigger for prose work, because the
 task rarely announces itself as writing -- it says "tighten section 3", and
-the coding spine is what gets reached for. This fires on the file instead of
+a coding workflow is what gets reached for. This fires on the file instead of
 on the phrasing.
 
 PreToolUse rather than PostToolUse because the advisory is worth most before
@@ -96,7 +96,7 @@ EXCLUDED_STEMS = frozenset(
 # scaffolding. `build/` matters most for these projects: a Snakemake pipeline
 # writes .tex into it, and advising a rewrite of a generated file is worse
 # than useless. `.claude/` matters because agent and command definitions are
-# Markdown but are configuration -- advising the writing spine while someone
+# Markdown but are configuration -- advising the writing skills while someone
 # authors a hook is the same noise EXCLUDED_NAMES exists to prevent.
 EXCLUDED_PATHS = (
     # One level, not two: `*/skills/*/*` let a flat `skills/foo.md` through.
@@ -123,13 +123,12 @@ EXCLUDED_PATHS = (
 )
 
 MESSAGE = (
-    "About to write prose{target}. Invoke the writing-orchestration skill "
-    "for the spine. For a paper, talk, thesis or README also invoke "
-    "scientific-writing, naming the genre, to draft. Run the humanizer skill "
-    "last as a lint. Do not invent a number, citation, reference, or "
+    "About to write prose{target}. For a paper, talk, thesis, report or "
+    "README, invoke the scientific-writing skill and name the genre. Run the "
+    "humanizer skill last as a lint. Do not invent a number, citation, reference, or "
     "attribution: that is the one error a reader cannot check for you. "
-    "After each .tex or .typ edit, prose-feedback reports forward references "
-    "and sentence counts; a revision should cut sentences, not add them."
+    "A revision should cut sentences, not add them; prose-metrics counts them "
+    "before and after."
 )
 
 

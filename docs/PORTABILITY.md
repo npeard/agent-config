@@ -99,9 +99,9 @@ covered by the repository's existing description and evidence audits.
 
 1. Preserve one semantic definition. Adapters translate paths, event
    schemas, tool names, and model vocabulary only.
-2. Keep optional accelerators optional. A workflow may use Superpowers
-   or a host review facility when installed, but must either declare
-   that requirement or provide a fallback.
+2. Keep optional accelerators optional. A skill may use a host review
+   facility when installed, but must either declare that requirement or
+   provide a fallback.
 3. Fail visibly when a host cannot provide a capability. Do not report
    an installation or analytics check as passing when its provider is
    absent.

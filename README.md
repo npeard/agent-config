@@ -12,15 +12,12 @@ waste the most time and money.
 ## Goals
 
 - **Reuse good tools rather than rebuild them.** Where a maintained tool
-  already does the job, this repo points to it. The workflow names the
-  [superpowers](https://github.com/obra/superpowers) skills for
-  brainstorming, planning and code review instead of carrying copies of
-  its own; what lives here fills the gaps those tools leave.
-- **Encode durable process, not implementation detail.** How to scope a
-  task, when to stop and ask, what counts as evidence, how a reader
-  judges a paper: these hold whichever model or tool carries them out.
-  Advice about one tool's quirks goes stale as tools improve, so it is
-  kept out of the always-loaded guidance.
+  already does the job, this repo points to it: code review is the
+  host's own command. What lives here fills the gaps those tools leave.
+- **State criteria, not process.** When to stop and ask, what counts as
+  evidence, how a reader judges a paper: these hold whichever model or
+  tool carries them out. How to plan and delegate the work is left to
+  the model.
 - **Leave mechanical checks to machines.** Anything a script can check
   -- formatting, a non-ASCII character, a subagent dispatched without a
   model, a stale installation -- is checked by a hook, a pre-commit gate
@@ -30,13 +27,10 @@ waste the most time and money.
 
 ## What you get
 
-- **Hand off a whole task.** The agent follows one sequence --
-  understand, specify, branch, implement (with subagents for the larger
-  pieces), verify, review, integrate -- built on
-  [superpowers](https://github.com/obra/superpowers). It stops for you
-  at the finished spec and at the final report, and works on its own in
-  between. Papers and thesis chapters run the same sequence, with a
-  reader rather than a test as the judge.
+- **Hand off a whole task.** The agent stops for you at the spec and at
+  the final report, and works on its own in between. It plans the work
+  itself; the guidance fixes only the stops, one code review per spec,
+  and how a branch is merged.
 - **Hooks for the expensive mistakes.** An instruction in a prompt can
   be ignored; a hook cannot. One refuses a subagent dispatch that names
   no model, so a delegated search never silently runs on the most
@@ -53,10 +47,10 @@ waste the most time and money.
   spend.
 - **Writing help that checks as well as advises.** Skills cover
   scientific papers, talks and thesis chapters, equations, Typst, and
-  removing AI-sounding prose. After each LaTeX or Typst edit a hook
-  reports sentence length, forward references and inline equations long
-  enough to need a display line, and another blocks plain-text math such
-  as `3pi/2` in a figure label.
+  removing AI-sounding prose. After a LaTeX or Typst edit a hook flags
+  over-long sentences, forward references and inline equations that need
+  a display line, and another blocks plain-text math such as `3pi/2` in
+  a figure label.
 - **Know-how for research code.** Stopping and restarting long GPU jobs
   without orphaned processes or overwritten results, keeping a session
   to its share of the machine, and editing notebooks reliably -- the
@@ -73,19 +67,7 @@ waste the most time and money.
 ## Install
 
 You need [Pixi](https://pixi.sh), [Git](https://git-scm.com), and
-[Claude Code](https://claude.com/claude-code) or Codex. The installer
-fetches the workflow procedures from obra/superpowers at one pinned
-commit (`SUPERPOWERS_REV` in `scripts/installation_contract.py`) into
-`~/.agents/agent-config-dependencies/`, verifies it, and links each
-skill as `agent-config-superpowers-<name>` for both hosts. No
-marketplace plugin is needed; an installed Claude plugin is left alone.
-Resolve a procedure name to its pinned file with
-`scripts/workflow_procedure.py superpowers:<name>`.
-
-Local review needs no plugin: Claude Code's bundled `/code-review`, or
-on Codex `review-gate-record review`, which runs `codex review` at the
-reviewer role's tier. `codex review` ignores untracked files, so
-`review` refuses while any exist; `git add -N` them first.
+[Claude Code](https://claude.com/claude-code) or Codex.
 
 Then clone the repo and run the installer (macOS and Linux):
 
@@ -94,10 +76,7 @@ git clone https://github.com/npeard/agent-config.git
 agent-config/install.sh
 ```
 
-To update, `git pull` and run the installer again. `pixi run preflight`
-reports a missing or stale pinned workflow checkout and names the
-repair. A repeat install reuses a verified checkout, so it works
-offline.
+To update, `git pull` and run the installer again.
 
 ### Run a tagged release
 
@@ -129,27 +108,11 @@ git checkout --detach vNEW
 ./install.sh
 ```
 
-**Roll back** in two steps, and in this order. The newer installer first
-removes the pinned workflow links only it knows about
-(`agent-config-superpowers-<name>` links into the dependency store;
-other links with that prefix are kept). Then the older release's
-installer converges native skill links and hook registrations back to
-its own set. Skipping the first step leaves the newer release's workflow
-links behind, because the older installer cannot tell them from yours.
-`--remove-workflow` needs no network.
-
-```
-./install.sh --remove-workflow    # still on vNEW
-git checkout --detach vOLD
-./install.sh
-```
-
-**If installing the newer tag fails** to fetch its pinned dependency,
-the installer stops before changing guidance, skills or hooks, so the
-previous release's registrations stay active. They now run the newer
-tag's files, because the clone has already moved. Either rerun
-`./install.sh` once the network is back, or restore the previous release
-with the rollback steps above.
+**Roll back** the same way: check out the older tag and run its
+installer. Upgrading from v0.1.16 or earlier removes the
+`agent-config-superpowers-<name>` skill links those releases made; the
+checkout they pointed to, `~/.agents/agent-config-dependencies/`, is
+left for you to delete.
 
 Each install or transition leaves timestamped `.bak` copies of the
 generated `~/.codex/AGENTS.md` and `~/.claude/settings.json` (v0.1.12
@@ -164,6 +127,9 @@ On a new machine, also:
 - **On macOS, put `code` on PATH** with VS Code's "Shell Command:
   Install 'code' command in PATH". The extension check finds the CLI
   inside the app bundle without it, but your shell does not.
+- **Set `review_model` in `~/.codex/config.toml`** to the model in
+  `codex/agents/reviewer.toml`; otherwise `codex review` runs at the
+  session's model.
 - **Codex hooks need trusting once in Codex's `/hooks`.** Preflight
   cannot see that trust, so it keeps warning until Codex is installed
   and you have done it.
@@ -252,16 +218,6 @@ That installs the five gates above as commands, plus
 - `jupyter-mcp --port PORT --token TOKEN --timeout SECONDS --root DIR`
   -- starts JupyterLab and prints the `claude mcp add` command that
   connects Claude Code to it.
-- `review-gate-record [-C DIR] [--from STATE] KIND` -- records a
-  completed local review, simplification, verification or hand-off
-  against the tree state it covered, for the review-gate hook on either
-  host; `review` runs Codex's local review at the tier in the installed
-  `$CODEX_HOME/agents/reviewer.toml` (generated from the repo's
-  `codex/agents/reviewer.toml`) and records it. `code-review`,
-  `simplify` and `verify` records require `--from` the state the step
-  saw (`review-gate-record snapshot`). Outside a project that pins
-  agent-config, run it as
-  `pixi run --manifest-path ~/.agents/agent-config/pixi.toml review-gate-record -C "$PWD" ...`.
 
 Every command takes `--help`. Its name and options are the compatibility
 promise; anything else in `scripts/` may change between versions. To

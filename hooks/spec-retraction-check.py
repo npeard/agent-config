@@ -2,7 +2,7 @@
 # claude-hook: PreToolUse Write|Edit
 """Catch retraction-shaped language in a spec, at the moment the spec is written.
 
-`AGENTS.md` and the `writing-orchestration` skill both already say "a
+`AGENTS.md` and the `scientific-writing` skill both already say "a
 correction replaces the claim it corrects". The rule is clearly written, it is
 in two places, and it was still violated twice in one branch -- because it
 binds the *spec stage*, and nothing reviews a spec.
@@ -12,8 +12,7 @@ a rule. A spec said "Specific claims to retract or rewrite" and listed nine
 claims to retract. Every downstream agent complied correctly and produced a
 report with retraction subsections in it. Three separate standards-and-spec
 reviews passed it, because each checked the diff against the spec, and the
-spec was the defect. The skill even names this exact scenario as its worked
-example. Restating the rule a third time would change nothing; the gap is that
+spec was the defect. Restating the rule a third time would change nothing; the gap is that
 the orchestrator writes the brief with no check between intention and handoff.
 
 So this fires on a *spec* file, not a prose file (hooks/prose-writing.py owns
@@ -54,13 +53,12 @@ from pathlib import Path
 
 import hook_lib
 
-# Where specs live. `docs/superpowers/` is the writing-plans convention; the
-# other two catch projects that keep them elsewhere. Matched as a path
-# fragment rather than a prefix so it works from any checkout.
-SPEC_DIR_FRAGMENTS = ("/docs/superpowers/", "/docs/specs/", "/specs/")
+# Where specs live: `scratch/` per AGENTS.md, and the places projects kept them
+# before. Matched as a path fragment rather than a prefix so it works from any
+# checkout.
+SPEC_DIR_FRAGMENTS = ("/scratch/", "/docs/superpowers/", "/docs/specs/", "/specs/")
 
-# A filename ending this way is a spec wherever it sits, which covers the
-# orchestrator that writes one into a scratch directory.
+# A filename ending this way is a spec wherever it sits.
 SPEC_STEM_SUFFIXES = ("-spec", "_spec", "-plan", "_plan")
 
 # Instruction-shaped retraction language. The distinction this tries to draw
@@ -104,8 +102,7 @@ who held it will see it. If this spec is only recording an earlier finding as \
 background rather than instructing a deliverable, this is a false positive -- \
 carry on.
 
-See the writing-orchestration skill, which carries the orchestrator's half of \
-this rule, and CODING_STANDARDS.md rule 11 for the author-facing half.\
+See CODING_STANDARDS.md rule 11.\
 """
 
 

@@ -27,36 +27,33 @@ Weigh that cost against the value a line provides:
 
 ## General Workflow
 
-When orchestrating a task -- as opposed to executing one phase of a plan
-someone else owns -- invoke the `workflow-orchestration` skill before
-anything else; it carries the spine from preflight to integration, how
-to brief a subagent, and when to stop. A subagent running a single phase
-should not load it. Code, whose correctness a test asserts, follows that
-spine; prose -- LaTeX, Markdown, a paper or chapter -- whose correctness
-a reader judges, substitutes `writing-orchestration`. Classification
-picks the spine, not the toolbox: invoke a skill by the pattern you are
-fixing, not by file extension.
+How to plan, delegate and sequence a task is yours to decide. These
+points are fixed:
 
-This repository's installer pins the named `superpowers:` procedures. On
-a host without the superpowers plugin (Codex), run
-`python scripts/workflow_procedure.py <name>` in this agent-config
-checkout and follow the SKILL.md whose path it prints.
-
-Before every hand-off, follow-ups included: one local code review at
-high effort over the whole branch, then verification of the final tree.
-Beyond a small change, or for long compute, published claims or a shared
-interface, run the full sequence: re-review fixes at medium, correctness
-only, and `simplify-changes` before verifying. The `review-gate` hook
-measures the size and blocks a hand-off that lacks its steps.
-
-Stop for me at only two points: the spec, which for bounded work is a
-short design in chat, and the final report. Between them act
-autonomously, overriding the other stops in `brainstorming` and
-`writing-plans`. Break out early only for a genuine design bifurcation,
-a spec proven unmeetable, speculative performance work (below), or an
-irreversible or outward-facing action. Neither uncertainty nor a
-question with a viable "ship as-is" answer qualifies: state the
-assumption, continue, raise it in the final report.
+- **Stop for me at only two points:** the spec, which for bounded work
+  is a short design in chat, and the final report. For larger work the
+  spec names a success metric: a number with its baseline, or a named
+  artifact. Between the two, act autonomously. Break out early only for
+  a genuine design bifurcation, a spec proven unmeetable, speculative
+  performance work (below), or an irreversible or outward-facing action.
+  Neither uncertainty nor a question with a viable "ship as-is" answer
+  qualifies: state the assumption, continue, raise it in the final
+  report.
+- **Work on a feature branch,** one logical change per commit, with the
+  why in the message.
+- **One code review per spec,** when it is fully implemented and before
+  the final report: commit, then run it at high effort over the whole
+  branch (`/code-review`; on Codex,
+  `codex review --base <default branch>`, run escalated, since a sandbox
+  failure means nothing was reviewed). Check each finding against the
+  code before fixing it, then run the tests on the final tree. Phases,
+  fixes and follow-ups get tests, not another review, unless one
+  rewrites the logic; then review only that diff. A trivial change needs
+  no review.
+- **Once I approve the final report,** merge with `git merge --no-ff`,
+  push, confirm CI and delete the branch. Open a PR only when I ask.
+- **Prose** -- a paper, talk, thesis, report or README -- follows
+  `scientific-writing`, with `humanizer` as the last pass.
 
 ## Agent evolution
 
@@ -150,8 +147,7 @@ changes there and not here.
 
 ## Repo hygiene
 
-- Gitignore `docs/superpowers/` (and any local `scratch/`) in every
-  project. Brainstorming specs and execution plans are session-scoped
-  scaffolding -- durable rationale belongs in commit messages, PR
-  descriptions, and code comments, where it can't drift out of sync with
-  the code.
+- Gitignore a local `scratch/` in every project and keep specs, plans
+  and other session-scoped scaffolding there -- durable rationale
+  belongs in commit messages, PR descriptions, and code comments, where
+  it can't drift out of sync with the code.

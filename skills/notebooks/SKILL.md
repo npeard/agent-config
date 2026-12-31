@@ -80,7 +80,7 @@ Check in this order:
    `jupyter` is absent, set it up:
 
    a. `jupyter-mcp` is one of agent-config's exported tools, so the
-   project's environment must carry it (README, "Using these tools from
+   project's environment must carry it (README, "Use the gates in
    another project"); without it the call is "command not found". With
    that environment active (e.g. via `pixi shell`), run
    `jupyter-mcp --port 8889 --token <tok> --timeout 60 --root <repo>`.
@@ -209,7 +209,7 @@ relaxed on purpose, because the user's next act is editing this file:
   it (examples.md case 1).
 
 A method change in one cell reaches every figure and section that shares
-the method, as `writing-orchestration` states for reports.
+the method, as `scientific-writing/reports.md` states for reports.
 
 Core library code called *from* the notebook stays strict. The carve-out
 covers the notebook's own cells.

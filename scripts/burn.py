@@ -22,10 +22,8 @@ the point of having an instrument rather than an anecdote:
                             trend to zero. Non-zero means the hook is not
                             firing (it has been unregistered, or the agent
                             type is one it deliberately skips).
-  review rounds per session The step 6 loop was scoped to the fix diff and
-                            to correctness findings; if rounds per session
-                            do not fall from the 3-5 observed before that
-                            change, the change did not work.
+  review rounds per session One review per spec is the rule; a mean well
+                            above that is review cycling, seen at 3-5.
 
 It also reports the *shape* of read-only shell output, not only its share.
 The share said reading was 50% of what entered context on 2026-09-04; it
@@ -133,8 +131,8 @@ RUNNER = re.compile(
     r"latexmk|pdflatex|cmake|tox|nox)\b"
 )
 
-# Skills whose invocation is a review round. Counted per session as the
-# convergence signal for the step 6 loop.
+# Skills whose invocation is a review round. Counted per session to
+# show review cycling.
 REVIEW_SKILLS = frozenset(
     {
         "code-review",
@@ -867,7 +865,7 @@ def render(sessions: dict[str, Burn], since: str, show_sessions: bool) -> None:
     if rounds:
         print(
             f"  review rounds per session: mean {sum(rounds) / len(rounds):.1f}, "
-            f"max {max(rounds)}  (3-5 before step 6 was scoped)"
+            f"max {max(rounds)}  (3-5 was review cycling)"
         )
     else:
         print("  review rounds per session: none recorded")

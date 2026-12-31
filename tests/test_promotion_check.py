@@ -383,9 +383,7 @@ def registered_argv(host, filename, monkeypatch):
 
     platform = register_codex_hooks.platform_paths
     monkeypatch.setattr(platform, "interpreter", lambda _: sys.executable)
-    return shlex.split(
-        register_codex_hooks.command_for(HOOK.parent.parent, filename, ())
-    )
+    return shlex.split(register_codex_hooks.command_for(HOOK.parent.parent, filename))
 
 
 def run_registered(argv, command, event, cwd):
@@ -408,7 +406,7 @@ def run_registered(argv, command, event, cwd):
     ("filename", "event", "target", "message"),
     [
         ("promotion-check.py", "PostToolUse", "CLAUDE.md", "master AGENTS.md"),
-        ("prose-writing.py", "PreToolUse", "chapter.tex", "writing-orchestration"),
+        ("prose-writing.py", "PreToolUse", "chapter.tex", "scientific-writing"),
     ],
 )
 def test_registered_command_loads_shared_parser(
@@ -428,4 +426,4 @@ def test_prose_writing_ignores_a_heredoc_body_after_compound_punctuation(
     decoy = "(true);(true)&&(cat)> out.bin <<EOF\nbody > chapter.tex\nEOF"
     real = "(true);(true)&&(cat)> chapter.tex <<EOF\nbody\nEOF"
     assert run_registered(argv, decoy, "PreToolUse", tmp_path) == ""
-    assert "writing-orchestration" in run_registered(argv, real, "PreToolUse", tmp_path)
+    assert "scientific-writing" in run_registered(argv, real, "PreToolUse", tmp_path)

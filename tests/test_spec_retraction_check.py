@@ -140,8 +140,9 @@ class TestSpecDetection:
             "/home/u/p/docs/superpowers/x-spec.md",
             "/home/u/p/docs/specs/thing.md",
             "/home/u/p/specs/thing.md",
-            "/home/u/p/scratch/feature-spec.md",
-            "/home/u/p/scratch/feature_plan.md",
+            "/home/u/p/scratch/report-revision.md",
+            "/home/u/p/notes/feature-spec.md",
+            "/home/u/p/notes/feature_plan.md",
         ],
     )
     def test_recognized_as_spec(self, path: str, tmp_path: Path):

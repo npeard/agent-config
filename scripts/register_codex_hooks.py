@@ -35,22 +35,19 @@ class HookSpec:
     filename: str
     event: str
     matcher: str | None
-    args: tuple[str, ...]
     timeout: int = 10
 
 
 CODEX_HOOKS = (
-    HookSpec("task-list.py", "SessionStart", None, ()),
+    HookSpec("task-list.py", "SessionStart", None),
     # Codex applies a SessionStart matcher to `source`, as Claude Code does, so
     # resume and compact do not re-inject what cannot change mid-session.
-    HookSpec("environment-drift.py", "SessionStart", "startup", ()),
-    HookSpec("prose-writing.py", "PreToolUse", "apply_patch|Bash", ()),
-    HookSpec("spawn-agent-model.py", "PreToolUse", ".*spawn_agent", ()),
-    HookSpec("promotion-check.py", "PostToolUse", "apply_patch|Bash", ()),
-    HookSpec("prose-feedback.py", "PostToolUse", "apply_patch|Bash", ()),
-    HookSpec("notify.py", "Stop", None, ()),
-    # No UserPromptSubmit in Codex, so Stop marks the hand-off.
-    HookSpec("review-gate.py", "Stop", None, ("--handoff-on-stop",)),
+    HookSpec("environment-drift.py", "SessionStart", "startup"),
+    HookSpec("prose-writing.py", "PreToolUse", "apply_patch|Bash"),
+    HookSpec("spawn-agent-model.py", "PreToolUse", ".*spawn_agent"),
+    HookSpec("promotion-check.py", "PostToolUse", "apply_patch|Bash"),
+    HookSpec("prose-feedback.py", "PostToolUse", "apply_patch|Bash"),
+    HookSpec("notify.py", "Stop", None),
 )
 _DECLARED_REPO = REPO
 
@@ -62,12 +59,11 @@ def declared_hooks(repo: Path) -> tuple[HookSpec, ...]:
     return CODEX_HOOKS
 
 
-def command_for(repo: Path, filename: str, args: tuple[str, ...]) -> str:
+def command_for(repo: Path, filename: str) -> str:
     """Return the quoted, absolute command value for a hook."""
     repo = Path(repo).resolve()
     script = (repo / "hooks" / filename).resolve()
-    tail = "".join(f" {arg}" for arg in args)
-    return f'"{platform_paths.interpreter(repo)}" "{script}"{tail}'
+    return f'"{platform_paths.interpreter(repo)}" "{script}"'
 
 
 def _paths_in(command: object) -> list[Path]:
@@ -92,7 +88,7 @@ def _owned(handler: object, repo: Path) -> bool:
 def _handler(repo: Path, spec: HookSpec) -> dict[str, object]:
     return {
         "type": "command",
-        "command": command_for(repo, spec.filename, spec.args),
+        "command": command_for(repo, spec.filename),
         "timeout": spec.timeout,
     }
 

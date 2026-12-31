@@ -44,3 +44,22 @@ absent; for the orphans, follow the interruption rules in `SKILL.md`.
 cited. Agents trained dense networks on CPU for no reason.
 
 **What to do:** use the GPU, or stop and say why not.
+
+### 5. Long compute launched on unreviewed code
+
+**What happened:** sector-solver code went straight to cost measurement.
+Reading and profiling then found every momentum sector paying a needless
+certification solve, all 24 sector matrices held at once, a correlator
+holding about 134 full vectors (5.8 GB), and a missing complex conjugate
+in a fidelity formula -- all review-findable. A census on that code
+would have been about 180 h of output from code about to change. An L =
+20 benchmark hid the cost an L = 24 profile exposed.
+
+A later doqs batch (~25 h over three stages) ran after only a per-task
+review and a production-size profile. The whole-branch review afterwards
+found a gain ratio wrong under truncated CG, no stall exit (up to 1490
+of 2000 iterations wasted) and a hot loop refactoring the same band per
+ket -- a re-run.
+
+**What to do:** profile at production size, review the whole of the code
+the job imports, then launch with it frozen.

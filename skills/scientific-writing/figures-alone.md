@@ -6,14 +6,14 @@ asked, and be convinced by what the figures show. If two readers who see
 the figures alone cannot, the paper is telling them in prose rather than
 showing them.
 
-The orchestrator runs it at step 6 of `writing-orchestration`, once per
-draft of the whole document: one designer per question (section 4), then
-four reads (Reader 1 twice, Reader 2 twice), then one scorer. Each goes
-to a fresh subagent on a Sonnet-tier model, since Haiku runs disagreed
-on 4 of 14 questions and under-reported extras about twofold; none may
-have written or reviewed the draft. No reader sees text outside the
-figures and captions (body, abstract, intro answers). Caption leads
-state results, so readers see them; overclaiming is out of scope.
+Run it once per draft of the whole document, before `humanizer`: one
+designer per question (section 4), then four reads (Reader 1 twice,
+Reader 2 twice), then one scorer. Each goes to a fresh subagent on a
+Sonnet-tier model, since Haiku runs disagreed on 4 of 14 questions and
+under-reported extras about twofold; none may have written or reviewed
+the draft. No reader sees text outside the figures and captions (body,
+abstract, intro answers). Caption leads state results, so readers see
+them; overclaiming is out of scope.
 
 **Input common to both readers:**
 

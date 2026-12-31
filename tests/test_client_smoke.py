@@ -51,7 +51,8 @@ print("MODEL_TEXT")
 sys.exit(int(env("EXIT") or 0))
 """.replace("MODEL_TEXT", MODEL_TEXT)
 
-ALL_HOOKS = "task-list|SessionStart|ran;review-gate|Stop|block"
+ALL_HOOKS = "task-list|SessionStart|ran"
+SKILLS = [p.parent.name for p in (REPO_ROOT / "skills").glob("*/SKILL.md")]
 
 
 def launcher(bin_dir: Path, name: str, target: str, body: str | None) -> None:
@@ -69,7 +70,7 @@ def home(tmp_path: Path) -> Path:
     """A home whose skill links are all present and whose Codex hooks are trusted."""
     home = tmp_path / "home"
     for directory in installation_contract.skill_destinations(home):
-        for name in client_smoke.workflow_skills():
+        for name in SKILLS:
             (directory / name).mkdir(parents=True)
             (directory / name / "SKILL.md").write_text("---\nname: x\n---\n")
     trust_codex(home, approved=True)
@@ -83,14 +84,10 @@ def trust_codex(home: Path, approved: bool) -> None:
     hooks = {
         "hooks": {
             "SessionStart": [{"hooks": [{"command": "python hooks/task-list.py"}]}],
-            "Stop": [
-                {"hooks": [{"command": "python hooks/notify.py"}]},
-                {"hooks": [{"command": "python hooks/review-gate.py"}]},
-            ],
         }
     }
     hooks_path.write_text(json.dumps(hooks))
-    keys = [f"{hooks_path}:session_start:0:0", f"{hooks_path}:stop:1:0"]
+    keys = [f"{hooks_path}:session_start:0:0"]
     state = "".join(
         f'[hooks.state."{key}"]\ntrusted_hash = "sha256:0"\n'
         for key in (keys if approved else [])
@@ -160,12 +157,11 @@ def test_both_hosts_pass_and_model_text_stays_in_the_log(hosts, capsys):
     assert Path(called["codex"]["cwd"]).resolve() == (logs / "codex" / "repo").resolve()
 
 
-def test_a_missing_block_fails_and_names_the_log(hosts, capsys):
-    code, _, lines, _ = hosts(capsys, claude={"trace": "task-list|SessionStart|ran"})
+def test_a_hook_that_did_not_run_fails_and_names_the_repair_and_log(hosts, capsys):
+    code, _, lines, _ = hosts(capsys, claude={})
     assert code == 1
-    assert statuses(lines)["claude review gate at Stop"] == "FAIL"
-    assert "session.log" in lines["FAIL  claude review gate at Stop"]
-    assert statuses(lines)["claude SessionStart hook"] == "PASS"
+    line = lines["FAIL  claude SessionStart hook"]
+    assert "install.py" in line and "settings.json" in line and "session.log" in line
     assert statuses(lines)["codex"] == "SKIP"
 
 
@@ -174,7 +170,7 @@ def test_untrusted_codex_hooks_are_reported_as_such(hosts, home, capsys):
     code, _, lines, _ = hosts(capsys, codex={})
     assert code == 1
     assert "hooks not trusted" in lines["FAIL  codex hooks trusted"]
-    assert "review-gate.py" in lines["FAIL  codex hooks trusted"]
+    assert "task-list.py" in lines["FAIL  codex hooks trusted"]
     assert statuses(lines)["codex hook checks"] == "SKIP"
 
 
@@ -321,7 +317,7 @@ def test_a_setup_failure_is_a_fail_check_and_the_other_host_still_runs(
     code, _, lines, _ = hosts(capsys, claude={}, codex={"trace": ALL_HOOKS})
     assert code == 1
     assert "git" in lines["FAIL  claude setup"]
-    assert statuses(lines)["codex review gate at Stop"] == "PASS"
+    assert statuses(lines)["codex SessionStart hook"] == "PASS"
 
 
 def test_an_unwritten_trace_file_is_a_fail_check(hosts, capsys, monkeypatch):
@@ -331,20 +327,6 @@ def test_an_unwritten_trace_file_is_a_fail_check(hosts, capsys, monkeypatch):
     code, _, lines, _ = hosts(capsys, claude={})
     assert code == 1
     assert "trace" in lines["FAIL  claude trace"]
-
-
-def test_the_unevaluable_block_fails_and_is_named(hosts, capsys):
-    unevaluable = "task-list|SessionStart|ran;review-gate|Stop|block-unevaluable"
-    code, _, lines, _ = hosts(capsys, claude={"trace": unevaluable})
-    assert code == 1
-    assert "block-unevaluable" in lines["FAIL  claude review gate at Stop"]
-
-
-def test_claude_hook_failures_name_the_install_repair(hosts, capsys):
-    _, _, lines, _ = hosts(capsys, claude={})
-    for name in ("claude SessionStart hook", "claude review gate at Stop"):
-        line = lines[f"FAIL  {name}"]
-        assert "install.py" in line and "settings.json" in line
 
 
 def test_the_skills_check_says_it_only_looks_at_the_install_dir(hosts, capsys):
@@ -393,17 +375,11 @@ def test_no_host_on_path_skips_and_passes(hosts, capsys):
 
 
 def test_missing_skills_name_the_repair(hosts, home, capsys):
-    shutil.rmtree(home / ".agents" / "skills" / "simplify-changes")
+    shutil.rmtree(home / ".agents" / "skills" / "humanizer")
     code, _, lines, _ = hosts(capsys, codex={"trace": ALL_HOOKS})
     assert code == 1
-    assert "simplify-changes" in lines["FAIL  codex skills installed"]
+    assert "humanizer" in lines["FAIL  codex skills installed"]
     assert "run install.py" in lines["FAIL  codex skills installed"]
-
-
-def test_workflow_skills_include_the_pinned_procedures_the_spine_names():
-    names = client_smoke.workflow_skills()
-    assert "simplify-changes" in names
-    assert "agent-config-superpowers-brainstorming" in names
 
 
 def hook(name: str, repo: Path, event: str) -> None:
@@ -422,21 +398,8 @@ def hook(name: str, repo: Path, event: str) -> None:
     )
 
 
-def test_the_real_hooks_trace_what_the_smoke_reads(tmp_path: Path):
-    """The smoke repo is one the gate applies to, and the real hooks write
-    the very lines the smoke looks for."""
+def test_the_real_hook_traces_what_the_smoke_reads(tmp_path: Path):
     repo = tmp_path / "repo"
     client_smoke.make_repo(repo)
     hook("task-list.py", repo, "SessionStart")
-    hook("review-gate.py", repo, "Stop")
-    assert client_smoke.traced(repo) == {
-        client_smoke.SESSION_STARTED,
-        client_smoke.GATE_BLOCK,
-    }
-
-
-def test_a_log_path_with_braces_does_not_break_the_repair_text(tmp_path):
-    log = tmp_path / "{x}" / "}session.log"
-    checks = client_smoke.hook_checks("claude", set(), "check {hook}; ", log)
-    fails = [c for c in checks if c.status == "FAIL"]
-    assert fails and all(str(log) in c.reason for c in fails)
+    assert client_smoke.traced(repo) == {client_smoke.SESSION_STARTED}

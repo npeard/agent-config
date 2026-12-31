@@ -1,5 +1,5 @@
 """What several hooks share: say-once markers, a shell tokenizer and splitter,
-deny/ask, and the opt-in hook trace.
+deny, and the opt-in hook trace.
 
 Not a hook: it carries no `# claude-hook:` marker, so the registrars skip it.
 The hooks `import hook_lib` plainly: both registrars run a hook as
@@ -297,23 +297,18 @@ def claim_for(name: str, session, agent, scope: str, *, fallback: bool) -> bool:
 
 
 TRACE_NAME = "agent-config-hook-trace"
-# Short, since a hook's own git calls share the host's 10 s hook timeout.
-GIT_PROBE_TIMEOUT = 1.5
 
 
-def trace_git_dir(cwd, *, probe: bool, timeout: float) -> "str | None":
+def trace_git_dir(cwd, *, timeout: float) -> "str | None":
     """Where `trace` should write for a session in `cwd`, or None.
 
     An ordinary checkout's `.git` directory needs no git call; a worktree
-    (where `.git` is a file) or a subdirectory asks git, unless `probe` is
-    False because git already stalled; `timeout` bounds that one call, and
-    each hook passes its own budget. Any failure just means no trace.
+    (where `.git` is a file) or a subdirectory asks git, within `timeout`.
+    Any failure just means no trace.
     """
     plain = Path(cwd) / ".git"
     if plain.is_dir():
         return str(plain)
-    if not probe:
-        return None
     import subprocess  # poll-guard imports this module and never traces
 
     try:
@@ -351,21 +346,16 @@ def trace(git_dir, hook: str, event: str, outcome: str) -> None:
         os.close(handle)
 
 
-def permission(decision: str, reason: str) -> None:
-    """Print the PreToolUse output that answers the tool call with `decision`."""
+def deny(reason: str) -> None:
+    """Refuse the PreToolUse tool call with `reason`."""
     print(
         json.dumps(
             {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
-                    "permissionDecision": decision,
+                    "permissionDecision": "deny",
                     "permissionDecisionReason": reason,
                 }
             }
         )
     )
-
-
-def deny(reason: str) -> None:
-    """Refuse the tool call with `reason`."""
-    permission("deny", reason)

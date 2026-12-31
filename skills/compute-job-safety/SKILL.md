@@ -31,10 +31,10 @@ until that is resolved.
   imported modules and that profile, asking for bugs and cheap speedups
   (batching, device placement, grid size against information gained,
   vectorization, caching). Apply or reject each with a reason. Then do
-  not edit the code the job imports while it runs. Why: a batch of about
-  25 hours had to be rerun for defects a review then found.
-  `compute-guard` states this once per session, by refusing the first
-  detached launch; for a shorter job, re-issue the command.
+  not edit the code the job imports while it runs. Worked case:
+  `examples.md` 5. `compute-guard` states this once per session, by
+  refusing the first detached launch; for a shorter job, re-issue the
+  command.
 
 ## Long jobs: launch detached and return
 

@@ -250,12 +250,9 @@ package -- Hayagriva is built in and reads `.bib`.
 
 ## Boundaries
 
-`writing-orchestration` owns the prose spine, the review axes and the
-ceremony table; this file owns markup and the mechanical half of its
-step 5. For a build DAG that fails, use
-`superpowers:systematic-debugging` -- that is a bug, not a markup
-question. A quantum circuit needs LaTeX/TikZ, so compile it separately
-and `image()` the PDF; see the `quantikz` skill.
+`scientific-writing` owns the prose and its review checks; this file
+owns markup and the build. A quantum circuit needs LaTeX/TikZ, so
+compile it separately and `image()` the PDF; see the `quantikz` skill.
 
 **Never rewrite prose during a markup conversion.** The port's contract
 is that only the markup changed, so `humanizer` does not run on carried

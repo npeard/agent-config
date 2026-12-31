@@ -1,7 +1,6 @@
 ---
 name: auto-research
-description: Use when about to propose a new model, method, fit function or explanation because results look poor, or when driving an open-ended research question such as "why is this fit poor" or "find a better estimator". Sits above workflow-orchestration and writing-orchestration, and demands evidence of which current assumption fails before anything new is tried.
-compatibility: Hands kept code to workflow-orchestration and prose to writing-orchestration.
+description: Use when about to propose a new model, method, fit function or explanation because results look poor, or when driving an open-ended research question such as "why is this fit poor" or "find a better estimator". Demands evidence of which current assumption fails before anything new is tried.
 ---
 
 # Auto-research
@@ -14,9 +13,8 @@ understand with evidence why the current one is failing. A creative
 explanation offered first costs a build-and-evaluate cycle on an idea
 the data never asked for, and the real fault survives it (example 1).
 
-**The boundary.** `superpowers:systematic-debugging` finds why code
-misbehaves; auto-research finds why a model or method misfits the world.
-When the evidence points at a code defect, switch to that skill.
+**The boundary.** This finds why a model or method misfits the world.
+When the evidence points at a code defect, debug the code instead.
 
 ## The loop
 
@@ -43,17 +41,16 @@ exists, the write-up calls it one untested reading (example 2).
 Do not get creative in devising new approaches or explanations until
 steps 1 and 2 are done.
 
-## Handing off
+## Reporting
 
-This skill owns the question, not the build. When a step needs kept code
--- a new fitting routine, a sweep, a benchmark -- run it under
-`workflow-orchestration`; when it needs a write-up, under
-`writing-orchestration`. Step 3's measurement is that spine's success
-metric: a goodness of fit, a residual, an error against the current
-approach as baseline. Only the final comparison against that baseline
-enters the write-up as evidence; rejected arms, diagnostics and
-iteration history go to commit messages or notes, since each would
-become an exhibit no answer needs.
+Before presenting results, give a fresh subagent only the results, the
+question and the run config, not your reasoning. It checks convergence,
+conservation and units, whether rankings are plausible against the
+baselines, and which toggles were on. Fix what it finds first.
+
+Only the final comparison against the baseline enters a write-up as
+evidence; rejected arms, diagnostics and iteration history go to commit
+messages or notes, since each would become an exhibit no answer needs.
 
 ## Red flags
 
