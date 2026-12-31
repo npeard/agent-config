@@ -383,9 +383,7 @@ def registered_argv(host, filename, monkeypatch):
 
     platform = register_codex_hooks.platform_paths
     monkeypatch.setattr(platform, "interpreter", lambda _: sys.executable)
-    return shlex.split(
-        register_codex_hooks.command_for(HOOK.parent.parent, filename, ())
-    )
+    return shlex.split(register_codex_hooks.command_for(HOOK.parent.parent, filename))
 
 
 def run_registered(argv, command, event, cwd):

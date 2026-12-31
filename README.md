@@ -217,11 +217,13 @@ That installs the five gates above as commands, plus
   -- scaffolds a report whose figures are built from saved results.
 - `jupyter-mcp --port PORT --token TOKEN --timeout SECONDS --root DIR`
   -- starts JupyterLab and prints the `claude mcp add` command that
-  connects Claude Code to it. Every command takes `--help`. Its name and
-  options are the compatibility promise; anything else in `scripts/` may
-  change between versions. To upgrade, run
-  `pre-commit autoupdate --repo https://github.com/npeard/agent-config`
-  and set the Pixi `tag` to match.
+  connects Claude Code to it.
+
+Every command takes `--help`. Its name and options are the compatibility
+promise; anything else in `scripts/` may change between versions. To
+upgrade, run
+`pre-commit autoupdate --repo https://github.com/npeard/agent-config`
+and set the Pixi `tag` to match.
 
 To move a project off copied scripts: delete the copies, replace the
 local hooks that ran them with the hooks above (keeping their `files:`),

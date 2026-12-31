@@ -65,23 +65,6 @@ def default_branch(cwd, local_names: tuple[str, ...], timeout: float) -> str | N
     return None
 
 
-def default_base(
-    cwd, local_names: tuple[str, ...], timeout: float
-) -> tuple[str, str] | None:
-    """(ref, merge base with HEAD) for the default branch: the local branch,
-    else `refs/remotes/origin/<default>`, which is all a clone has whose
-    origin/HEAD names a branch with no local copy. None when there is no
-    default branch or no merge base. Up to five git calls, each `timeout`."""
-    default = default_branch(cwd, local_names, timeout)
-    if not default:
-        return None
-    for ref in (default, f"refs/remotes/origin/{default}"):
-        base = git(cwd, "merge-base", ref, "HEAD", timeout=timeout)
-        if base:
-            return ref, base
-    return None
-
-
 def branch_changed_files(
     cwd, pathspec_excludes: tuple[str, ...], timeout: float
 ) -> list[str] | None:
@@ -90,14 +73,21 @@ def branch_changed_files(
     None when there is no default branch or no merge base. Pass excludes as
     `:(top,exclude)dir/` so they match from the repo root, as the `:/` include does.
     """
-    found = default_base(cwd, LOCAL_DEFAULTS, timeout)
-    if not found:
+    default = default_branch(cwd, LOCAL_DEFAULTS, timeout)
+    if not default:
+        return None
+    # The remote ref is all a clone has whose origin/HEAD names a branch with no
+    # local copy.
+    base = git(cwd, "merge-base", default, "HEAD", timeout=timeout) or git(
+        cwd, "merge-base", f"refs/remotes/origin/{default}", "HEAD", timeout=timeout
+    )
+    if not base:
         return None
     names = git(
         cwd,
         "diff",
         "--name-only",
-        f"{found[1]}..HEAD",
+        f"{base}..HEAD",
         "--",
         ":/",
         *pathspec_excludes,
