@@ -115,26 +115,24 @@ TERMINAL_NOTIFIER = (
 )
 
 
+# How far back a question with options and a recommendation after it can sit.
+CLOSING_LINES = 8
 LIST_ITEM = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s|\|)")
 
 
 def asks(message):
     """Whether the reply closes on a question.
 
-    Options and a recommendation may follow it, so closing means a line of the
-    last two paragraphs, not counting lists, ends in a question mark.
+    That is its last line, or a line whose options are listed right after it. A
+    question that prose follows is usually a heading answered by that prose.
     """
-    if not isinstance(message, str):
-        return False
-    paragraphs = []
-    for block in re.split(r"\n\s*\n", message):
-        lines = [x for x in block.split("\n") if x.strip() and not LIST_ITEM.match(x)]
-        if lines:
-            paragraphs.append(lines)
+    lines = message.split("\n") if isinstance(message, str) else []
+    lines = [line for line in lines if line.strip()]
     return any(
         line.rstrip(" \t*_`\"')").endswith("?")
-        for lines in paragraphs[-2:]
-        for line in lines
+        and all(map(LIST_ITEM.match, lines[at + 1 : at + 2]))
+        for at, line in enumerate(lines)
+        if at >= len(lines) - CLOSING_LINES
     )
 
 

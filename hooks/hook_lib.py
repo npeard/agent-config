@@ -1,5 +1,6 @@
 """What several hooks share: where this repo is, which prose files are drafts,
-say-once markers, a shell tokenizer and splitter, the arc-review word count,
+say-once markers, a shell tokenizer and splitter, which papers a command
+changed, the arc-review word count,
 deny, and the opt-in hook trace.
 
 Not a hook: it carries no `# claude-hook:` marker, so the registrars skip it.
@@ -360,6 +361,84 @@ def claim_for(name: str, session, agent, scope: str, *, fallback: bool) -> bool:
     if not session:
         return fallback
     return claim(name, f"{session}\0{agent or ''}\0{scope}", fallback=fallback)
+
+
+PAPER_SUFFIXES = (".tex", ".typ")
+# Well inside the 10 s both registrars give a hook.
+GIT_TIMEOUT_SECONDS = 2
+FIRST_CALL_WINDOW_SECONDS = 10
+MAX_WALK_DEPTH = 3
+MAX_WALK_FILES = 200
+
+
+def previous_call(stamp: "Path | None") -> float:
+    """When the hook that owns `stamp` last ran; the stamp is moved to now.
+
+    Move it on every call, whatever the call goes on to do, so a Bash call is
+    credited only with what changed since the session's previous tool call.
+    None means there is no session to key a stamp on.
+    """
+    import time
+
+    since = time.time() - FIRST_CALL_WINDOW_SECONDS
+    if stamp is None:
+        return since
+    try:
+        since = stamp.stat().st_mtime
+    except OSError:
+        pass
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.touch()
+    except OSError:
+        pass
+    return since
+
+
+def walked(cwd: str) -> list[str]:
+    """The .tex and .typ files of a bounded walk, standing in for git."""
+    found, seen = [], 0
+    for directory, subdirs, files in os.walk(cwd):
+        if os.path.relpath(directory, cwd).count(os.sep) >= MAX_WALK_DEPTH:
+            subdirs.clear()
+        found += [
+            os.path.join(directory, f) for f in files if f.endswith(PAPER_SUFFIXES)
+        ]
+        seen += len(files)
+        if seen >= MAX_WALK_FILES:
+            break
+    return found
+
+
+def changed_papers(cwd: str, since: float) -> list[str]:
+    """.tex and .typ files under `cwd` changed after `since`, newest first.
+
+    Observed, not read off the command text: a program in a heredoc writes
+    files no shell parse can see, and a misread `cd` measures the wrong file.
+    """
+    import subprocess
+
+    try:
+        listed = subprocess.run(
+            ["git", "-C", cwd, "ls-files", "-z", "-m", "-o", "--exclude-standard"]
+            + ["--", "*.tex", "*.typ"],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_SECONDS,
+            check=True,
+        ).stdout
+        paths = {os.path.join(cwd, name) for name in listed.split("\0") if name}
+    except (OSError, subprocess.SubprocessError):
+        paths = set(walked(cwd))
+    stamped = []
+    for path in paths:
+        try:
+            mtime = os.stat(path).st_mtime
+        except OSError:
+            continue
+        if mtime > since:
+            stamped.append((mtime, path))
+    return [path for _, path in sorted(stamped, reverse=True)]
 
 
 ARC_REVIEW = "claude-arc-review"

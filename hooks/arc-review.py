@@ -16,8 +16,10 @@ transcripts of their own.
 
 A review covers the rest of the turn it ran in, because the edits after it are
 fixes to what it found and counting them would ask for a review of the review.
-UserPromptSubmit ends that cover rather than Stop, which an interrupt or an API
-error skips, and which also fires when the turn merely parks on the reviewer.
+The cover ends at the first prompt after a turn has finished, not at any
+prompt: a background reviewer reports in as a prompt, and the user may type
+while it still runs. So a turn interrupted after its review leaves the next
+one covered too.
 
 One reminder, then another only after about a page more: a Stop block costs a
 round trip, and a long editing session would pay it on every turn. The message
@@ -25,24 +27,25 @@ lets the agent decline in one line, since Stop fires whenever the main loop
 yields and not only at the final report.
 
 A shell command counts for its own words, so prose copied in from a file
-elsewhere (`cp`), or written by a script that never names the file, is missed.
+elsewhere (`cp`) is missed, and so is a script that also commits the paper.
 
 Stdlib only: the interpreter that runs a hook is named in
 ~/.claude/settings.json, outside this repo and its checks.
 """
 
 import json
-import os
 import re
 import sys
-import time
-from collections import Counter
+from difflib import SequenceMatcher
 
 import hook_lib
 
-SUFFIXES = (".tex", ".typ")
-MENTIONED = re.compile(r"[\w./~+-]+\.(?:tex|typ)\b")
-FRESH_SECONDS = 10
+# Logged when a turn that ran a review finishes.
+FINISHED = "finished"
+# "Apply arc review fixes" is not a review.
+IS_REVIEW = re.compile(
+    r"(?i)^(?!.*\b(?:apply|address|fix|fixes|fixing|revise)\b).*\barc review\b"
+)
 # Background work that will wake the session up, so its turn is only parked. A
 # shell job or a monitor may outlive every turn, and must not mute the reminder.
 OUTLIVES_THE_TURN = ("shell", "monitor")
@@ -53,66 +56,48 @@ MESSAGE = (
     'subagent with the description "Arc review" and the brief in the '
     "scientific-writing skill, section 6, then report what it found. If this is "
     "not the final report, or the edits were line edits only, say in one line "
-    "that the arc review has not run, and stop. It is repeated only after about another page of changes."
+    "that the arc review has not run, and stop. This is repeated only after "
+    "about another page of changes."
 )
-
-
-def written_by(command: str, cwd) -> list[str]:
-    """Paths the command wrote: those the shell names, and those a script does.
-
-    A program in a heredoc writes files no shell parse can see, so a document
-    the text mentions counts if it has just been modified.
-    """
-    base = cwd if isinstance(cwd, str) and cwd else "."
-    since = time.time() - FRESH_SECONDS
-    paths = hook_lib.written_paths(command, cwd)
-    for name in MENTIONED.findall(command):
-        path = hook_lib.resolve_destination(name, base)
-        try:
-            if os.stat(path).st_mtime > since:
-                paths.append(path)
-        except OSError:
-            continue
-    return paths
 
 
 def is_paper(path: str) -> bool:
     path = hook_lib.resolve(path).lower()
-    return path.endswith(SUFFIXES) and not (
+    return path.endswith(hook_lib.PAPER_SUFFIXES) and not (
         hook_lib.in_master_repo(path) or hook_lib.not_a_draft(path)
     )
 
 
-def words_touched(tool_input: dict, cwd) -> int:
-    """Words of a paper this call added or removed; 0 if it touched none."""
+def words_touched(tool_input: dict, cwd, since: float) -> int:
+    """Words of a paper this call added, removed or moved; 0 if it touched none."""
     path, command = tool_input.get("file_path"), tool_input.get("command")
     if isinstance(path, str) and path:
+        if not is_paper(path):
+            return 0
         old, new = (
-            Counter(text.split() if isinstance(text, str) else ())
+            text.split() if isinstance(text, str) else []
             for text in (
                 tool_input.get("old_string"),
                 tool_input.get("new_string", tool_input.get("content")),
             )
         )
         # Net of the unchanged words an Edit quotes for context, and the larger
-        # side, so that a deletion counts for what it removed.
-        return max((new - old).total(), (old - new).total()) if is_paper(path) else 0
-    if isinstance(command, str) and any(map(is_paper, written_by(command, cwd))):
-        return len(command.split())
+        # side, so that a deletion counts for what it removed. In order,
+        # because swapping two paragraphs changes the arc.
+        kept = sum(
+            m.size for m in SequenceMatcher(None, old, new).get_matching_blocks()
+        )
+        return max(len(old), len(new)) - kept
+    if isinstance(command, str) and isinstance(cwd, str) and cwd:
+        # Observed as well as parsed: a script's writes are not in the text,
+        # and a command that also commits leaves nothing for git to list.
+        paths = hook_lib.written_paths(command, cwd)
+        if any(map(is_paper, [*paths, *hook_lib.changed_papers(cwd, since)])):
+            return len(command.split())
     return 0
 
 
-def record(session: str, tool_input: dict, cwd) -> None:
-    description = tool_input.get("description")
-    if "subagent_type" in tool_input or "prompt" in tool_input:
-        if not str(description).lower().startswith("arc review"):
-            return
-        entry = hook_lib.REVIEWED
-    else:
-        words = words_touched(tool_input, cwd)
-        if not words:
-            return
-        entry = str(words)
+def note(session: str, entry: str) -> None:
     log = hook_lib.arc_file(session, ".log")
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -123,14 +108,31 @@ def record(session: str, tool_input: dict, cwd) -> None:
         pass  # a missed reminder must not fail the edit
 
 
-def end_review_cover(session: str) -> None:
-    log = hook_lib.arc_file(session, ".log")
+def logged(session: str) -> list[str]:
     try:
-        if hook_lib.REVIEWED in log.read_text(encoding="utf-8").split():
-            log.unlink()
-            hook_lib.arc_file(session, ".reminded").unlink(missing_ok=True)
+        log = hook_lib.arc_file(session, ".log")
+        return log.read_text(encoding="utf-8").split()
     except OSError:
-        pass
+        return []
+
+
+def record(session: str, tool_input: dict, cwd) -> None:
+    since = hook_lib.previous_call(hook_lib.arc_file(session, ".stamp"))
+    if "subagent_type" in tool_input or "prompt" in tool_input:
+        if IS_REVIEW.search(str(tool_input.get("description"))):
+            note(session, hook_lib.REVIEWED)
+    elif words := words_touched(tool_input, cwd, since):
+        note(session, str(words))
+
+
+def end_review_cover(session: str) -> None:
+    if FINISHED not in logged(session):
+        return
+    for suffix in (".log", ".reminded"):
+        try:
+            hook_lib.arc_file(session, suffix).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def stamp_reminder(session: str, prompt: str, words: int) -> bool:
@@ -144,13 +146,6 @@ def stamp_reminder(session: str, prompt: str, words: int) -> bool:
     except OSError:
         return False
     return True
-
-
-def parked(tasks) -> bool:
-    return any(
-        not isinstance(task, dict) or task.get("type") not in OUTLIVES_THE_TURN
-        for task in tasks or ()
-    )
 
 
 def main():
@@ -168,18 +163,19 @@ def main():
         if isinstance(tool_input, dict):
             record(session, tool_input, data.get("cwd"))
     elif event == "UserPromptSubmit":
-        # A background task reporting in arrives as a prompt too, and may be
-        # the reviewer, whose findings are still to be fixed.
-        if not str(data.get("prompt")).startswith("<task-notification>"):
-            end_review_cover(session)
+        end_review_cover(session)
     elif event == "Stop":
-        # stop_hook_active: a Stop hook, this one included, already sent the
-        # model back to work once.
-        if (
-            data.get("agent_id")
-            or data.get("stop_hook_active")
-            or parked(data.get("background_tasks"))
-        ):
+        parked = any(
+            not isinstance(task, dict) or task.get("type") not in OUTLIVES_THE_TURN
+            for task in data.get("background_tasks") or ()
+        )
+        if data.get("agent_id") or parked:
+            return
+        if hook_lib.REVIEWED in logged(session):
+            note(session, FINISHED)
+            return
+        # Already sent back to work once, by this Stop hook or another.
+        if data.get("stop_hook_active"):
             return
         prompt = data.get("prompt_id")
         words = hook_lib.arc_words_due(session, prompt)

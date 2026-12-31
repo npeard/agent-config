@@ -171,6 +171,8 @@ class TestReason:
             ("Fixed.\n\n**Shall I merge it?**\n", "question"),
             ("Which one?\n\n- A: merge\n- B: hold", "question"),
             ("Which one?\n\n1. merge\n2. hold\n\nI would merge.", "question"),
+            ("Before I merge:\n\n1. Keep the flag?\n2. Rename it?", "question"),
+            ("**Why did it fail?**\n\nThe path was stale.", "review"),
             ("Why did it fail? A stale path.", "review"),
             ("Fixed.", "review"),
             (None, "review"),

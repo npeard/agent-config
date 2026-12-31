@@ -1,7 +1,7 @@
 """Contract tests for hooks/arc-review.py, run as a subprocess like its siblings.
 
-TMPDIR is redirected per test because the log and the once-per-session claim
-live under the temp directory.
+TMPDIR is redirected per test because the log and the reminder stamp live
+under the temp directory.
 """
 
 from __future__ import annotations
@@ -82,20 +82,46 @@ def test_words_quoted_for_context_do_not_count(hook):
     assert stop(hook) == ""
 
 
-def test_a_script_that_names_the_paper_counts(hook, tmp_path_factory):
-    paper = tmp_path_factory.mktemp("paper") / "main.tex"
-    paper.write_text("x")
-    command = f"python3 - <<'EOF'\nopen('main.tex','w').write('{PARAGRAPH}')\nEOF"
-    hook("PostToolUse", cwd=str(paper.parent), tool_input={"command": command})
+@pytest.fixture
+def paper(tmp_path_factory):
+    """A draft in a repo, with a space in its path, last edited long ago."""
+    root = tmp_path_factory.mktemp("my drive")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    path = root / "sections" / "main.tex"
+    path.parent.mkdir()
+    path.write_text("x")
+    os.utime(path, (0, 0))
+    return path
+
+
+def shell(hook, paper, command):
+    hook("PostToolUse", cwd=str(paper.parent.parent), tool_input={"command": command})
+
+
+def test_a_script_that_writes_the_paper_counts(hook, paper):
+    shell(hook, paper, "ls")
+    paper.write_text("y")
+    shell(hook, paper, f"cd sections && python3 - <<'EOF'\nwrite('{PARAGRAPH}')\nEOF")
     assert stop(hook)
 
 
-def test_reading_the_paper_does_not_count(hook, tmp_path_factory):
-    paper = tmp_path_factory.mktemp("paper") / "main.tex"
-    paper.write_text("x")
-    os.utime(paper, (0, 0))
-    command = f"grep -c x main.tex # {PARAGRAPH}"
-    hook("PostToolUse", cwd=str(paper.parent), tool_input={"command": command})
+def test_reading_the_paper_after_an_edit_does_not_count(hook, paper):
+    paper.write_text("y")
+    edit(hook, path=str(paper), old="a", new="b")
+    shell(hook, paper, f"python3 - <<'EOF'\nopen('main.tex')  # {PARAGRAPH}\nEOF")
+    assert stop(hook) == ""
+
+
+def test_swapping_two_paragraphs_counts(hook):
+    first, second = PARAGRAPH, "other " * 90
+    edit(hook, old=first + second, new=second + first)
+    assert stop(hook)
+
+
+@pytest.mark.parametrize("description", ["Run arc review", "Narrative arc review"])
+def test_an_arc_review_by_a_longer_name_counts(hook, description):
+    edit(hook)
+    dispatch(hook, description)
     assert stop(hook) == ""
 
 
@@ -136,6 +162,7 @@ def test_a_review_covers_its_turn_and_no_more(hook):
     edit(hook)
     dispatch(hook, "Arc review of the paper")
     assert stop(hook, background_tasks=[{"id": "a1", "type": "subagent"}]) == ""
+    prompt(hook, "how is it going?")
     prompt(hook, "<task-notification>\n<task-id>a1</task-id>")
     edit(hook)
     assert stop(hook, prompt="p2") == ""

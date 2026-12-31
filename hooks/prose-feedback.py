@@ -48,13 +48,10 @@ import os
 import re
 import subprocess
 import sys
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import hook_lib
-
-SUFFIXES = (".tex", ".typ")
 
 # Codex's apply_patch carries the patch text where Bash carries a command, and
 # names each file it writes in a header line. "Move to" is the file that
@@ -65,7 +62,7 @@ PATCH_FILE = re.compile(
 
 
 def relevant(path: str) -> bool:
-    if not path.endswith(SUFFIXES):
+    if not path.endswith(hook_lib.PAPER_SUFFIXES):
         return False
     if hook_lib.in_master_repo(path):
         return False
@@ -76,12 +73,8 @@ SCRIPTS = Path(os.path.realpath(__file__)).resolve().parent.parent / "scripts"
 # Both registrars give a hook 10 s. Every script runs concurrently, so the git
 # listing plus one script's timeout is the whole budget, with room left for
 # the hook's own start-up.
-GIT_TIMEOUT_SECONDS = 2
 TIMEOUT_SECONDS = 6
 MAX_FILES = 2
-FIRST_CALL_WINDOW_SECONDS = 10
-MAX_WALK_DEPTH = 3
-MAX_WALK_FILES = 200
 MAX_LINES = 15
 MAX_VIOLATIONS = 10
 MAX_LONGEST = 3
@@ -160,9 +153,6 @@ def violation_lines(header: str, violations: list, root: str, room: int) -> list
         return []
     here = os.path.dirname(root)
 
-    def name(path: str) -> str:
-        return shown_path(os.path.relpath(path, here))
-
     shown = min(len(violations), MAX_VIOLATIONS)
     if shown < len(violations) or shown + 1 > room:
         shown = min(shown, room - 2)
@@ -172,9 +162,9 @@ def violation_lines(header: str, violations: list, root: str, room: int) -> list
     for item in violations[:shown]:
         # json.dumps: the label is file content, framed as data, not prose.
         lines.append(
-            f"  {name(item['file'])}:{item['line']} {item['ref']} "
+            f"  {shown_path(os.path.relpath(item['file'], here))}:{item['line']} {item['ref']} "
             f"label {json.dumps(item['label'])} defined at "
-            f"{name(item['defined_file'])}:{item['defined_line']}"
+            f"{shown_path(os.path.relpath(item['defined_file'], here))}:{item['defined_line']}"
         )
     if len(violations) > shown:
         lines.append(f"  (+{len(violations) - shown} more)")
@@ -343,72 +333,6 @@ def repeats_last(session, agent, path: str, lines: list[str]) -> bool:
     return False
 
 
-def previous_call(session) -> float:
-    """When this session's hook last ran; the stamp is then moved to now.
-
-    Moved on every call, whatever the call goes on to do, so a Bash call is
-    credited only with what changed since the session's previous tool call.
-    """
-    since = time.time() - FIRST_CALL_WINDOW_SECONDS
-    # Without a session there is nothing to key a stamp on, and the string
-    # "None" would share one across unrelated sessions.
-    if not session:
-        return since
-    stamp = session_file(session, "", ".stamp")
-    try:
-        since = stamp.stat().st_mtime
-    except OSError:
-        pass
-    try:
-        stamp.parent.mkdir(parents=True, exist_ok=True)
-        stamp.touch()
-    except OSError:
-        pass
-    return since
-
-
-def walked(cwd: str) -> list[str]:
-    """The .tex and .typ files of a bounded walk, standing in for git."""
-    found, seen = [], 0
-    for directory, subdirs, files in os.walk(cwd):
-        if os.path.relpath(directory, cwd).count(os.sep) >= MAX_WALK_DEPTH:
-            subdirs.clear()
-        found += [os.path.join(directory, f) for f in files if f.endswith(SUFFIXES)]
-        seen += len(files)
-        if seen >= MAX_WALK_FILES:
-            break
-    return found
-
-
-def changed_files(cwd: str, since: float) -> list[str]:
-    """.tex and .typ files under `cwd` changed after `since`, newest first.
-
-    Observed, not read off the command text: a program in a heredoc writes
-    files no shell parse can see, and a misread `cd` measures the wrong file.
-    """
-    try:
-        listed = subprocess.run(
-            ["git", "-C", cwd, "ls-files", "-z", "-m", "-o", "--exclude-standard"]
-            + ["--", "*.tex", "*.typ"],
-            capture_output=True,
-            text=True,
-            timeout=GIT_TIMEOUT_SECONDS,
-            check=True,
-        ).stdout
-        paths = {os.path.join(cwd, name) for name in listed.split("\0") if name}
-    except (OSError, subprocess.SubprocessError):
-        paths = set(walked(cwd))
-    stamped = []
-    for path in paths:
-        try:
-            mtime = os.stat(path).st_mtime
-        except OSError:
-            continue
-        if mtime > since:
-            stamped.append((mtime, path))
-    return [path for _, path in sorted(stamped, reverse=True)]
-
-
 def edited_paths(data: dict, tool_input: dict, since: float) -> tuple[list[str], bool]:
     """(paths, named): whether the tool itself named the paths.
 
@@ -430,7 +354,7 @@ def edited_paths(data: dict, tool_input: dict, since: float) -> tuple[list[str],
             os.path.join(cwd, os.path.expanduser(name.strip()))
             for name in PATCH_FILE.findall(command)
         ], True
-    return changed_files(cwd, since), False
+    return hook_lib.changed_papers(cwd, since), False
 
 
 def main():
@@ -441,7 +365,9 @@ def main():
     if not isinstance(data, dict):
         return
     session = data.get("session_id")
-    since = previous_call(session)
+    since = hook_lib.previous_call(
+        session_file(session, "", ".stamp") if session else None
+    )
     tool_input = data.get("tool_input")
     if not isinstance(tool_input, dict):
         return
