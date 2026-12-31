@@ -261,9 +261,9 @@ brief, not your reasoning:
 > marked unsupported or broader than its evidence where it is; (3) each
 > claim the diff adds, drops, strengthens or weakens; (4) anything the
 > diff removed that another section relies on; (5) any symbol standing
-> for two quantities; (6) a ranked cut list, naming every exhibit you
-> inspected. Report only what a referee would want fixed; "none" is a
-> valid answer to any item.
+> for two quantities, or quantity with two symbols; (6) a ranked cut
+> list, naming every exhibit you inspected. Report only what a referee
+> would want fixed; "none" is a valid answer to any item.
 
 Check each finding against the text before acting on it. The final
 report says what the review found, or that it did not run and why.

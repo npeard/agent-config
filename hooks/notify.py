@@ -29,6 +29,7 @@ note in hooks/prose-writing.py: the interpreter that runs a hook is named in
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -114,11 +115,27 @@ TERMINAL_NOTIFIER = (
 )
 
 
+LIST_ITEM = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s|\|)")
+
+
 def asks(message):
-    """Whether the reply closes on a question."""
-    lines = message.split("\n") if isinstance(message, str) else []
-    last = next((line for line in reversed(lines) if line.strip()), "")
-    return last.rstrip(" \t*_`\"')").endswith("?")
+    """Whether the reply closes on a question.
+
+    Options and a recommendation may follow it, so closing means a line of the
+    last two paragraphs, not counting lists, ends in a question mark.
+    """
+    if not isinstance(message, str):
+        return False
+    paragraphs = []
+    for block in re.split(r"\n\s*\n", message):
+        lines = [x for x in block.split("\n") if x.strip() and not LIST_ITEM.match(x)]
+        if lines:
+            paragraphs.append(lines)
+    return any(
+        line.rstrip(" \t*_`\"')").endswith("?")
+        for lines in paragraphs[-2:]
+        for line in lines
+    )
 
 
 def seconds_since_user(transcript):
@@ -135,7 +152,9 @@ def seconds_since_user(transcript):
                 if '"human"' not in line:
                     continue
                 entry = json.loads(line)
-                if (entry.get("origin") or {}).get("kind") == "human":
+                # A message typed while a turn runs is stored as an attachment.
+                source = entry.get("attachment") or entry
+                if (source.get("origin") or {}).get("kind") == "human":
                     typed = entry["timestamp"]
         start = datetime.fromisoformat(typed)
         return (datetime.now(start.tzinfo) - start).total_seconds()
@@ -161,15 +180,6 @@ def reason(data):
         return None
     event = data.get("hook_event_name")
     if event == "Stop":
-        session, prompt = data.get("session_id"), data.get("prompt_id")
-        if data.get("stop_hook_active"):
-            # A Stop hook sent the model back to work and it has now stopped
-            # again. Announced on the first pass, unless that pass was the
-            # arc-review reminder, which the branch below held back for.
-            if not prompt or hook_lib.arc_reminded(str(session)) != prompt:
-                return None
-        elif hook_lib.arc_words_due(session, prompt):
-            return None
         # Stop fires whenever the main loop yields, not only when the work is
         # done: a turn that dispatched background subagents ends here too and
         # is woken by each one that reports, so announcing those yields is one
@@ -180,6 +190,22 @@ def reason(data):
         # schema, and reading a missing key as "something is running" would
         # mute every turn on a host that omits it.
         if data.get("background_tasks"):
+            return None
+        session, prompt = data.get("session_id"), data.get("prompt_id")
+        if not data.get("stop_hook_active"):
+            # arc-review is sending the model back to work right now.
+            if hook_lib.arc_words_due(session, prompt):
+                return None
+            return finished(data)
+        # A Stop hook sent the model back to work and it has stopped again.
+        # Announced on the first pass, unless the check above held that back.
+        # Once, because another hook may go on sending it back.
+        held = prompt and hook_lib.arc_reminded(str(session))
+        if not held or held[0] != prompt:
+            return None
+        if not hook_lib.claim_for(
+            "claude-notify-held", session, None, prompt, fallback=False
+        ):
             return None
         return finished(data)
     if event == "Notification":

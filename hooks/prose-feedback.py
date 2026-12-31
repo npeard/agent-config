@@ -54,15 +54,6 @@ from pathlib import Path
 
 import hook_lib
 
-# Resolution order: the env overrides, then the link the
-# installer writes, so the hook works from any clone path.
-MASTER_REPO = hook_lib.resolve(
-    os.path.expanduser(
-        os.environ.get("AGENT_CONFIG_REPO")
-        or os.environ.get("CLAUDE_CONFIG_REPO")
-        or "~/.agents/agent-config"
-    )
-).lower()
 SUFFIXES = (".tex", ".typ")
 
 # Codex's apply_patch carries the patch text where Bash carries a command, and
@@ -76,9 +67,7 @@ PATCH_FILE = re.compile(
 def relevant(path: str) -> bool:
     if not path.endswith(SUFFIXES):
         return False
-    # The trailing slash matters: a bare prefix test would also swallow a
-    # sibling directory like "agent-config-other".
-    if path.startswith(MASTER_REPO + "/"):
+    if hook_lib.in_master_repo(path):
         return False
     return not hook_lib.not_a_draft(path)
 

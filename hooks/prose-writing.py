@@ -48,15 +48,6 @@ from pathlib import Path, PurePosixPath
 
 import hook_lib
 
-# Resolution order: the env overrides, then the link the
-# installer writes, so the hook works from any clone path.
-MASTER_REPO = hook_lib.resolve(
-    os.path.expanduser(
-        os.environ.get("AGENT_CONFIG_REPO")
-        or os.environ.get("CLAUDE_CONFIG_REPO")
-        or "~/.agents/agent-config"
-    )
-).lower()
 SUFFIXES = (".tex", ".typ", ".bib", ".md", ".txt", ".rst")
 
 # Files that are prose-shaped but are bookkeeping or configuration. OUTLINE.md
@@ -103,10 +94,8 @@ MESSAGE = (
 def relevant(path: str) -> bool:
     if not path.endswith(SUFFIXES):
         return False
-    # The trailing slash matters: a bare prefix test would also swallow a
-    # sibling directory like "agent-config-other".
     is_readme = PurePosixPath(path).stem == "readme"
-    if path.startswith(MASTER_REPO + "/") and not is_readme:
+    if hook_lib.in_master_repo(path) and not is_readme:
         return False
     if PurePosixPath(path).stem in EXCLUDED_STEMS:
         return False

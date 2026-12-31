@@ -31,7 +31,11 @@ def hook(tmp_path):
             capture_output=True,
             text=True,
             check=True,
-            env={**os.environ, "TMPDIR": str(tmp_path)},
+            env={
+                **os.environ,
+                "TMPDIR": str(tmp_path),
+                "AGENT_CONFIG_REPO": str(HOOK.parent.parent),
+            },
         )
         return result.stdout.strip()
 
@@ -51,6 +55,10 @@ def dispatch(hook, description):
     hook("PostToolUse", tool_input={"description": description, "prompt": "Read it."})
 
 
+def prompt(hook, text="Now section 3."):
+    assert hook("UserPromptSubmit", prompt=text) == ""
+
+
 def test_reminds_once_after_a_revision(hook):
     edit(hook)
     out = json.loads(stop(hook))
@@ -58,6 +66,47 @@ def test_reminds_once_after_a_revision(hook):
     assert "scientific-writing" in out["reason"]
     edit(hook)
     assert stop(hook, prompt="p2") == ""
+
+
+def test_reminds_again_after_another_page(hook):
+    """The first reminder may land long before the final report."""
+    edit(hook)
+    assert stop(hook)
+    edit(hook, new="word " * 600)
+    assert stop(hook, prompt="p2")
+    assert stop(hook, prompt="p3") == ""
+
+
+def test_words_quoted_for_context_do_not_count(hook):
+    edit(hook, old=PARAGRAPH + "a", new=PARAGRAPH + "the")
+    assert stop(hook) == ""
+
+
+def test_a_script_that_names_the_paper_counts(hook, tmp_path_factory):
+    paper = tmp_path_factory.mktemp("paper") / "main.tex"
+    paper.write_text("x")
+    command = f"python3 - <<'EOF'\nopen('main.tex','w').write('{PARAGRAPH}')\nEOF"
+    hook("PostToolUse", cwd=str(paper.parent), tool_input={"command": command})
+    assert stop(hook)
+
+
+def test_reading_the_paper_does_not_count(hook, tmp_path_factory):
+    paper = tmp_path_factory.mktemp("paper") / "main.tex"
+    paper.write_text("x")
+    os.utime(paper, (0, 0))
+    command = f"grep -c x main.tex # {PARAGRAPH}"
+    hook("PostToolUse", cwd=str(paper.parent), tool_input={"command": command})
+    assert stop(hook) == ""
+
+
+def test_a_paper_in_a_worktree_counts(hook):
+    edit(hook, path="/p/.claude/worktrees/a/main.tex")
+    assert stop(hook)
+
+
+def test_a_long_shell_job_does_not_mute_the_reminder(hook):
+    edit(hook)
+    assert stop(hook, background_tasks=[{"id": "b1", "type": "shell"}])
 
 
 def test_a_deletion_counts_for_what_it_removed(hook):
@@ -82,37 +131,34 @@ def test_a_shell_write_counts(hook):
     assert stop(hook)
 
 
-def test_silent_once_reviewed_until_the_paper_changes_again(hook):
+def test_a_review_covers_its_turn_and_no_more(hook):
+    """Edits after it in the turn are fixes to what it found."""
     edit(hook)
     dispatch(hook, "Arc review of the paper")
-    assert stop(hook) == ""
-    edit(hook)
-    assert stop(hook)
-
-
-def test_fixing_what_the_review_found_does_not_ask_for_another(hook):
-    edit(hook)
-    dispatch(hook, "Arc review")
-    edit(hook)
-    assert stop(hook) == ""
-
-
-def test_a_turn_parked_on_the_reviewer_is_not_over(hook):
-    edit(hook)
-    dispatch(hook, "Arc review")
-    assert stop(hook, background_tasks=[{"id": "a1"}]) == ""
+    assert stop(hook, background_tasks=[{"id": "a1", "type": "subagent"}]) == ""
+    prompt(hook, "<task-notification>\n<task-id>a1</task-id>")
     edit(hook)
     assert stop(hook, prompt="p2") == ""
+    prompt(hook)
+    edit(hook)
+    assert stop(hook, prompt="p3")
 
 
 def test_another_subagent_is_not_an_arc_review(hook):
     edit(hook)
-    dispatch(hook, "Check citations")
+    dispatch(hook, "Apply arc review fixes")
     assert stop(hook)
 
 
 @pytest.mark.parametrize(
-    "path", ["/p/notes.md", "/p/fit.py", "/p/build/main.tex", "/p/scratch/a.typ"]
+    "path",
+    [
+        "/p/notes.md",
+        "/p/fit.py",
+        "/p/build/main.tex",
+        "/p/scratch/a.typ",
+        str(HOOK.parent.parent / "tests" / "fixtures" / "a.tex"),
+    ],
 )
 def test_ignores_files_that_are_not_a_draft(hook, path):
     edit(hook, path=path)
@@ -178,6 +224,7 @@ def test_a_reminded_turn_is_announced_only_when_it_really_ends(
     dispatch(hook, "Arc review")
     assert stop(hook, stop_hook_active=True) == ""
     assert notify(stop_hook_active=True) == "review"
+    assert notify(stop_hook_active=True) is None, "another hook sent it back again"
 
 
 def test_later_turns_are_announced_as_usual(hook, notify):

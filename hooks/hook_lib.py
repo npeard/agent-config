@@ -1,12 +1,13 @@
-"""What several hooks share: say-once markers, a shell tokenizer and splitter,
+"""What several hooks share: where this repo is, which prose files are drafts,
+say-once markers, a shell tokenizer and splitter, the arc-review word count,
 deny, and the opt-in hook trace.
 
 Not a hook: it carries no `# claude-hook:` marker, so the registrars skip it.
 The hooks `import hook_lib` plainly: both registrars run a hook as
 `python <path>` without -I or -P, so the script's own directory is on sys.path
 whatever the cwd. Registering a hook with either flag would break that import.
-Stdlib only, like the hooks that import it. hashlib, tempfile and
-subprocess are imported inside the functions that need them: poll-guard runs on every
+Stdlib only, like the hooks that import it. fnmatch, hashlib,
+tempfile and subprocess are imported inside the functions that need them: poll-guard runs on every
 shell call and only splits commands and reports denials.
 """
 
@@ -283,9 +284,31 @@ def not_a_draft(path: str) -> bool:
     # machine, and prose written there is by definition throwaway.
     if path.startswith(resolve(tempfile.gettempdir()).lower() + "/"):
         return True
+    # A worktree under .claude/ is a checkout, not configuration.
+    path = re.sub(r"^.*/\.claude/worktrees/[^/]+/", "/", path)
     # fnmatchcase, not fnmatch: `path` is already lowercased, so fnmatch's
     # platform-dependent normcase would be a second, invisible normalization.
     return any(fnmatch.fnmatchcase(path, p) for p in NOT_A_DRAFT)
+
+
+# Resolution order: the env overrides, then the link the
+# installer writes, so a hook works from any clone path.
+MASTER_REPO = resolve(
+    os.path.expanduser(
+        os.environ.get("AGENT_CONFIG_REPO")
+        or os.environ.get("CLAUDE_CONFIG_REPO")
+        or "~/.agents/agent-config"
+    )
+).lower()
+
+
+def in_master_repo(path: str) -> bool:
+    """True if a resolved, lowercased path is inside agent-config itself.
+
+    The trailing slash matters: a bare prefix test would also swallow a sibling
+    directory like "agent-config-other".
+    """
+    return path.startswith(MASTER_REPO + "/")
 
 
 def stamp_dir(name: str) -> Path:
@@ -343,6 +366,9 @@ ARC_REVIEW = "claude-arc-review"
 # Two sentences at the 30-word cap in scientific-writing section 3. Below that
 # the change is a line edit, which the skill exempts.
 LINE_EDIT_WORDS = 60
+# About a page more. The first reminder may land on a turn that is not the
+# final report, so it cannot be the only one.
+REMIND_AGAIN_WORDS = 500
 REVIEWED = "review"
 
 
@@ -353,13 +379,23 @@ def arc_file(session: str, suffix: str) -> Path:
     return stamp_dir(ARC_REVIEW) / f"{digest}{suffix}"
 
 
+def arc_reminded(session: str) -> "tuple[str, int] | None":
+    """(prompt, words) of the last reminder since a review, if there was one."""
+    try:
+        text = arc_file(session, ".reminded").read_text(encoding="utf-8")
+        prompt, words = text.split()
+        return prompt, int(words)
+    except (OSError, ValueError):
+        return None
+
+
 def arc_words_due(session, prompt) -> int:
-    """Words of a paper changed this session if this Stop owes a reminder, else 0.
+    """Words of a paper changed unreviewed if this Stop owes a reminder, else 0.
 
     arc-review blocks the Stop on this and notify stays quiet on it. The host
     runs the two in parallel and neither sees the other's answer, so they must
-    reach the same one in either order. Hence the stamp holds the prompt it was
-    written for: one left by *this* Stop does not change the answer.
+    reach the same one in either order. Hence the stamp names its prompt: one
+    left by *this* Stop does not change the answer.
     """
     if not isinstance(session, str) or not isinstance(prompt, str):
         return 0
@@ -367,21 +403,13 @@ def arc_words_due(session, prompt) -> int:
         entries = arc_file(session, ".log").read_text(encoding="utf-8").split()
     except OSError:
         return 0
-    words = 0 if REVIEWED in entries else sum(map(int, entries))
-    if words <= LINE_EDIT_WORDS or arc_reminded(session) not in (None, "", prompt):
+    if REVIEWED in entries:
         return 0
-    return words
-
-
-def arc_reminded(session: str) -> "str | None":
-    """The prompt whose Stop carried the session's reminder; None if none did.
-
-    "" is a stamp caught between its creation and its write.
-    """
-    try:
-        return arc_file(session, ".reminded").read_text(encoding="utf-8")
-    except OSError:
-        return None
+    words = sum(map(int, entries))
+    reminded = arc_reminded(session)
+    if reminded and reminded[0] != prompt:
+        return words if words - reminded[1] > REMIND_AGAIN_WORDS else 0
+    return words if words > LINE_EDIT_WORDS else 0
 
 
 TRACE_NAME = "agent-config-hook-trace"

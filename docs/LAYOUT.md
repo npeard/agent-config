@@ -276,9 +276,9 @@ Codex usage carries no prices, so it never estimates a cost.
   prose file is about to be written, because the task rarely announces
   itself as writing ("tighten section 3") and a coding workflow is what
   gets reached for otherwise.
-- `hooks/arc-review.py` -- at the end of a turn, reminds once per
-  session that no arc review (`scientific-writing` section 6) has run,
-  if `.tex` or `.typ` edits went beyond a line edit. Claude Code only.
+- `hooks/arc-review.py` -- at the end of a turn, reminds the session
+  that no arc review (`scientific-writing` section 6) has run, if `.tex`
+  or `.typ` edits went beyond a line edit. Claude Code only.
 - `hooks/hook_lib.py` -- not a hook: the module the hooks import for
   what they share (the docstring lists it).
 - `hooks/prose-feedback.py` -- after an edit to a `.tex` or `.typ` file

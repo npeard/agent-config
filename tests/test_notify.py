@@ -169,6 +169,8 @@ class TestReason:
         [
             ("Fixed.\n\nShall I merge it?", "question"),
             ("Fixed.\n\n**Shall I merge it?**\n", "question"),
+            ("Which one?\n\n- A: merge\n- B: hold", "question"),
+            ("Which one?\n\n1. merge\n2. hold\n\nI would merge.", "question"),
             ("Why did it fail? A stale path.", "review"),
             ("Fixed.", "review"),
             (None, "review"),
@@ -197,6 +199,23 @@ class TestReason:
         transcript.write_text("\n".join(lines))
         payload = {"hook_event_name": "Stop", "transcript_path": str(transcript)}
         assert notify.reason(payload) == expected
+
+    def test_a_message_typed_mid_turn_counts_as_typing(self, notify, tmp_path):
+        now = datetime.now(UTC)
+        entries = [
+            {
+                "origin": {"kind": "human"},
+                "timestamp": (now - timedelta(seconds=900)).isoformat(),
+            },
+            {
+                "attachment": {"type": "queued_command", "origin": {"kind": "human"}},
+                "timestamp": now.isoformat(),
+            },
+        ]
+        transcript = tmp_path / "t.jsonl"
+        transcript.write_text("\n".join(map(json.dumps, entries)))
+        payload = {"hook_event_name": "Stop", "transcript_path": str(transcript)}
+        assert notify.reason(payload) == "replied"
 
     def test_a_quick_reply_makes_no_sound(self, notify):
         assert notify.SOUNDS["replied"] == ""
