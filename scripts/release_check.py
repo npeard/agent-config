@@ -81,7 +81,6 @@ def main(argv=None) -> int:
         args.sha,
         args.main,
         timeout=GIT_SECONDS,
-        strict=False,
     )
     if ancestry is None:
         problems.append(f"{args.sha} is not an ancestor of {args.main}")

@@ -1,6 +1,6 @@
 ---
 name: standards-and-spec-review
-description: Use when reviewing a completed change against house standards and its originating spec - the two axes that correctness and quality review do not cover. Reports Standards and Spec findings side by side without merging them. Invoke per implementation phase as a cheap fresh-context reviewer, or per branch before integration.
+description: Use when reviewing a completed change against house standards and its originating spec - the two axes that correctness and quality review do not cover. Reports Standards and Spec findings side by side without merging them. Optional -- run it when a change has a written spec or touches many of the house rules, per phase or per branch.
 compatibility: Requires Git and the project's verification commands. Parallel branch review additionally requires host support for subagents.
 ---
 
@@ -11,11 +11,10 @@ Two axes that nothing else in the review chain covers:
 - **Standards** -- does the change obey this project's documented rules?
 - **Spec** -- does it actually implement what the spec asked for?
 
-Local code review finds correctness bugs and `simplify-changes` finds
-quality issues. Neither knows the house rules, and nothing else checks
-spec fulfillment at all. Spec divergence is the failure mode most likely
-to survive every other lens, because each individual line can look
-correct.
+Local code review finds correctness bugs and `/simplify` finds quality
+issues. Neither knows the house rules, and nothing else checks spec
+fulfillment at all. Spec divergence is the failure mode most likely to
+survive every other lens, because each individual line can look correct.
 
 **Report the two axes separately and never merge or re-rank them.** A
 change can pass one while failing the other -- flawless conformance to
@@ -50,12 +49,11 @@ inside a subagent, and review cost would stop being linear in phases.
    file, including the one that saves the most attention: skip whatever
    tooling already enforces.
 3. **Locate the spec.** The orchestrator passes an absolute path,
-   because specs live gitignored under `docs/superpowers/specs/` and a
-   worktree does not contain the parent checkout's untracked files.
-   Failing that, check commit messages for issue references. If no spec
-   exists, report the Spec axis as "no spec available" -- do not
-   reconstruct one from the diff, which would only confirm whatever was
-   built.
+   because specs live gitignored under `scratch/` and a worktree does
+   not contain the parent checkout's untracked files. Failing that,
+   check commit messages for issue references. If no spec exists, report
+   the Spec axis as "no spec available" -- do not reconstruct one from
+   the diff, which would only confirm whatever was built.
 4. **Run both axes**, then report them side by side.
 
 ## Standards axis

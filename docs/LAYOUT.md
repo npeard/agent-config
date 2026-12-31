@@ -119,9 +119,6 @@ Codex usage carries no prices, so it never estimates a cost.
 - `skills/standards-and-spec-review/CODING_STANDARDS.md` -- the single
   definition of the house coding rules. The canonical `AGENTS.md` names
   them as triggers and points here; nothing restates them.
-- `skills/simplify-changes/` -- the simplify step for both hosts: four
-  independent quality reviews of one diff, reconciled and applied. It
-  consumes the reviewed state that local review recorded.
 - `skills/compute-job-safety/` -- interruption and restart safety for
   long-running GPU, cluster, batch, and simulation jobs. It keeps
   process identity, cleanup, and output protection mechanisms in each
@@ -146,9 +143,10 @@ Codex usage carries no prices, so it never estimates a cost.
 - `skills/scientific-writing/` -- the craft skill section drafters and
   reviewers load for a paper, talk or thesis: a claim ledger before
   prose, one medium per piece of evidence, and changing a figure that
-  does not show its claim rather than explaining it in prose. Exists
-  because drafters had no craft guidance and recited figures; `genres/`
-  holds what differs per reader.
+  does not show its claim rather than explaining it in prose, plus the
+  review checks a reader must judge. `reports.md` covers a report built
+  from computed results. Exists because drafters had no craft guidance
+  and recited figures; `genres/` holds what differs per reader.
 - `install.py` -- creates/repairs both host adapters and skill links,
   then registers the current Claude Code and Codex lifecycle hooks; the
   actual installer behind the shim below.
@@ -181,8 +179,6 @@ Codex usage carries no prices, so it never estimates a cost.
   generated adapter formats and host destination tuples used by the
   installer and preflight. It is an import-only contract module, not a
   command.
-- `scripts/workflow_procedure.py` -- prints the pinned file for a named
-  workflow procedure, the same on Claude and Codex.
 - `scripts/release_check.py` -- decides in CI whether a pushed `vX.Y.Z`
   tag may become a GitHub Release: version match, ancestry on `main`,
   and a successful latest attempt of every required check for the tagged
@@ -196,22 +192,20 @@ Codex usage carries no prices, so it never estimates a cost.
   test fails if a hook omits its marker; `preflight` reports when this
   machine's registrations are out of date, since that is machine state
   rather than repo state and no test can gate it.
-- `scripts/register_codex_hooks.py` -- converges the six supported
-  policy mappings in `~/.codex/hooks.json` while preserving foreign
-  handlers. It configures hooks; review and trust them through Codex
-  `/hooks` before they run.
+- `scripts/register_codex_hooks.py` -- converges the supported policy
+  mappings in `~/.codex/hooks.json` while preserving foreign handlers.
+  It configures hooks; review and trust them through Codex `/hooks`
+  before they run.
 - `scripts/client_smoke.py` -- the manual pre-release smoke check,
   `pixi run client-smoke`. Fake-binary tests cannot see a Claude Code or
   Codex update that changes hook payloads or hook firing, so this runs
-  one short headless session per installed host in a throwaway repo with
-  an unreviewed feature branch and reads the repo's opt-in
-  `.git/agent-config-hook-trace` (`hook_lib.trace`) to confirm
-  `task-list.py` ran and `review-gate.py` blocked at Stop, instead of
-  trusting model wording. Its skills check only confirms each `SKILL.md`
-  exists in the install directories, not that the host discovers them.
-  It needs the user's logins and spends usage, so neither
-  `pixi run test` nor CI runs it. Its docstring lists the accepted
-  process-cleanup limits.
+  one short headless session per installed host in a throwaway repo and
+  reads the repo's opt-in `.git/agent-config-hook-trace`
+  (`hook_lib.trace`) to confirm `task-list.py` ran, instead of trusting
+  model wording. Its skills check only confirms each `SKILL.md` exists
+  in the install directories, not that the host discovers them. It needs
+  the user's logins and spends usage, so neither `pixi run test` nor CI
+  runs it. Its docstring lists the accepted process-cleanup limits.
 - `scripts/capture_codex_exec.py` -- opt-in capture of a
   `codex exec --json` run, as `pixi run capture-codex -- <args>`. It
   exists because the Claude readers below mine transcripts the harness
@@ -235,20 +229,19 @@ Codex usage carries no prices, so it never estimates a cost.
   first decile and its last. It prices subagent transcripts too (they
   are nested under `<session>/subagents/`, and a top-level-only sweep
   made delegation look free -- they were 23% of spend). Two of its
-  numbers are regression signals for changes already made:
-  `dispatches_missing_model` should stay at 0 while
-  `hooks/agent-model.py` is registered, and review rounds per session
-  should fall from the 3-5 seen before step 6 was scoped to the fix
-  diff. The `PRICING` table is the one thing that can go stale and still
-  produce confident output, so the rates travel with every report. It
-  reports the *shape* of read-only output as well as its share --
-  median, p90, p99, the largest calls by name, and the fraction of read
-  chars coming from results at or over `OVERSIZED_CHARS` -- because the
-  share alone cannot say whether a check at the call site would pay for
-  itself or just be friction, and that is the evidence a tier-1 decision
-  needs. The first run's answer, recorded in the docstring, was that it
-  would not: the largest reads wanted the file contents they fetched, so
-  a check there redirects the cost instead of removing it.
+  numbers are regression signals: `dispatches_missing_model` should stay
+  at 0 while `hooks/agent-model.py` is registered, and review rounds per
+  session should stay well under the 3-5 of review cycling. The
+  `PRICING` table is the one thing that can go stale and still produce
+  confident output, so the rates travel with every report. It reports
+  the *shape* of read-only output as well as its share -- median, p90,
+  p99, the largest calls by name, and the fraction of read chars coming
+  from results at or over `OVERSIZED_CHARS` -- because the share alone
+  cannot say whether a check at the call site would pay for itself or
+  just be friction, and that is the evidence a tier-1 decision needs.
+  The first run's answer, recorded in the docstring, was that it would
+  not: the largest reads wanted the file contents they fetched, so a
+  check there redirects the cost instead of removing it.
 - `scripts/dep_updates.py` -- dependency updates a pixi project could
   take, from both of its sources. `pixi upgrade --dry-run` owns the
   same-source half; this adds the cross-source half pixi does not look
@@ -290,18 +283,9 @@ Codex usage carries no prices, so it never estimates a cost.
   forbidden from proposing new skills -- `reflect` owns the tier ladder,
   and without that boundary an auditing skill becomes the skill factory
   reflect exists to prevent.
-- `skills/auto-research/` -- the level above both orchestration skills
-  for open-ended research questions: before a new model or method,
-  evidence of which current assumption fails. It also has an `AGENTS.md`
-  trigger line.
-- `skills/writing-orchestration/` -- the prose counterpart to
-  `workflow-orchestration`. The split is one sentence:
-  `workflow-orchestration` owns deliverables whose correctness a test
-  asserts, this one owns deliverables whose correctness a reader judges.
-  It substitutes into the shared spine rather than restating it, so the
-  two cannot drift, and it says explicitly that classification picks the
-  spine and not the toolbox -- otherwise a bifurcation becomes two
-  silos.
+- `skills/auto-research/` -- for open-ended research questions: before a
+  new model or method, evidence of which current assumption fails. It
+  also has an `AGENTS.md` trigger line.
 - `skills/humanizer/` -- removes AI writing patterns without changing
   what the text says. `patterns.md` holds the 35-pattern catalog and is
   read on demand, because the process is what gets internalized while
@@ -311,14 +295,14 @@ Codex usage carries no prices, so it never estimates a cost.
   to contain them.
 - `hooks/prose-writing.py` -- fires once per session per project when a
   prose file is about to be written, because the task rarely announces
-  itself as writing ("tighten section 3") and the coding spine is what
+  itself as writing ("tighten section 3") and a coding workflow is what
   gets reached for otherwise.
 - `hooks/hook_lib.py` -- not a hook: the module the hooks import for
   what they share (the docstring lists it).
-- `hooks/prose-feedback.py` -- after every edit to a `.tex` or `.typ`
-  file, reports forward references (blocking feedback) and
-  sentence-length metrics against the session's first measurement, and
-  advises on sections over the numbers-per-100-words rule
+- `hooks/prose-feedback.py` -- after an edit to a `.tex` or `.typ` file
+  that breaches a rule, reports forward references (blocking feedback)
+  and sentence-length metrics against the session's first measurement,
+  and advises on sections over the numbers-per-100-words rule
   (`scripts/prose_density.py`), because advice to keep sentences short
   loses to the habit of writing long ones and a number does not.
 - `hooks/plain-math.py` -- after a Write or Edit of a `.typ`, `.tex` or
@@ -331,7 +315,7 @@ Codex usage carries no prices, so it never estimates a cost.
   pre-commit hook in the script's docstring instead.
 - `hooks/spec-retraction-check.py` -- fires when a *spec* is written
   with retraction-shaped instructions in it ("claims to retract", "what
-  the earlier draft claimed"). `AGENTS.md` and `writing-orchestration`
+  the earlier draft claimed"). `AGENTS.md` and `scientific-writing`
   already carry the rule that a correction replaces the claim it
   corrects, and it was still violated twice in one branch: the rule
   binds the spec stage, the spec is written by the orchestrator, and
@@ -403,13 +387,6 @@ Codex usage carries no prices, so it never estimates a cost.
   once with the review criterion for long jobs, and notes a benchmark on
   a loaded machine and a test run over 120 s. It never asks the user
   (the docstring has the measured case).
-- `hooks/review-gate.py` -- blocks a main-session Stop on a branch ahead
-  of the default until a local review, a simplification starting from
-  the reviewed state and a verification of its result (narrative and
-  results reviews for `.typ`/`.tex`) are logged since the last hand-off
-  for the current tree (the docstring has the measured case). A small
-  change, measured by the recorder, needs only the review and the
-  verification.
 - `hooks/notify.py` -- plays a sound and posts a desktop banner when the
   turn genuinely comes back to you: the work finished (`Stop`), a tool
   wants permission (`Notification`), or Claude is asking a question
@@ -494,21 +471,14 @@ Codex usage carries no prices, so it never estimates a cost.
 - `scripts/report_check.py` -- `report-check`, the scaffold's gate for
   the figure registry, the `#fig` calls and (with `--compile`) the Typst
   build; see its module docstring.
-- `scripts/review_gate_record.py` -- `review-gate-record`, which logs
-  each review step against the tree state it covered, from any project
-  and either host, and runs Codex's local review at the tier in the
-  installed `$CODEX_HOME/agents/reviewer.toml` (generated from
-  `codex/agents/reviewer.toml`); the hook imports it so the log has one
-  writer. `code-review` and `simplify` records require `--from`, and the
-  command is on PATH only where a project pins agent-config.
 - `scripts/gitutil.py` -- `git`, `default_branch` and
-  `branch_changed_files`, the shared git calls for preflight, thresholds
-  and the review gate (preflight inlines `git` as a fallback so it still
-  runs alone); each returns None on failure rather than raising. The
-  caller supplies the timeout.
+  `branch_changed_files`, the shared git calls for preflight and
+  thresholds (preflight inlines `git` as a fallback so it still runs
+  alone); each returns None on failure rather than raising. The caller
+  supplies the timeout.
 - `.mdformat.toml` -- Markdown formatter settings. The plugin list is
   duplicated in `.pre-commit-config.yaml` because pre-commit builds the
   hook its own environment; both are required, and dropping either
   corrupts skill frontmatter or GFM tables.
-- `docs/superpowers/` -- brainstorming specs and plans for this repo's
-  own evolution (gitignored, local-only).
+- `scratch/` -- specs and plans for this repo's own evolution
+  (gitignored, local-only; older ones sit in `docs/superpowers/`).

@@ -36,14 +36,8 @@ import hook_lib
 # hook has never heard of it.
 CATCH_ALL = frozenset({"", "general-purpose", "claude", "default"})
 
-# The tier-to-work mapping below also appears in workflow-orchestration's
-# "Model tier" paragraph and, as measured break-even ratios, in burn.py's
-# report. That is three statements of one idea, so it is worth saying why
-# they are not consolidated: this message has to be self-contained. It
-# arrives at dispatch time, when the skill may never have been loaded, and
-# pointing at a skill instead would cost the round trip the deny already
-# costs. The skill says which tier suits which work; burn.py says what each
-# tier costs; this says a tier must be named at all.
+# Self-contained on purpose: it arrives at dispatch time, when no skill may have
+# been loaded. burn.py reports what each tier costs.
 REASON = (
     "Pass an explicit `model` to the Agent tool. Omitting it inherits this "
     "session's model (Opus), so the default is the most expensive option and "

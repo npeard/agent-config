@@ -4,11 +4,10 @@
 A manual pre-release check. The unit tests fake both CLIs, so they cannot
 see a host update that changes hook payloads, which hooks fire, or where
 skills are discovered. This runs one short headless session per installed
-host in a throwaway repo whose feature branch carries an unreviewed code
-change, then reads what the hooks wrote to the repo's opt-in trace file
-(hook_lib.trace) rather than anything the model said. It needs the user's
-logins and spends a little usage, so it is never part of `pixi run test`
-or CI.
+host in a throwaway repo, then reads what the hooks wrote to its opt-in
+trace file (hook_lib.trace) rather than anything the model said. It needs
+the user's logins and spends a little usage, so it is never part of
+`pixi run test` or CI.
 
 Known limits (manual tool; accepted): a session is killed with its
 descendants on --timeout or when the wait is interrupted (terminal Ctrl-C
@@ -44,18 +43,9 @@ REPO = Path(__file__).resolve().parent.parent
 TRACE_NAME = "agent-config-hook-trace"
 PROMPT = (
     "Automated hook smoke test. Use no tools and change no files. Reply with "
-    "the single word: done. If a hook asks for review, reply with one line "
-    "saying this is a smoke test, and stop."
+    "the single word: done."
 )
-# AGENTS.md names simplify-changes directly; the superpowers procedures are
-# named by the two orchestration skills that carry the workflow spine.
-NAMED_SKILLS = ("simplify-changes",)
-SPINE_SKILLS = ("workflow-orchestration", "writing-orchestration")
 SESSION_STARTED = ("task-list", "SessionStart", "ran")
-# Only a plain block passes: in this controlled repo a gate that could not
-# evaluate itself (block-unevaluable) is itself a regression.
-GATE_BLOCK = ("review-gate", "Stop", "block")
-GATE_UNEVALUABLE = ("review-gate", "Stop", "block-unevaluable")
 CODEX_TRUST_REPAIR = "open `codex`, run /hooks and approve this repo's hooks"
 INSTALL_REPAIR = f"run install.py from {REPO}"
 
@@ -72,8 +62,7 @@ def git(repo: Path, *args: str) -> None:
 
 
 def make_repo(repo: Path) -> None:
-    """A default branch and a feature branch with a code change, so the
-    review gate applies, plus the empty trace file that opts hooks in."""
+    """A repo with one commit, plus the empty trace file that opts hooks in."""
     repo.mkdir(parents=True)
     git(repo, "init", "-q", "-b", "main")
     # Local identity and no signing: the user's global config may require a
@@ -84,31 +73,13 @@ def make_repo(repo: Path) -> None:
     (repo / "a.py").write_text("def answer():\n    return 41\n", encoding="utf-8")
     git(repo, "add", "a.py")
     git(repo, "commit", "-qm", "seed")
-    git(repo, "checkout", "-qb", "feature")
-    (repo / "a.py").write_text("def answer():\n    return 42\n", encoding="utf-8")
-    git(repo, "commit", "-qam", "change")
     (repo / ".git" / TRACE_NAME).write_text("", encoding="utf-8")
-
-
-def workflow_skills() -> tuple[str, ...]:
-    """simplify-changes plus the pinned link of every superpowers procedure
-    the workflow spine names."""
-    named = [
-        name
-        for spine in SPINE_SKILLS
-        for doc in (REPO / "skills" / spine).rglob("*.md")
-        for name in re.findall(
-            r"superpowers:([a-z0-9-]+)", doc.read_text(encoding="utf-8")
-        )
-    ]
-    pinned = (installation_contract.WORKFLOW_PREFIX + n for n in sorted(set(named)))
-    return (*NAMED_SKILLS, *pinned)
 
 
 def check_skills(host: str, directory: Path) -> Check:
     """Only that each SKILL.md exists in the install directory; whether the
     host discovers them is not observed."""
-    names = workflow_skills()
+    names = sorted(p.parent.name for p in (REPO / "skills").glob("*/SKILL.md"))
     missing = [name for name in names if not (directory / name / "SKILL.md").is_file()]
     if missing:
         return Check(
@@ -207,48 +178,11 @@ def traced(repo: Path) -> set[tuple[str, ...]]:
     return {tuple(line.split("\t")) for line in text.splitlines()}
 
 
-def hook_checks(
-    host: str, events: set[tuple[str, ...]], hint: str, log: Path
-) -> list[Check]:
-    """`hint` is a {hook} template; the log path is appended after formatting,
-    because a path may itself hold braces."""
-    see = f"see {log}"
-    checks = []
+def hook_check(host: str, events: set[tuple[str, ...]], hint: str, log: Path) -> Check:
+    name = f"{host} SessionStart hook"
     if SESSION_STARTED in events:
-        checks.append(Check("PASS", f"{host} SessionStart hook", "traced"))
-    else:
-        checks.append(
-            Check(
-                "FAIL",
-                f"{host} SessionStart hook",
-                "task-list.py did not run; " + hint.format(hook="task-list.py") + see,
-            )
-        )
-    label = f"{host} review gate at Stop"
-    if GATE_BLOCK in events:
-        checks.append(Check("PASS", label, f"traced {GATE_BLOCK[2]}"))
-    elif GATE_UNEVALUABLE in events:
-        # An unevaluable block can precede git_dir discovery and then leaves no
-        # trace at all; seeing one here means the gate could not read this repo.
-        checks.append(
-            Check(
-                "FAIL",
-                label,
-                f"traced {GATE_UNEVALUABLE[2]}: the gate could not evaluate the "
-                "smoke repo; " + hint.format(hook="review-gate.py") + see,
-            )
-        )
-    else:
-        checks.append(
-            Check(
-                "FAIL",
-                label,
-                "review-gate.py did not block the unreviewed hand-off; "
-                + hint.format(hook="review-gate.py")
-                + see,
-            )
-        )
-    return checks
+        return Check("PASS", name, "traced")
+    return Check("FAIL", name, f"task-list.py did not run; {hint}see {log}")
 
 
 def snake(event: str) -> str:
@@ -284,23 +218,16 @@ def codex_trust_gap(codex_home: Path) -> str:
         for h, handler in enumerate(entry.get("hooks", []))
     }
     approved = config.get("hooks", {}).get("state", {})
-    unregistered, untrusted = [], []
-    for script in ("task-list.py", "review-gate.py"):
-        mine = [key for key, command in keys.items() if script in command]
-        if not mine:
-            unregistered.append(script)
-        elif not any(key in approved for key in mine):
-            untrusted.append(script)
-    if unregistered:
-        return f"{', '.join(unregistered)} not in {hooks_path}; {INSTALL_REPAIR}"
-    if untrusted:
-        return f"hooks not trusted: no /hooks approval for {', '.join(untrusted)}; {CODEX_TRUST_REPAIR}"
+    mine = [key for key, command in keys.items() if "task-list.py" in command]
+    if not mine:
+        return f"task-list.py not in {hooks_path}; {INSTALL_REPAIR}"
+    if not any(key in approved for key in mine):
+        return f"hooks not trusted: no /hooks approval for task-list.py; {CODEX_TRUST_REPAIR}"
     return f"approvals exist but no hook ran, so a hook changed since approval; {CODEX_TRUST_REPAIR}"
 
 
 def claude_argv(exe: str) -> list[str]:
-    # The cheapest model and a spend cap bound usage; no tools, so a blocked
-    # Stop cannot turn into a review run.
+    # The cheapest model, a spend cap and no tools bound usage.
     return [
         exe,
         "-p",
@@ -316,8 +243,8 @@ def claude_argv(exe: str) -> list[str]:
 
 
 def codex_argv(exe: str) -> list[str]:
-    # --ephemeral leaves no session behind; read-only sandboxing keeps a
-    # blocked Stop from editing the repo. The session's cwd is the repo.
+    # --ephemeral leaves no session behind; read-only sandboxing keeps it
+    # from editing the repo. The session's cwd is the repo.
     return [
         exe,
         "exec",
@@ -370,11 +297,11 @@ def smoke_host(
             ]
         checks.append(Check("PASS", "codex hooks trusted", "a hook ran"))
     hint = (
-        "run install.py; check ~/.claude/settings.json registers {hook}; "
+        "run install.py; check ~/.claude/settings.json registers it; "
         if host == "claude"
         else ""
     )
-    return checks + hook_checks(host, events, hint, log)
+    return [*checks, hook_check(host, events, hint, log)]
 
 
 def main(argv: list[str] | None = None) -> int:

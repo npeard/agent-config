@@ -1020,98 +1020,6 @@ def write_expected_adapters(root: Path, home: Path) -> None:
         dest.write_text(expected, encoding="utf-8")
 
 
-class TestWorkflow:
-    label = "pinned Superpowers workflow"
-
-    def test_missing_pin_requires_installer_even_with_plugins(self, tmp_path: Path):
-        root = make_installable_project(tmp_path)
-        home = tmp_path / "home"
-        registry = home / ".claude" / "plugins" / "installed_plugins.json"
-        registry.parent.mkdir(parents=True)
-        registry.write_text(
-            '{"plugins":{"superpowers@claude-plugins-official":[{}],'
-            '"code-review@claude-plugins-official":[{}]}}',
-            encoding="utf-8",
-        )
-        report = preflight.Report()
-        preflight.check_workflow(report, root, home)
-        assert statuses(report, self.label) == [WARN]
-        assert "missing" in details(report, self.label)
-        assert preflight.INSTALL_HINT in details(report, self.label)
-
-    def test_usable_pin_requires_both_registrations(self, git_repo: Path, monkeypatch):
-        root = make_installable_project(git_repo)
-        home = root / "home"
-        contract = preflight.installation_contract
-        pin = contract.workflow_pin(home)
-        pin.mkdir(parents=True)
-        run_git(pin, "init", "-q")
-        source = pin / "skills" / "brainstorming"
-        source.mkdir(parents=True)
-        procedure = source / "SKILL.md"
-        procedure.write_text("pinned procedure", encoding="utf-8")
-        run_git(pin, "add", "skills")
-        run_git(
-            pin,
-            "-c",
-            "user.name=test",
-            "-c",
-            "user.email=test@example.invalid",
-            "commit",
-            "-qm",
-            "pin",
-        )
-        revision = contract.gitutil.run(pin, "rev-parse", "HEAD", timeout=5)
-        new_path = pin.with_name(revision)
-        pin.rename(new_path)
-        monkeypatch.setattr(contract, "SUPERPOWERS_REV", revision)
-        procedure = new_path / "skills" / "brainstorming" / "SKILL.md"
-        for installed in contract.skill_destinations(home):
-            installed.mkdir(parents=True)
-            dest = installed / "agent-config-superpowers-brainstorming"
-            platform_paths.link_dir(procedure.parent, dest)
-
-        report = preflight.Report()
-        preflight.check_workflow(report, root, home)
-        assert statuses(report, self.label) == [OK]
-
-        # Files can go stale while the local revision and linked paths stay put.
-        procedure.write_text("modified procedure", encoding="utf-8")
-        report = preflight.Report()
-        preflight.check_workflow(report, root, home)
-        assert statuses(report, self.label) == [WARN]
-        assert "move" not in details(report, self.label)
-        assert "run" in details(report, self.label)
-        run_git(new_path, "checkout", "--", "skills")
-        dest.unlink()
-        report = preflight.Report()
-        preflight.check_workflow(report, root, home)
-        assert statuses(report, self.label) == [WARN]
-        assert "1 missing or stale links" in details(report, self.label)
-
-    def test_failing_sources_listing_is_a_warning_not_a_traceback(
-        self, git_repo: Path, monkeypatch
-    ):
-        root = make_installable_project(git_repo)
-        home = root / "home"
-        contract = preflight.installation_contract
-        monkeypatch.setattr(contract, "workflow_pin_problem", lambda pin: None)
-        contract.workflow_pin(home).mkdir(parents=True)
-
-        def broken(checkout, *args, timeout):
-            raise subprocess.TimeoutExpired("git", timeout)
-
-        monkeypatch.setattr(contract.gitutil, "run", broken)
-        report = preflight.Report()
-        preflight.check_workflow(report, root, home)
-        assert statuses(report, self.label) == [WARN]
-
-    def test_silent_outside_the_installer_repo(self, tmp_path: Path):
-        report = preflight.Report()
-        preflight.check_workflow(report, tmp_path, tmp_path / "home")
-        assert statuses(report, self.label) == []
-
-
 class TestInstructionAdapters:
     def test_current_instruction_adapters_are_ok(self, tmp_path: Path):
         root = make_installable_project(tmp_path)
@@ -1286,9 +1194,10 @@ class TestRunsAloneWithoutItsSiblings:
 
     def copy_with_contract(self, tmp_path: Path) -> Path:
         script = self.copy_alone(tmp_path)
-        # The contract runs its git through gitutil.
-        for name in ("installation_contract", "gitutil"):
-            shutil.copy(REPO_ROOT / "scripts" / f"{name}.py", tmp_path / f"{name}.py")
+        shutil.copy(
+            REPO_ROOT / "scripts" / "installation_contract.py",
+            tmp_path / "installation_contract.py",
+        )
         return script
 
     def load_script(self, script: Path):
@@ -1332,15 +1241,6 @@ class TestRunsAloneWithoutItsSiblings:
         )
         assert "skills linked" not in result.stdout
         assert "instructions" not in result.stdout
-
-    def test_a_contract_copied_without_gitutil_is_skipped(self, tmp_path: Path):
-        script = self.copy_alone(tmp_path)
-        shutil.copy(
-            REPO_ROOT / "scripts" / "installation_contract.py",
-            tmp_path / "installation_contract.py",
-        )
-        module = self.load_script(script)
-        assert module.installation_contract is None
 
     def test_instruction_checks_skip_without_platform_paths(self, tmp_path: Path):
         script = self.copy_with_contract(tmp_path)

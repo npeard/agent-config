@@ -1,7 +1,7 @@
 ---
 name: scientific-writing
 description: Use when drafting, revising, or reviewing a scientific paper, talk, thesis section, or project README -- including when paragraphs recite what a figure or equation shows, captions repeat body numbers, a claim recurs across text, captions and appendix, or a revision is called "just a line edit".
-compatibility: Before/after measurement comes from the `prose-feedback` hook, or `prose-metrics` without it (section 4). Figure inspection needs the rendered figure, not only its source.
+compatibility: Before/after measurement comes from `prose-metrics` (section 4). Figure inspection needs the rendered figure, not only its source.
 ---
 
 # Scientific writing
@@ -12,7 +12,11 @@ help. Prose explaining visible evidence is repetition. Invisible
 evidence is a defect in the artifact, not a gap for prose.
 
 Name the genre, then read `genres/<genre>.md` (`paper`, `talk`,
-`thesis`, `readme`): it fixes the reader and where depth goes.
+`thesis`, `readme`): it fixes the reader and where depth goes. For a
+report whose figures come from computed results, also read `reports.md`.
+
+For a new section or document the claim ledger is the spec: show its
+rows in chat before drafting. A line edit needs no such stop.
 
 ## 1. Claim ledger first
 
@@ -21,13 +25,13 @@ No prose before the section's ledger rows exist. One row per paragraph:
 Eq. (7), Table I, or prose); **deferred detail + pointer** (what moves
 where); **transition** (what the claim licenses in the next row).
 
-**Revising starts with a reverse outline**, in every ceremony class,
-Pass included: one row per existing paragraph -- its claim, and where
-its evidence actually is -- before changing a word. It exposes what a
-line edit polishes: recited evidence, and a repeated claim as two rows.
-Each row ends kept, moved (where), or cut for a reason: redundant,
-textbook for the genre's reader, or contradicted by the artifact. Moving
-evidence to a figure never cuts the claim it supports.
+**Revising starts with a reverse outline**, even for a line edit: one
+row per existing paragraph -- its claim, and where its evidence actually
+is -- before changing a word. It exposes what a line edit polishes:
+recited evidence, and a repeated claim as two rows. Each row ends kept,
+moved (where), or cut for a reason: redundant, textbook for the genre's
+reader, or contradicted by the artifact. Moving evidence to a figure
+never cuts the claim it supports.
 
 A summary, ranking or comparison is a claim: own row, own evidence.
 
@@ -117,9 +121,14 @@ forward references.
 **Revising cuts sentences before it shortens them.** A measured author
 rewrite, at a median of 21 words a sentence, kept one sentence for every
 three it removed. A sentence the request did not ask for needs a reason.
-A revision not asked to add content is finished only when the hook's
-sentence count has fallen; if it rose, drop clauses rather than split
-them and cut again before reporting.
+A revision not asked to add content is finished only when the
+`prose-metrics` sentence count (section 4) is below its pre-edit value;
+if it rose, drop clauses rather than split them and cut again before
+reporting.
+
+**A revision replaces the claim it revises.** Brief it as "state Y",
+never "retract X": a drafter told to retract writes a retraction, and
+the reader never held X.
 
 Style:
 
@@ -156,11 +165,13 @@ Defaults a genre file may override:
   keep the one or two that carry the argument. Captions, tables and
   figure bodies are counted apart and excluded.
 
-The `prose-feedback` hook reports sentence statistics after each `.tex`
-or `.typ` edit, against the first report. A revision should cut
-sentences; a listed forward reference is a defect.
+The `prose-feedback` hook speaks after a `.tex` or `.typ` edit only when
+it finds something to flag, such as a forward reference or an over-long
+sentence; silence is not a measurement. Take the sentence count from
+`prose-metrics`, before the first edit and again at the end. A listed
+forward reference is a defect.
 
-Without the hook, run
+Run
 `pixi run --manifest-path ~/.agents/agent-config/pixi.toml prose-metrics ABSOLUTE_FILE [--json]`;
 it does not gate. The same hook names up to three top-level sections
 over the numbers rule after an edit; it advises rather than blocks,
@@ -210,6 +221,15 @@ which counts prose numbers and code names per section (add
 
 Per section:
 
+- **Claim integrity**: every claim traces to a citation, a figure, a
+  derivation or the author's own result. Never invent a number,
+  citation, reference or attribution; when a sentence needs a fact you
+  do not have, ask, or write the weaker sentence you can support. A
+  ranking or a mechanism is a claim and must meet `auto-research`'s bar.
+- **Your own diff**: every symbol is defined before its first use; no
+  equation or result was dropped without a stated decision; no edit
+  weakened the argument; every reference still lands on text that says
+  what it is cited for; nothing was added that was not asked for.
 - **Why-this-way test**: section 3's method-choice rule, per choice.
 - **Skim test**: the topic sentences alone reconstruct the argument.
 - **Removal test**: section 2's sufficiency check, per paragraph.
@@ -217,6 +237,11 @@ Per section:
 - **Fresh expert reader**: a subagent playing the genre's reader, given
   only the rendered text and figures, says what each section established
   and which sentences it would skip.
+- **Whole document**: one fresh subagent reads the compiled document,
+  not the diff. It checks the arc from question to conclusion, one
+  symbol per quantity throughout, and anything the edit removed that a
+  later section relies on. It returns a ranked cut list and names every
+  exhibit it inspected.
 - **Figures-alone test**, per whole draft: Reader 1 scores the figures'
   evidence per question, blind Reader 2 infers the questions
   (`figures-alone.md`).
@@ -234,7 +259,7 @@ Quoted from agent runs, and from agent sentences an author cut.
 
 | Thought                                                                                                                                                               | Reality                                                                                                                                |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| "I classified this as a Pass: line edits and claim fixes, with the argument unchanged."                                                                               | The reverse outline runs in every class.                                                                                               |
+| "This is line edits and claim fixes, with the argument unchanged, so no outline."                                                                                     | The reverse outline runs for a line edit too.                                                                                          |
 | "It also says the OBC 90th percentile is below 10^-3 at m >= 5, which I read off the band"                                                                            | Reciting the plot is not a fix. Scope the claim; point to the figure.                                                                  |
 | "The figure shows OBC about 20-30x above PBC, with the same slope. The old text never mentioned this, so I added a sentence stating it."                              | Shown by the figure, so not said in prose. If it matters and is not obvious, annotate the figure.                                      |
 | "adds a sentence covering panels F and G, and states the C_YZ exception."                                                                                             | A contradicting panel means the claim is scoped wrong. Narration hides it.                                                             |

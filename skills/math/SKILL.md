@@ -128,10 +128,8 @@ proof tree is unreadable.
 
 ## Boundaries
 
-`writing-orchestration` owns the prose spine and the four review axes;
-this skill is the mechanism behind one of them -- Claim integrity's
-"every claim traces to a citation, a figure, a derivation, or the
-author's own result". Do not restate those axes here.
+`scientific-writing` owns the review checks; this skill is the mechanism
+behind one of them, claim integrity.
 
 Lean is not recommended for a physics paper. The load-bearing claims are
 about whether a model describes the system, which Lean cannot check;

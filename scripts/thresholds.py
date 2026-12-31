@@ -197,9 +197,7 @@ def default_branch() -> str:
     exists to report.
     """
     return (
-        gitutil.default_ref(
-            None, (*gitutil.LOCAL_DEFAULTS, "trunk"), GIT_SECONDS, strict=False
-        )
+        gitutil.default_ref(None, (*gitutil.LOCAL_DEFAULTS, "trunk"), GIT_SECONDS)
         or "main"
     )
 
@@ -217,9 +215,7 @@ def main(argv: list[str]) -> int:
         diff = sys.stdin.read()
     else:
         base = args.base or default_branch()
-        diff = gitutil.git(
-            None, "diff", f"{base}...HEAD", timeout=GIT_SECONDS, strict=False
-        )
+        diff = gitutil.git(None, "diff", f"{base}...HEAD", timeout=GIT_SECONDS)
         if diff is None:
             # stderr, and a failure under --strict: a caller that asked for a
             # gate got no answer, and reporting "no loosenings" would be a

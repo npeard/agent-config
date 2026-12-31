@@ -12,8 +12,8 @@ needs judgement -- **why** this recurs, and only then what to change.
 
 **Not a per-session retrospective.** Asked what was frustrating, a model
 always answers, which is how a self-improvement loop becomes a skill
-factory. Reflect when friction has crossed the bar -- `friction.py` owns
-the threshold and prints it -- when a branch is finished, or when asked.
+factory. Reflect only when the user brings friction notes or asks;
+`friction.py` owns the bar a class must cross and prints it.
 
 ## The rule: name a cause before naming a tier
 
@@ -112,13 +112,13 @@ or how long the session ran. A rule in `AGENTS.md` and a skill are both
 mechanical fix belongs in a hook even when writing the rule would be
 faster: the rule's compliance decays and the hook's does not.
 
-| Tier | Artifact             | Cost                   | Autonomy                                          |
-| ---- | -------------------- | ---------------------- | ------------------------------------------------- |
-| 0    | Nothing              | none                   | Autonomous                                        |
-| 1    | Hook                 | none                   | Autonomous, **tests required**                    |
-| 2    | Script or task       | none until run         | Autonomous, **tests required**                    |
-| 3    | Skill                | on demand              | Approval, then `brainstorming` + `writing-skills` |
-| 4    | Prose in `AGENTS.md` | every session, forever | Approval                                          |
+| Tier | Artifact             | Cost                   | Autonomy                          |
+| ---- | -------------------- | ---------------------- | --------------------------------- |
+| 0    | Nothing              | none                   | Autonomous                        |
+| 1    | Hook                 | none                   | Autonomous, **tests required**    |
+| 2    | Script or task       | none until run         | Autonomous, **tests required**    |
+| 3    | Skill                | on demand              | Approval, then design and test it |
+| 4    | Prose in `AGENTS.md` | every session, forever | Approval                          |
 
 Tier 0 is the expected outcome, not a failure. The ladder also points
 **downward**: a skill that turns out to be purely mechanical should
@@ -149,14 +149,11 @@ declaration only rules out what the searched place could have contained.
 
 ### The tier-3 path
 
-Never write the skill yourself. After approval, run
-`superpowers:brainstorming` to design it, then
-`superpowers:writing-skills` to build and verify it -- that skill owns
-directory layout, description wording, and verifying the skill actually
-fires. It also carries its own skill-worthiness bar; **if it says do not
-create this, honour that** and drop back down the ladder, recording the
-outcome. It covers editing and deleting skills too, which is what the
-downward direction of the ladder needs.
+After approval, write down the scenario that fails without the skill,
+write the skill, and confirm that a fresh subagent given only the
+skill's name and that scenario now succeeds. If the scenario does not
+fail without it, do not create the skill: drop back down the ladder and
+record the outcome. Editing and deleting a skill meet the same test.
 
 ## Process
 
@@ -192,7 +189,7 @@ downward direction of the ladder needs.
 | "Both of these tools are relevant"                            | Then check whether they are the same concept.               |
 | "These two feel similar, I'll merge them"                     | State the boundary first. If you can, they are distinct.    |
 | "I'll raise the word ceiling to fit this"                     | Warn band crossed is not permission. Evict or relocate.     |
-| "I'll write the new skill now"                                | `brainstorming` then `writing-skills`. Never freehand.      |
+| "I'll write the new skill now"                                | Only once a scenario fails without it. See the tier-3 path. |
 | "Nothing crossed the bar, so I have nothing to report"        | Correct. Say so and stop.                                   |
 | "Tier 0 means I found nothing"                                | Tier 0 is the most common correct answer.                   |
 | "The baseline passed, so no artifact is needed"               | Could that scenario have failed? Name what it needed.       |

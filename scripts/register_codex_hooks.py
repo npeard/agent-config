@@ -49,8 +49,6 @@ CODEX_HOOKS = (
     HookSpec("promotion-check.py", "PostToolUse", "apply_patch|Bash", ()),
     HookSpec("prose-feedback.py", "PostToolUse", "apply_patch|Bash", ()),
     HookSpec("notify.py", "Stop", None, ()),
-    # No UserPromptSubmit in Codex, so Stop marks the hand-off.
-    HookSpec("review-gate.py", "Stop", None, ("--handoff-on-stop",)),
 )
 _DECLARED_REPO = REPO
 

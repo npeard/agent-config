@@ -59,7 +59,6 @@ def fired(payload: dict, state: Path) -> bool:
     # Naming each skill is the point of the hook: an advisory that says
     # "consider the writing workflow" without naming what to invoke is a
     # reminder the reader cannot act on.
-    assert "writing-orchestration" in context
     assert "scientific-writing" in context
     assert "humanizer" in context
     return True
