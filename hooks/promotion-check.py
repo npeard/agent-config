@@ -100,6 +100,7 @@ def main():
         data.get("session_id"),
         data.get("agent_id"),
         "promote",
+        fallback=True,
     ):
         return
 

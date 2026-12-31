@@ -43,7 +43,8 @@ points are fixed:
   why in the message.
 - **Before handing off a non-trivial change,** commit it, run one local
   code review at high effort over the whole branch (`/code-review`; on
-  Codex, `codex review --base <default branch>`), check each finding
+  Codex, `codex review --base <default branch>`, run escalated, since a
+  sandbox failure means nothing was reviewed), check each finding
   against the code before fixing it, then run the tests on the final
   tree. Review again only when a fix rewrote the logic.
 - **Once I approve the final report,** merge with `git merge --no-ff`,

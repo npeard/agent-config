@@ -127,6 +127,9 @@ On a new machine, also:
 - **On macOS, put `code` on PATH** with VS Code's "Shell Command:
   Install 'code' command in PATH". The extension check finds the CLI
   inside the app bundle without it, but your shell does not.
+- **Set `review_model` in `~/.codex/config.toml`** to the model in
+  `codex/agents/reviewer.toml`; otherwise `codex review` runs at the
+  session's model.
 - **Codex hooks need trusting once in Codex's `/hooks`.** Preflight
   cannot see that trust, so it keeps warning until Codex is installed
   and you have done it.

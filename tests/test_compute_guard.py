@@ -356,6 +356,15 @@ def test_a_launch_without_a_session_passes(monkeypatch, capsys):
     assert launch(LAUNCH, monkeypatch, capsys, session=None) is None
 
 
+def test_a_launch_passes_when_the_marker_cannot_be_written(
+    tmp_path, monkeypatch, capsys
+):
+    blocked = tmp_path / "file"
+    blocked.write_text("")
+    monkeypatch.setattr(compute_guard.hook_lib, "stamp_dir", lambda name: blocked)
+    assert launch(LAUNCH, monkeypatch, capsys) is None
+
+
 def test_a_launch_that_spent_its_note_still_meets_the_other_checks(monkeypatch, capsys):
     command = "python a.py & pytest -n 4"
     assert launch(command, monkeypatch, capsys) == "deny"

@@ -387,6 +387,9 @@ Codex usage carries no prices, so it never estimates a cost.
   once with the review criterion for long jobs, and notes a benchmark on
   a loaded machine and a test run over 120 s. It never asks the user
   (the docstring has the measured case).
+- `hooks/review-gate.py` -- a no-op left for sessions that still hold
+  the retired gate's registration (the docstring says when to delete
+  it).
 - `hooks/notify.py` -- plays a sound and posts a desktop banner when the
   turn genuinely comes back to you: the work finished (`Stop`), a tool
   wants permission (`Notification`), or Claude is asking a question

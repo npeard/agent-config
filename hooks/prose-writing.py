@@ -234,6 +234,7 @@ def main():
         data.get("session_id"),
         data.get("agent_id"),
         project_root(resolved),
+        fallback=True,
     ):
         return
     print(

@@ -53,13 +53,12 @@ from pathlib import Path
 
 import hook_lib
 
-# Where specs live. `docs/superpowers/` is where older specs sit; the
-# other two catch projects that keep them elsewhere. Matched as a path
-# fragment rather than a prefix so it works from any checkout.
-SPEC_DIR_FRAGMENTS = ("/docs/superpowers/", "/docs/specs/", "/specs/")
+# Where specs live: `scratch/` per AGENTS.md, and the places projects kept them
+# before. Matched as a path fragment rather than a prefix so it works from any
+# checkout.
+SPEC_DIR_FRAGMENTS = ("/scratch/", "/docs/superpowers/", "/docs/specs/", "/specs/")
 
-# A filename ending this way is a spec wherever it sits, which covers the
-# orchestrator that writes one into a scratch directory.
+# A filename ending this way is a spec wherever it sits.
 SPEC_STEM_SUFFIXES = ("-spec", "_spec", "-plan", "_plan")
 
 # Instruction-shaped retraction language. The distinction this tries to draw
