@@ -343,11 +343,8 @@ def add_context(event, text):
 def pre(command, background, session, agent):
     shell = hook_lib.without_heredocs(command)
     raw = hook_lib.shell_commands(shell)
-    # Without a session the note could not be said once, and would deny forever.
-    if (
-        session
-        and detached_launches(shell, raw, background)
-        and hook_lib.claim_for("compute-guard", session, agent, "launch")
+    if detached_launches(shell, raw, background) and hook_lib.claim_for(
+        "compute-guard", session, agent, "launch", fallback=False
     ):
         hook_lib.deny(LAUNCH_NOTE)
         return

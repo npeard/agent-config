@@ -257,11 +257,12 @@ def stamp_dir(name: str) -> Path:
     return Path(tempfile.gettempdir()) / f"{name}-{os.getuid()}"
 
 
-def claim(name: str, key: str) -> bool:
+def claim(name: str, key: str, *, fallback: bool) -> bool:
     """True if `key` was not yet claimed (now it is), False if it already was.
 
-    Best effort by design: a filesystem error returns True, so the caller
-    fires. A repeat is cheaper than a missed message. O_EXCL makes test and
+    `fallback` is the answer when a filesystem error leaves that unknown: True
+    for a note, where a repeat is cheaper than a miss; False for a denial, which
+    would otherwise repeat forever. O_EXCL makes test and
     claim one step; an exists()-then-touch pair double-fires when two calls
     race, which is the burst these guards exist to collapse.
     """
@@ -279,20 +280,20 @@ def claim(name: str, key: str) -> bool:
     except FileExistsError:
         return False
     except OSError:
-        return True
+        return fallback
     return True
 
 
-def claim_for(name: str, session, agent, scope: str) -> bool:
+def claim_for(name: str, session, agent, scope: str, *, fallback: bool) -> bool:
     """True if this agent has not yet been told `scope` this session.
 
     The agent is in the key because a subagent's context is its own: it never
     saw what its orchestrator was told. Without a session there is nothing to
-    key on, so the caller fires.
+    key on, which `fallback` answers too.
     """
     if not session:
-        return True
-    return claim(name, f"{session}\0{agent or ''}\0{scope}")
+        return fallback
+    return claim(name, f"{session}\0{agent or ''}\0{scope}", fallback=fallback)
 
 
 TRACE_NAME = "agent-config-hook-trace"

@@ -22,14 +22,14 @@ def private_temp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_a_key_is_claimed_once():
-    assert hook_lib.claim("t", "k") is True
-    assert hook_lib.claim("t", "k") is False
+    assert hook_lib.claim("t", "k", fallback=True) is True
+    assert hook_lib.claim("t", "k", fallback=True) is False
 
 
 def test_keys_and_names_are_independent():
-    assert hook_lib.claim("t", "a") is True
-    assert hook_lib.claim("t", "b") is True
-    assert hook_lib.claim("other", "a") is True
+    assert hook_lib.claim("t", "a", fallback=True) is True
+    assert hook_lib.claim("t", "b", fallback=True) is True
+    assert hook_lib.claim("other", "a", fallback=True) is True
 
 
 def test_a_filesystem_error_fires(monkeypatch: pytest.MonkeyPatch):
@@ -37,22 +37,22 @@ def test_a_filesystem_error_fires(monkeypatch: pytest.MonkeyPatch):
         raise PermissionError
 
     monkeypatch.setattr(hook_lib.os, "open", refuse)
-    assert hook_lib.claim("t", "k") is True
-    assert hook_lib.claim("t", "k") is True
+    assert hook_lib.claim("t", "k", fallback=True) is True
+    assert hook_lib.claim("t", "k", fallback=True) is True
 
 
 def test_claim_for_is_once_per_session_agent_and_scope():
-    assert hook_lib.claim_for("t", "s", None, "x") is True
-    assert hook_lib.claim_for("t", "s", None, "x") is False
-    assert hook_lib.claim_for("t", "s", "sub", "x") is True
-    assert hook_lib.claim_for("t", "s", None, "y") is True
-    assert hook_lib.claim_for("t", "s2", None, "x") is True
+    assert hook_lib.claim_for("t", "s", None, "x", fallback=True) is True
+    assert hook_lib.claim_for("t", "s", None, "x", fallback=True) is False
+    assert hook_lib.claim_for("t", "s", "sub", "x", fallback=True) is True
+    assert hook_lib.claim_for("t", "s", None, "y", fallback=True) is True
+    assert hook_lib.claim_for("t", "s2", None, "x", fallback=True) is True
 
 
 @pytest.mark.parametrize("session", [None, ""])
 def test_claim_for_without_a_session_always_fires(session):
-    assert hook_lib.claim_for("t", session, None, "x") is True
-    assert hook_lib.claim_for("t", session, None, "x") is True
+    assert hook_lib.claim_for("t", session, None, "x", fallback=True) is True
+    assert hook_lib.claim_for("t", session, None, "x", fallback=True) is True
 
 
 def test_deny_prints_the_pretooluse_refusal(capsys):
