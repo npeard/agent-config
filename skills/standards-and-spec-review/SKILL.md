@@ -11,8 +11,8 @@ bugs and broken instruction-file rules and never sees the spec. Spec
 divergence survives it because each individual line can look correct.
 
 The house rules are defined in `CODING_STANDARDS.md` beside this file.
-They are `/code-review`'s to check, through the `AGENTS.md` list that
-points there; this review does not repeat them.
+They are for `/code-review --include-nits` to check, through the
+`AGENTS.md` list that points there; this review does not repeat them.
 
 ## Process
 

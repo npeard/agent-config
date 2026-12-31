@@ -43,7 +43,8 @@ points are fixed:
   why in the message.
 - **One code review per spec,** when it is fully implemented and before
   the final report: commit, then run it at high effort over the whole
-  branch (`/code-review`; on Codex,
+  branch (`/code-review high --include-nits`, since it files a broken
+  house rule as a nit and otherwise omits it; on Codex,
   `codex review --base <default branch>`, run escalated, since a sandbox
   failure means nothing was reviewed). Check each finding against the
   code before fixing it, then run the tests on the final tree. Phases,
