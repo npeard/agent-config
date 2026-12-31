@@ -147,6 +147,7 @@ BENCHMARKS = [
     "python bench_fft.py",
     "pytest -m 'benchmark and not slow'",
     "timeout 900 python bench_fft.py",
+    "python sims/scaling_bench.py",
 ]
 
 
@@ -201,6 +202,9 @@ def test_a_benchmark_under_light_load_passes(command, monkeypatch, capsys):
         "uv run --with timing x.py",
         'pixi run python -c "print(timing)"',
         "python train.py",
+        "pixi run workbench",
+        "timeout 20 pixi run workbench",
+        "python sims/workbench/workbench_app.py",
         "ls",
     ],
 )
