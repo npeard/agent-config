@@ -593,22 +593,3 @@ script instead of Edit avoids the refusal but also the staleness guarantee,
 so it is not a fix. No artifact removes the round trip without removing the
 guard.
 """
-
-[[decision]]
-class = "compute-guard-workbench-false-positive"
-source = "observed"
-date = "2026-11-09"
-cause = "agent-config-gap"
-outcome = "tier-1"
-note = """
-compute-guard's BENCH_NAME matched `bench` anywhere in a run target, so
-`pixi run workbench` and `sims/workbench/workbench_app.py` (a NiceGUI app in
-dispersion-engineering) were treated as timing runs and denied in subagents
-under load -- a GUI smoke start handed back unrun. Fixed by matching
-`bench`/`timing` only at the start of a name part (`scaling_bench.py` and
-`benchmarks/` still count). Tests: three workbench commands added to the
-pass-under-load list, `sims/scaling_bench.py` to the benchmark list; the
-workbench cases failed before the change. A subagent report of a blocked
-"plain Python text-edit script" in the same session could not be traced to a
-command line, so it is not claimed as fixed here.
-"""
