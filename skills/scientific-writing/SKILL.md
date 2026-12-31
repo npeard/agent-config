@@ -85,8 +85,9 @@ sentence states what the figure establishes; the rest carries only what
 the plot cannot -- panel key, symbols, conditions, method. The body
 states the claim, why this artifact is the right kind of evidence for
 it, and how the artifact was made, then what the claim licenses next or
-where it breaks. A value a figure or table shows, or any but the main
-result, appears in neither; outside methods, prose names no code module.
+where it breaks. A value a figure or table shows appears in neither,
+except the one or two that carry the argument (section 4); outside
+methods, prose names no code module.
 
 **One primary figure per question**, with a panel per evidence tier
 (analytic, synthetic, real); a tier gap is a result shown by adjacent
@@ -121,10 +122,10 @@ forward references.
 **Revising cuts sentences before it shortens them.** A measured author
 rewrite, at a median of 21 words a sentence, kept one sentence for every
 three it removed. A sentence the request did not ask for needs a reason.
-A revision not asked to add content is finished only when the
-`prose-metrics` sentence count (section 4) is below its pre-edit value;
-if it rose, drop clauses rather than split them and cut again before
-reporting.
+In a revision not asked to add content, the `prose-metrics` sentence
+count (section 4) must not rise, and should fall when the request is to
+tighten. If it rose, drop clauses rather than split them and cut again
+before reporting.
 
 **A revision replaces the claim it revises.** Brief it as "state Y",
 never "retract X": a drafter told to retract writes a retraction, and
@@ -256,8 +257,8 @@ Per whole draft:
   symbol per quantity throughout, and anything the edit removed that a
   later section relies on. It returns a ranked cut list and names every
   exhibit it inspected.
-- **Figures-alone test**, per whole draft: Reader 1 scores the figures'
-  evidence per question, blind Reader 2 infers the questions
+- **Figures-alone test**, for a paper or report: Reader 1 scores the
+  figures' evidence per question, blind Reader 2 infers the questions
   (`figures-alone.md`).
 - **`prose-metrics` shared numerics**: each needs a reason the figure
   cannot show the value.
@@ -279,7 +280,7 @@ Quoted from agent runs, and from agent sentences an author cut.
 | "adds a sentence covering panels F and G, and states the C_YZ exception."                                                                                             | A contradicting panel means the claim is scoped wrong. Narration hides it.                                                             |
 | "...and the engineered program transports it as the target does"                                                                                                      | Panel H shows it 1.5-2 sites off; the original asked whether.                                                                          |
 | "which makes it the hardest target here"                                                                                                                              | A ranking with no ledger row or evidence.                                                                                              |
-| (A revision that splits long sentences and removes none)                                                                                                              | Revising cuts sentences first. The count should fall.                                                                                  |
+| (A revision that splits long sentences and removes none)                                                                                                              | Revising cuts sentences first. The count should not rise.                                                                              |
 | "to a mean absolute error of $0.43$ sites against $0.45$"                                                                                                             | The figure shows it. Cut it, do not update it.                                                                                         |
 | "This is a choice of presentation rather than of physics."; "the obstruction is exact rather than a matter of degree"; "this is a design error and not Trotter error" | An answer to an objection nobody raised. Cut it.                                                                                       |
 | "We use it as a test of sign structure rather than as a model of a one-dimensional metal" (added by a revision run)                                                   | A new sentence needs a reason the request gave. This one has none.                                                                     |
