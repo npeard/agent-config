@@ -76,7 +76,7 @@ pixi run toolgaps                   # missing tooling + reusable assets
 pixi run skills                     # validate portable Agent Skills metadata
 pixi run suppressions               # every noqa must say why
 pixi run thresholds                 # assertion bounds a diff loosened
-pixi run audit                      # agent-asset principle breaches
+pixi run audit                      # budgets, triggers, dangling names
                                     #   (--strict fails on warnings too)
 pixi run test                       # pytest
 pixi run -e report test             # pytest, plus the end-to-end report builds
@@ -256,33 +256,12 @@ Codex usage carries no prices, so it never estimates a cost.
   warning, exits 0, and asks the three questions the `reflect` skill
   owns -- is this duplicated prose or duplicated intent, does it add
   context or reinforce decaying behaviour or neither, does it belong in
-  a lower tier. Crossing the upper one fails. Warnings are deliberately
-  not ledgerable: an exception suppresses a finding until the asset
-  changes, which is right for a decision made once and wrong for a
-  question whose answer changes as the asset grows. `--strict` promotes
+  a lower tier. Crossing the upper one fails. `--strict` promotes
   warnings to failures, for an unsupervised run that has no human to
   ask.
-- `audit-ledger.toml` -- accepted exceptions to the five agent-asset
-  principles, keyed on asset, principle *and* `finding_id` (a hash of
-  the finding's message). An exception holds while the same finding text
-  recurs, however the asset is edited, and lapses when the message
-  changes: an audit finding is a statement about what the check said, so
-  editing unrelated lines of the asset no longer forces a re-grant.
-  `pixi run audit --finding-id` prints the ids, so writing an entry
-  never means opening the script.
 - `skills/reflect/` -- diagnoses *why* a friction recurs before deciding
   what to change, and prefers a hook over a script over a skill over
   prose, because a hook does not gate on context.
-- `skills/config-audit/` -- audits the assembled config against five
-  agent-asset principles, which `AGENT_ASSET_PRINCIPLES.md` defines on
-  demand in the same arrangement as `CODING_STANDARDS.md`. The boundary
-  against `reflect` is one sentence: reflect asks why something went
-  wrong, this asks whether the system as assembled is still worth what
-  it costs, so it needs no incident to run. It consumes
-  `pixi run audit --json` rather than re-reading every asset, and it is
-  forbidden from proposing new skills -- `reflect` owns the tier ladder,
-  and without that boundary an auditing skill becomes the skill factory
-  reflect exists to prevent.
 - `skills/auto-research/` -- for open-ended research questions: before a
   new model or method, evidence of which current assumption fails. It
   also has an `AGENTS.md` trigger line.

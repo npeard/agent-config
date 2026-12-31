@@ -337,7 +337,7 @@ class TestBashWrites:
         """The command is the one field here that can carry text the session
         did not author -- a filename pasted from another tool's output, say --
         so quoting any of it back would be the untrusted-content-into-context
-        path principle 5 exists to forbid. The message is fixed prose.
+        path. The message is fixed prose.
         """
         marker = "ZZUNIQUEZZ"
         out = run_hook(bash(f"echo hi > {OTHER}/{marker}/CLAUDE.md"))

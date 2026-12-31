@@ -718,8 +718,7 @@ class TestExcerptIsQuotedAsData:
     """The excerpt is transcript text, so it is the one thing friction.py
     prints into agent context that this repo did not author. Its framing had no
     test, so reverting to `print(f"example: {excerpt}")` kept the whole suite
-    green; audit-ledger.toml's sha expiry reopens the P5 finding but does not
-    describe the required behaviour.
+    green.
     """
 
     def render(self, tmp_path: Path, capsys, excerpt: str) -> str:

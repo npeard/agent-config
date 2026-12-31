@@ -244,8 +244,8 @@ Prefer the cheapest tool that fixes a problem -- nothing, then a hook,
 then a script, then a skill, and a rule in `AGENTS.md` last, because
 every session pays to read that file. And a change to a skill, hook or
 script is checked as part of the whole set: `pixi run audit` reports
-breaches of the five principles in
-`skills/config-audit/AGENT_ASSET_PRINCIPLES.md`.
+over-budget prose, overlapping skill triggers, dangling script and task
+names, and undocumented assets.
 
 [docs/LAYOUT.md](docs/LAYOUT.md) covers how the installer works and
 lists every file with the reason it exists.

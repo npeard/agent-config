@@ -139,7 +139,6 @@ REVIEW_SKILLS = frozenset(
         "code-review:code-review",
         "simplify",
         "standards-and-spec-review",
-        "config-audit",
     }
 )
 

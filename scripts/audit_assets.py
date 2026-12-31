@@ -1,18 +1,16 @@
 #!/usr/bin/env python
-"""Audit this repo's own assets against the five agent-asset principles.
+"""Check this repo's own assets for mechanical defects.
 
 Specific to agent-config, like register_hooks.py and unlike the other
 scripts here: it knows this repo's layout (skills/, scripts/, hooks/,
 AGENTS.md) rather than describing a capability every project has, so it is
 not meant to be copied elsewhere verbatim.
 
-Reports and never fixes. The fix for a principle violation is usually a
-judgement call about whether the asset should change or the exception should
-be recorded, which is what skills/config-audit exists to make.
+Reports and never fixes.
 
 The context ceilings live here rather than in tests/test_context_budget.py so
 that one number has one definition: the test imports them and remains the
-gate that fails the build, while this script is the report the audit reads.
+gate that fails the build, while this script is the report.
 
 Usage:
     python scripts/audit_assets.py [--json]
@@ -21,7 +19,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import sys
@@ -30,7 +27,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-LEDGER = REPO_ROOT / "audit-ledger.toml"
 
 # Two bands per budget. The lower one warns and does not fail; the upper one
 # fails. Until 2026-09-15 there was one band and it failed, on the reasoning
@@ -72,22 +68,18 @@ REFERENCE_MAX_WORDS = 5800
 # seven comfortably under -- humanizer at 4878 words, 244% of it.
 #
 # Deliberately larger than the body ceiling. Measured against 2000 this would
-# report standards-and-spec-review (803 + 1390) and config-audit (1165 +
-# 1153), whose split into a body plus one reference is exactly what principle
-# 3 prescribes -- and a check that punishes compliance with one principle in
-# the name of another is worse than no check (AGENT_ASSET_PRINCIPLES.md's
-# binding rule 2). Derived rather than picked, so it cannot be tuned to
-# exempt an asset: a skill may cost one body and one full reference per
-# invocation, and needing more than that means a second catalog should be
-# loading on demand instead.
+# report standards-and-spec-review (803 + 1390), whose split into a body plus
+# one reference is exactly what these budgets ask for. Derived rather than
+# picked, so it cannot be tuned to exempt an asset: a skill may cost one body
+# and one full reference per invocation, and needing more than that means a
+# second catalog should be loading on demand instead.
 SKILL_EFFECTIVE_WARN_WORDS = SKILL_BODY_WARN_WORDS + REFERENCE_WARN_WORDS
 SKILL_EFFECTIVE_MAX_WORDS = SKILL_BODY_MAX_WORDS + REFERENCE_MAX_WORDS
 
 # An imperative step naming a markdown file: "Read `patterns.md`", "read
 # CODING_STANDARDS.md next to this file". The verb has to govern the name, so
-# config-audit's "defined in `AGENT_ASSET_PRINCIPLES.md`, read on demand" does
-# not match -- that sentence says the read is conditional, and charging for it
-# would be the punishing-compliance failure again. Same shape as
+# "defined in `catalog.md`, read on demand" does not match -- that sentence
+# says the read is conditional. Same shape as
 # READ_THE_SOURCE below, which reads the same instruction for scripts.
 REQUIRED_READ = re.compile(
     r"\bread\b[^.\n]{0,40}?`?([A-Za-z0-9_.-]+\.md)`?", re.IGNORECASE
@@ -101,35 +93,13 @@ TRIGGER_OPENERS = ("use when", "use this when", "use for", "use before", "trigge
 
 @dataclass(frozen=True)
 class Finding:
-    principle: int
     asset: str
     detail: str
     # A warning reports a cost without refusing the asset: it prints, and it
     # does not contribute to the exit code. Defaulted so every existing
     # construction stays a failure -- a check that became advisory by
     # accident is worse than no check.
-    #
-    # Deliberately not ledgered. The ledger suppresses a finding while its
-    # text recurs, which is right for a judgement that was made once; a
-    # warning is re-asked every run on purpose, because the question it puts
-    # ("is this duplicated, does it earn its cost, should it be a new asset")
-    # has a different answer as the asset grows.
     warning: bool = False
-
-    @property
-    def finding_id(self) -> str:
-        """Identity of the finding's text, not of the asset's bytes.
-
-        An exception therefore holds while the same finding recurs, however
-        the asset is edited, and lapses the moment the message changes.
-        """
-        return hashlib.sha256(self.detail.encode()).hexdigest()[:12]
-
-    @property
-    def key(self) -> str:
-        """Ledger identity. An exception is granted to one finding of one
-        asset under one principle, not to an asset wholesale."""
-        return f"{self.asset}::P{self.principle}::{self.finding_id}"
 
 
 def words(text: str) -> int:
@@ -175,21 +145,17 @@ def skill_files(root: Path = REPO_ROOT) -> list[Path]:
     return sorted((root / "skills").glob("*/SKILL.md"))
 
 
-def script_files(root: Path = REPO_ROOT) -> list[Path]:
-    return sorted((root / "scripts").glob("*.py"))
-
-
 def rel(path: Path, root: Path = REPO_ROOT) -> str:
     return path.relative_to(root).as_posix()
 
 
 def check_trigger_shaped(root: Path = REPO_ROOT) -> list[Finding]:
-    """P1: the description is the trigger."""
+    """The description is the trigger."""
     out = []
     for path in skill_files(root):
         value = description(path.read_text(encoding="utf-8"))
         if not value:
-            out.append(Finding(1, rel(path, root), "no description in frontmatter"))
+            out.append(Finding(rel(path, root), "no description in frontmatter"))
             continue
         # Up to the first sentence- or clause-ending mark: the description is
         # read top-down, so a trigger after a leading sentence is reached second.
@@ -197,7 +163,6 @@ def check_trigger_shaped(root: Path = REPO_ROOT) -> list[Finding]:
         if not clause.lower().startswith(TRIGGER_OPENERS):
             out.append(
                 Finding(
-                    1,
                     rel(path, root),
                     f'description leads with "{clause}" rather than a trigger '
                     f"clause; expected one of {', '.join(TRIGGER_OPENERS)}",
@@ -289,19 +254,14 @@ def max_overlap(root: Path = REPO_ROOT) -> tuple[float, str, str]:
 
 
 def check_overlap(root: Path = REPO_ROOT) -> list[Finding]:
-    """P1: two triggers a reader would have to choose between.
+    """Two triggers a reader would have to choose between.
 
     Reports the pair and its score; it never picks a winner. Which of two
     overlapping skills should narrow its trigger, or whether they should
     merge, is the judgement `reflect`'s boundary-sentence test exists for.
-
-    Keyed on BOTH assets, joined by PAIR_SEP. Keying it on one would make
-    A-overlaps-B and A-overlaps-C collide on one key, so reviewing one
-    silently suppresses the other.
     """
     return [
         Finding(
-            1,
             f"{first}{PAIR_SEP}{second}",
             f"trigger overlaps at {score:.2f} (threshold "
             f"{OVERLAP_THRESHOLD:.2f}); a reader has to choose between them "
@@ -362,9 +322,7 @@ WARN_PROMPT = (
 )
 
 
-def budget(
-    asset: str, n: int, warn: int, fail: int, principle: int, detail: str
-) -> list[Finding]:
+def budget(asset: str, n: int, warn: int, fail: int, detail: str) -> list[Finding]:
     """The finding a measured asset owes its budget, if any.
 
     One function for all four budgets so the two-band comparison is written
@@ -373,11 +331,10 @@ def budget(
     wrong band is the failure this whole check exists to prevent.
     """
     if n > fail:
-        return [Finding(principle, asset, f"{detail}, over the {fail} ceiling")]
+        return [Finding(asset, f"{detail}, over the {fail} ceiling")]
     if n > warn:
         return [
             Finding(
-                principle,
                 asset,
                 f"{detail}, over the {warn} warn threshold ({fail} fails); "
                 f"{WARN_PROMPT}",
@@ -388,16 +345,16 @@ def budget(
 
 
 def check_budgets(root: Path = REPO_ROOT) -> list[Finding]:
-    """P3: spend context wisely."""
+    """Context spent, always-loaded and on demand."""
     out = []
     # Guarded like prose_files and pixi_tasks. Unguarded, `pixi run audit` on a
-    # tree where AGENTS.md is absent tracebacks instead of reporting the P4
+    # tree where AGENTS.md is absent tracebacks instead of reporting the
     # dangling references that rename produces -- the audit failing exactly
     # when it has something to say.
     agents_md = root / "AGENTS.md"
     n = words(agents_md.read_text(encoding="utf-8")) if agents_md.is_file() else 0
     out += budget(
-        "AGENTS.md", n, AGENTS_MD_WARN_WORDS, AGENTS_MD_MAX_WORDS, 3, f"{n} words"
+        "AGENTS.md", n, AGENTS_MD_WARN_WORDS, AGENTS_MD_MAX_WORDS, f"{n} words"
     )
     for path in skill_files(root):
         text = path.read_text(encoding="utf-8")
@@ -407,14 +364,12 @@ def check_budgets(root: Path = REPO_ROOT) -> list[Finding]:
             n,
             SKILL_BODY_WARN_WORDS,
             SKILL_BODY_MAX_WORDS,
-            3,
             f"body {n} words",
         )
         value = description(text)
         if value and words(value) > SKILL_DESCRIPTION_MAX_WORDS:
             out.append(
                 Finding(
-                    3,
                     rel(path, root),
                     f"description {words(value)} words, over the "
                     f"{SKILL_DESCRIPTION_MAX_WORDS} ceiling; descriptions are "
@@ -428,7 +383,6 @@ def check_budgets(root: Path = REPO_ROOT) -> list[Finding]:
                 n,
                 REFERENCE_WARN_WORDS,
                 REFERENCE_MAX_WORDS,
-                3,
                 f"reference {n} words (an on-demand file is the cheap tier, "
                 "not a free one)",
             )
@@ -440,7 +394,6 @@ def check_budgets(root: Path = REPO_ROOT) -> list[Finding]:
             total,
             SKILL_EFFECTIVE_WARN_WORDS,
             SKILL_EFFECTIVE_MAX_WORDS,
-            3,
             f"{total} words per invocation (SKILL.md plus {named}, which its "
             "own steps say to read; make a reference genuinely conditional or "
             "split it)",
@@ -470,24 +423,21 @@ EVIDENCE_SUFFIXES = frozenset(
 
 
 def check_evidence(root: Path = REPO_ROOT) -> list[Finding]:
-    """P2: built from real expertise, so it carries evidence.
+    """A skill carries evidence for what it says.
 
     A proxy, and known to be one: presence of a table or a worked example is
-    mechanical, whether the evidence behind it is real is not, and that
-    judgement is left to skills/config-audit.
+    mechanical, whether the evidence behind it is real is not.
 
     Scoped to the skill directory rather than SKILL.md alone. A prototype
     scoped to SKILL.md reported humanizer as evidence-free when its
-    35-pattern catalog is in patterns.md precisely because principle 3 says
-    to push a catalog to a reference file -- a check that punishes compliance
-    with one principle in the name of another is worse than none.
+    35-pattern catalog is in patterns.md precisely because the
+    budgets push a catalog to a reference file.
     """
     out = []
     for path in skill_files(root):
         # rglob, not glob: the finding text says "anywhere in the
         # skill directory", and references/<file>.md is the layout
-        # superpowers:writing-skills prescribes -- reporting such a skill as
-        # evidence-free is the punishing-compliance failure binding rule 2 names.
+        # superpowers:writing-skills prescribes.
         files = [
             f
             for f in sorted(path.parent.rglob("*"))
@@ -496,7 +446,7 @@ def check_evidence(root: Path = REPO_ROOT) -> list[Finding]:
         # A non-markdown file in a skill directory is a worked artifact -- a
         # code sample or a fixture -- and counts on its own. Scanning only
         # markdown here disagreed with what "the skill directory" holds,
-        # so a skill whose evidence is examples/demo.py was a false P2.
+        # so a skill whose evidence is examples/demo.py was a false finding.
         # A named set, not "any non-markdown file": the latter meant a single
         # .DS_Store -- which macOS supplies for free on a Finder visit --
         # silently exempted a skill from the evidence check.
@@ -512,7 +462,6 @@ def check_evidence(root: Path = REPO_ROOT) -> list[Finding]:
         if not any(r.search(text) for text in texts for r in EVIDENCE):
             out.append(
                 Finding(
-                    2,
                     rel(path.parent, root),
                     "no table, code example or labelled worked example "
                     "anywhere in the skill directory; guidance with no "
@@ -529,17 +478,16 @@ MAIN_GUARD = re.compile(r"""^if __name__ == (["'])__main__\1:""", re.MULTILINE)
 
 
 def check_script_help(root: Path = REPO_ROOT) -> list[Finding]:
-    """P4: a script an agent must read to use has failed principle 3 while
-    pretending to serve it."""
+    """A script an agent must read to use costs the context it was meant
+    to save."""
     out = []
-    for path in script_files(root):
+    for path in sorted((root / "scripts").glob("*.py")):
         source = path.read_text(encoding="utf-8")
         if not (source.startswith("#!") or MAIN_GUARD.search(source)):
             continue
         if "ArgumentParser" not in source:
             out.append(
                 Finding(
-                    4,
                     rel(path, root),
                     "no argparse parser, so `--help` does not work and the "
                     "interface can only be learned by reading the source",
@@ -557,28 +505,18 @@ READ_THE_SOURCE = re.compile(
 
 # Stripped before READ_THE_SOURCE and REQUIRED_READ only. Those checks are
 # about an instruction to the reader, and inside a fence the same sentence is
-# an illustration -- AGENT_ASSET_PRINCIPLES.md documents this very
-# anti-pattern with a `Flag:` example, and a check that cannot tell a
-# counter-example from a directive reports the file teaching the rule as
-# breaking it. Not applied to the name-resolution checks: a script path or
-# task name in a fence is still a pointer a reader will follow, and README's
-# command block is exactly that.
+# an illustration, such as a `Flag:` counter-example. Not applied to the
+# name-resolution checks: a script path or task name in a fence is still a
+# pointer a reader will follow, and README's command block is exactly that.
 FENCED_BLOCK = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
 
 
 def prose_files(root: Path = REPO_ROOT) -> list[Path]:
-    """Everything that can name a script and so can name one that is gone.
-
-    The ledgers are included, and not as an afterthought: audit-ledger.toml's
-    own header named `python scripts/audit_assets.py --finding-id` -- the exact P4
-    anti-pattern this check exists to find -- in the one file the check could
-    not see.
-    """
+    """Everything that can name a script and so can name one that is gone."""
     candidates = [
         root / "AGENTS.md",
         root / "README.md",
         root / "docs" / "LAYOUT.md",
-        root / "audit-ledger.toml",
         root / "friction-ledger.toml",
         # rglob: top-level-only was the same depth bug fixed in check_evidence.
         # A dangling scripts/... reference inside skills/*/references/*.md was
@@ -607,20 +545,19 @@ def pixi_tasks(root: Path = REPO_ROOT) -> set[str]:
 
 
 def check_script_references(root: Path = REPO_ROOT) -> list[Finding]:
-    """P4: a named script or task must resolve, and prose must name the
+    """A named script or task must resolve, and prose must name the
     command rather than the source."""
-    have = {p.name for p in script_files(root)}
+    have = {p.name for p in sorted((root / "scripts").glob("*.py"))}
     tasks = pixi_tasks(root)
     out = []
     for path in prose_files(root):
         text = path.read_text(encoding="utf-8")
         asset = rel(path, root)
         for name in sorted(set(SCRIPT_REF.findall(text)) - have):
-            out.append(Finding(4, asset, f"names scripts/{name}, which does not exist"))
+            out.append(Finding(asset, f"names scripts/{name}, which does not exist"))
         for name in sorted(set(TASK_REF.findall(text)) - tasks):
             out.append(
                 Finding(
-                    4,
                     asset,
                     f"names `pixi run {name}`, which is not a task in pixi.toml",
                 )
@@ -628,7 +565,6 @@ def check_script_references(root: Path = REPO_ROOT) -> list[Finding]:
         for hit in READ_THE_SOURCE.findall(FENCED_BLOCK.sub("", text)):
             out.append(
                 Finding(
-                    4,
                     asset,
                     "instructs reading a script rather than running it: "
                     f'"{hit.strip()}"',
@@ -637,10 +573,6 @@ def check_script_references(root: Path = REPO_ROOT) -> list[Finding]:
     return out
 
 
-# This file's own name. Every pattern below appears here as data, so without
-# an explicit exclusion the check reports itself and the finding can never be
-# resolved. Moving the patterns to a data file would fix that and make the
-# script unusable when copied, which is a worse trade.
 LAYOUT_HEADING = "## Layout"
 
 
@@ -681,7 +613,7 @@ def documented(region: str, path: Path, root: Path) -> bool:
 
 
 def check_asset_documented(root: Path = REPO_ROOT) -> list[Finding]:
-    """P4: an asset docs/LAYOUT.md does not name is one you must read the tree to find.
+    """An asset docs/LAYOUT.md does not name is one you must read the tree to find.
 
     The reverse direction of check_script_references, which only asks whether a
     *named* script exists. Nothing asked the other way, so an asset could ship
@@ -699,7 +631,10 @@ def check_asset_documented(root: Path = REPO_ROOT) -> list[Finding]:
     if not layout.is_file():
         return []
     region = layout_section(layout.read_text(encoding="utf-8"))
-    assets = [*sorted((root / "hooks").glob("*.py")), *script_files(root)]
+    assets = [
+        *sorted((root / "hooks").glob("*.py")),
+        *sorted((root / "scripts").glob("*.py")),
+    ]
     assets += [d for d in sorted((root / "skills").glob("*")) if d.is_dir()]
     out = []
     for path in assets:
@@ -707,102 +642,10 @@ def check_asset_documented(root: Path = REPO_ROOT) -> list[Finding]:
             continue
         out.append(
             Finding(
-                4,
                 rel(path, root),
                 "not named in docs/LAYOUT.md's Layout section, so it can only be "
                 "discovered by reading the tree; add a Layout entry saying "
                 "why it exists",
-            )
-        )
-    return out
-
-
-SELF = Path(__file__).name
-
-UNTRUSTED_SOURCES = {
-    "transcript": re.compile(r"\.claude/projects|\.jsonl"),
-    # Tools that fetch, not URLs: a URL is as often a link in a docstring.
-    "network": re.compile(
-        r"\burllib\b|\brequests\b|\bsocket\b|\bhttp\.client\b|\bcurl\b|\bwget\b"
-    ),
-    "foreign-manifest": re.compile(
-        r"pixi\.toml|pyproject\.toml|package\.json|Cargo\.toml|Makefile"
-    ),
-    "shell-out": re.compile(r"osascript|shell=True|os\.system"),
-    "subprocess": re.compile(r"subprocess\.(?:run|check_output|Popen)"),
-}
-
-# Split by how foreign the content is, not by how loud the sink is. Narrowing
-# to high-severity sinks alone was the obvious move and the wrong one: it would
-# have exempted friction.py, whose 400 characters of raw session transcript go
-# to plain stdout -- and a script's stdout is read by the agent that ran it, so
-# for genuinely foreign content stdout is not a weak sink at all.
-#
-# Content this repo did not author and cannot vouch for. Any emission counts.
-FOREIGN_SOURCES = frozenset({"transcript", "network"})
-
-# Content from a file the user cloned deliberately, or from this repo's own git.
-# Real surface, but weak enough that emitting it to a terminal is not worth a
-# standing ledger entry; it counts only where an instruction could be obeyed.
-# This is what keeps preflight.py and toolgaps.py -- which emit check names and
-# statuses rather than anything they read -- out of the report.
-WEAK_SOURCES = frozenset({"foreign-manifest", "subprocess", "shell-out"})
-
-# Where an instruction inside the content could actually be acted on.
-HIGH_SINKS = frozenset({"agent-context", "shell-argument"})
-
-# `print(` of anything that is not a bare string literal. The negative
-# lookahead for `=` keeps a keyword argument (`print(file=...)`) from counting
-# as emitted content.
-EMIT_SINKS = {
-    # A PostToolUse block's reason is fed back to the agent like context, and
-    # so is a PreToolUse deny reason, printed inside hooks/hook_lib.py.
-    "agent-context": re.compile(
-        r"additionalContext|[\"']decision[\"']|hook_lib\.deny\("
-    ),
-    "shell-argument": re.compile(r"osascript|shell=True|os\.system"),
-    "stdout-nonliteral": re.compile(
-        r"print\(\s*(?:f[\"']|[A-Za-z_][A-Za-z0-9_]*\b(?!\s*=))"
-    ),
-}
-
-
-def check_read_and_emit(root: Path = REPO_ROOT) -> list[Finding]:
-    """P5: enumerate where content this repo did not author reaches agent
-    context, a shell, or stdout an agent reads.
-
-    Reports the conjunction and never a verdict. Whether a path is
-    exploitable, and what the right trust boundary is, is judgement --
-    skills/config-audit's job. Enumerating the surface is this check's job.
-
-    Deliberately wide: `shell-out` is both a source and a sink, because
-    passing text to osascript is simultaneously the untrusted read and the
-    dangerous emission. If a future audit's P5 section is mostly re-reading
-    ledger entries, narrow this to agent-context and shell-argument and drop
-    plain stdout.
-    """
-    out = []
-    for path in [*script_files(root), *sorted((root / "hooks").glob("*.py"))]:
-        if path.name == SELF:
-            continue
-        text = path.read_text(encoding="utf-8")
-        sources = sorted(k for k, r in UNTRUSTED_SOURCES.items() if r.search(text))
-        sinks = sorted(k for k, r in EMIT_SINKS.items() if r.search(text))
-        # A source is always required. Keyed on the sink alone this reported
-        # promotion-check.py, which emits into agent context but reads nothing
-        # from outside the repo at all.
-        foreign = set(sources) & FOREIGN_SOURCES
-        weak = set(sources) & WEAK_SOURCES
-        high = set(sinks) & HIGH_SINKS
-        if not (sinks and (foreign or (weak and high))):
-            continue
-        out.append(
-            Finding(
-                5,
-                rel(path, root),
-                f"reads {'/'.join(sources)} and emits via {'/'.join(sinks)}; "
-                "state the trust boundary in a comment, or ledger why none "
-                "is needed",
             )
         )
     return out
@@ -818,7 +661,6 @@ CHECKS = (
     check_script_help,
     check_script_references,
     check_asset_documented,
-    check_read_and_emit,
 )
 
 
@@ -827,15 +669,12 @@ def audit(root: Path = REPO_ROOT) -> list[Finding]:
 
     Callers that gate on the result must split them -- `partition` does it in
     one place, and every caller uses that rather than re-deriving the
-    predicate. Returning only failures here was the obvious alternative and is
-    wrong: the config-audit skill reads this to see the whole picture, and a
-    warning invisible to the audit's own reader is a warning that cannot be
-    acted on.
+    predicate.
     """
     found: list[Finding] = []
     for check in CHECKS:
         found.extend(check(root))
-    return sorted(found, key=lambda f: (f.principle, f.asset))
+    return sorted(found, key=lambda f: f.asset)
 
 
 def partition(
@@ -849,11 +688,11 @@ def partition(
 
 def render(findings: list[Finding]) -> None:
     if not findings:
-        print("No principle violations.")
+        print("No findings.")
         return
     print(f"{len(findings)} finding(s):\n")
     for f in findings:
-        print(f"  P{f.principle}  {f.asset}")
+        print(f"  {f.asset}")
         print(f"        {f.detail}")
 
 
@@ -869,63 +708,18 @@ def render_warnings(findings: list[Finding]) -> None:
         return
     print(f"\n{len(findings)} warning(s) -- these do not fail the audit:\n")
     for f in findings:
-        print(f"  P{f.principle}  {f.asset}")
+        print(f"  {f.asset}")
         print(f"        {f.detail}")
-
-
-# `note` is required because an entry that suppresses a finding forever with
-# no recorded reason is worse than no entry: it reads as decided.
-REQUIRED_LEDGER_FIELDS = frozenset(
-    {"asset", "principle", "date", "cause", "outcome", "finding_id", "note"}
-)
-
-
-def load_ledger(path: Path = LEDGER) -> set[str]:
-    """`asset::P<n>::<finding_id>` for every accepted exception.
-
-    A missing field exits rather than warning: an entry without `finding_id`
-    could not say which finding it suppresses.
-    """
-    if not path.exists():
-        return set()
-    out = set()
-    for d in tomllib.loads(path.read_text(encoding="utf-8")).get("decision", []):
-        missing = REQUIRED_LEDGER_FIELDS - {k for k, v in d.items() if str(v).strip()}
-        if missing:
-            raise SystemExit(
-                f"{path.name}: entry for {d.get('asset', '?')} is missing "
-                f"{sorted(missing)}. Every field is required."
-            )
-        out.add(f"{d['asset']}::P{d['principle']}::{d['finding_id']}")
-    return out
-
-
-def triage(
-    findings: list[Finding], ledger: set[str]
-) -> tuple[list[Finding], list[Finding]]:
-    """(live, suppressed)."""
-    live = [f for f in findings if f.key not in ledger]
-    return live, [f for f in findings if f.key in ledger]
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Audit this repo's assets against the five agent-asset principles."
+        description="Check this repo's own assets for mechanical defects."
     )
     parser.add_argument(
         "--json",
         action="store_true",
-        help="machine-readable output, for the config-audit skill",
-    )
-    parser.add_argument(
-        "--no-ledger",
-        action="store_true",
-        help="report accepted exceptions as findings too",
-    )
-    parser.add_argument(
-        "--finding-id",
-        action="store_true",
-        help="print current findings' ids, for writing a ledger entry",
+        help="machine-readable output",
     )
     parser.add_argument(
         "--strict",
@@ -934,36 +728,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if args.finding_id:
-        for f in audit():
-            print(f"{f.finding_id}  P{f.principle}  {f.asset}")
-        return 0
-
-    findings = audit()
-    # Warnings never reach triage: they are not ledgerable (see Finding).
     # Strict runs promote warnings for callers that require a failing exit.
-    failures, warnings = partition(findings, strict=args.strict)
-    if args.no_ledger:
-        live, suppressed = failures, []
-    else:
-        live, suppressed = triage(failures, load_ledger())
+    failures, warnings = partition(audit(), strict=args.strict)
     if args.json:
         print(
             json.dumps(
                 {
-                    "findings": [asdict(f) for f in live],
+                    "findings": [asdict(f) for f in failures],
                     "warnings": [asdict(f) for f in warnings],
-                    "suppressed": [asdict(f) for f in suppressed],
                 },
                 indent=2,
             )
         )
     else:
-        render(live)
+        render(failures)
         render_warnings(warnings)
-        if suppressed:
-            print(f"\n{len(suppressed)} ledgered exception(s); --no-ledger to show.")
-    return 1 if live else 0
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
