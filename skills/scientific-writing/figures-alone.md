@@ -8,13 +8,14 @@ showing them.
 
 Run it once per draft of the whole document, before `humanizer`: one
 designer per question (section 4), then four reads (Reader 1 twice,
-Reader 2 twice), then one scorer. Each goes to a fresh subagent on a
-Sonnet-tier model, since Haiku runs disagreed on 4 of 14 questions and
-under-reported extras about twofold; none may have written or reviewed
-the draft. No reader sees text outside the figures and captions (body,
-abstract, intro answers), except Reader 1 under the fallback below.
-Caption leads state results, so readers see them; overclaiming is out of
-scope.
+Reader 2 twice), then one scorer. Each goes to a fresh subagent, Reader
+2 on a Haiku-tier model and the rest on a Sonnet-tier one; none may have
+written or reviewed the draft. In three runs each on one 16-question
+report, Haiku 5.5 equalled Sonnet 5.6 as Reader 2, but as Reader 1 it
+changed 5 grades between runs where Sonnet changed none. No reader sees
+text outside the figures and captions (body, abstract, intro answers),
+except Reader 1 under the fallback below. Caption leads state results,
+so readers see them; overclaiming is out of scope.
 
 **Input common to both readers:**
 
@@ -159,13 +160,13 @@ not: the pass is relative, so it holds on a failing draft.
 1. **Candidates** are the drops and merges proposed by either Reader 1
    run, plus each designed figure and the exhibits it retires.
 2. **Confirm.** One group read with every candidate applied: Reader 1
-   twice and Reader 2 twice, on the same model tier. If it fails, bisect
-   the candidates, non-primary before primary panels, until each failing
-   one is isolated, four reads per step; cuts are assumed not to
-   interact, and bisection covers the case where they do. Group
-   candidates by the question they serve and bisect groups before
-   individual exhibits; steps may run in parallel. A design's prose
-   edits move with the design as one candidate.
+   twice and Reader 2 twice, each on the model its baseline read used.
+   If it fails, bisect the candidates, non-primary before primary
+   panels, until each failing one is isolated, four reads per step; cuts
+   are assumed not to interact, and bisection covers the case where they
+   do. Group candidates by the question they serve and bisect groups
+   before individual exhibits; steps may run in parallel. A design's
+   prose edits move with the design as one candidate.
 3. **Pass**: both Reader 2 runs keep every prior match, and no
    question's Reader 1 score drops, meaning both runs score it lower
    than the baseline's lower run. A merge passes if it keeps every match
