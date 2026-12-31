@@ -254,6 +254,11 @@ def main():
     # disagreement about what "0" means.
     if os.environ.get("CLAUDE_NOTIFY_OFF"):
         return
+    # A headless `claude -p` run (entrypoint "sdk-cli") loads the same hooks, but
+    # its Stop returns the turn to the script or agent that launched it. Four
+    # test sessions started by one agent once pinged four times mid-task.
+    if os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk"):
+        return
     try:
         data = json.load(sys.stdin)
     except ValueError:

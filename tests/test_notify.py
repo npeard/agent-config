@@ -55,12 +55,27 @@ def spawned(notify, monkeypatch):
 
     monkeypatch.setattr(notify, "spawn", record)
     monkeypatch.delenv("CLAUDE_NOTIFY_OFF", raising=False)
+    # The suite itself may run inside a headless session.
+    monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
     return calls
 
 
 def feed(notify, monkeypatch, payload):
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
     notify.main()
+
+
+@pytest.mark.parametrize(
+    ("entrypoint", "pings"),
+    [("sdk-cli", False), ("cli", True), ("claude-vscode", True)],
+)
+def test_a_headless_session_does_not_ping(
+    notify, monkeypatch, spawned, entrypoint, pings
+):
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", entrypoint)
+    monkeypatch.setattr(notify, "banner_argv", lambda *_: ["banner"])
+    feed(notify, monkeypatch, {"hook_event_name": "Stop"})
+    assert bool(spawned) is pings
 
 
 def test_codex_stop_payload_keeps_the_done_notification(notify):
