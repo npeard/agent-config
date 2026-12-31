@@ -41,12 +41,15 @@ points are fixed:
   report.
 - **Work on a feature branch,** one logical change per commit, with the
   why in the message.
-- **Before handing off a non-trivial change,** commit it, run one local
-  code review at high effort over the whole branch (`/code-review`; on
-  Codex, `codex review --base <default branch>`, run escalated, since a
-  sandbox failure means nothing was reviewed), check each finding
-  against the code before fixing it, then run the tests on the final
-  tree. Review again only when a fix rewrote the logic.
+- **One code review per spec,** when it is fully implemented and before
+  the final report: commit, then run it at high effort over the whole
+  branch (`/code-review`; on Codex,
+  `codex review --base <default branch>`, run escalated, since a sandbox
+  failure means nothing was reviewed). Check each finding against the
+  code before fixing it, then run the tests on the final tree. Phases,
+  fixes and follow-ups get tests, not another review, unless one
+  rewrites the logic; then review only that diff. A trivial change needs
+  no review.
 - **Once I approve the final report,** merge with `git merge --no-ff`,
   push, confirm CI and delete the branch. Open a PR only when I ask.
 - **Prose** -- a paper, talk, thesis, report or README -- follows

@@ -29,8 +29,8 @@ waste the most time and money.
 
 - **Hand off a whole task.** The agent stops for you at the spec and at
   the final report, and works on its own in between. It plans the work
-  itself; the guidance fixes only the stops, one code review before
-  hand-off, and how a branch is merged.
+  itself; the guidance fixes only the stops, one code review per spec,
+  and how a branch is merged.
 - **Hooks for the expensive mistakes.** An instruction in a prompt can
   be ignored; a hook cannot. One refuses a subagent dispatch that names
   no model, so a delegated search never silently runs on the most

@@ -22,7 +22,7 @@ the point of having an instrument rather than an anecdote:
                             trend to zero. Non-zero means the hook is not
                             firing (it has been unregistered, or the agent
                             type is one it deliberately skips).
-  review rounds per session One review per hand-off is the rule; a mean well
+  review rounds per session One review per spec is the rule; a mean well
                             above that is review cycling, seen at 3-5.
 
 It also reports the *shape* of read-only shell output, not only its share.
