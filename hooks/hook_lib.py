@@ -368,8 +368,3 @@ def permission(decision: str, reason: str) -> None:
 def deny(reason: str) -> None:
     """Refuse the tool call with `reason`."""
     permission("deny", reason)
-
-
-def ask(reason: str) -> None:
-    """Hand the tool call to the user, showing `reason`."""
-    permission("ask", reason)

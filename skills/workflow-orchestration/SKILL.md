@@ -232,22 +232,9 @@ confirm the metric is moving the right way; being killed by the timeout
 is expected, not a failure.
 
 **Compute gate: review before any job expected to run over about an
-hour.** Profile one representative unit *at production size* (launched
-with a `COMPUTE_PILOT=1` prefix, which `compute-guard` lets through
-ungated). Then dispatch a fresh subagent, given the imported modules and
-the profile (py-spy or cProfile top-20), whose only job is cheap
-speedups: batching, device placement and CPU round trips, grid size
-against information gained, vectorization, caching. It writes
-`<git-dir>/compute-reviews/<HEAD sha>.md` (`sha:`, `pilot_wall_s:`,
-`projected_wall_s:`, `cheap_wins:` with a `- ` item each, applied or why
-rejected) and you point `<git-dir>/compute-gate` at it; the launching
-agent may not author it, and the subagent must write it with the Write
-tool, since `compute-guard` logs the author of each write (a shell write
-leaves none, and fails the gate). Each new batch on a changed HEAD is
-gated again; `compute-guard` asks before a detached launch without a
-complete review. Freeze the imported code while the job runs. After
+hour**, as `compute-job-safety` "Before starting" describes. After
 compute, step 6 covers only the diff since this review. Why:
-`examples.md` 5. Launch mechanics: `compute-job-safety`.
+`examples.md` 5.
 
 ### 6. Review
 

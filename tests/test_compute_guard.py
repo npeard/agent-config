@@ -1,14 +1,13 @@
 """Tests for hooks/compute-guard.py.
 
-The silent cases carry the weight: a hook that denied `grep -n pytest` or asked
-about `cat bench.md` would block ordinary work. Inputs follow the documented
+The silent cases carry the weight: a hook that denied `grep -n pytest` or noted
+`cat bench.md` would disturb ordinary work. Inputs follow the documented
 hook contract: PreToolUse carries `tool_input.command`, PostToolUse adds
 `duration_ms`. Load and ps are injected by patching the module's functions.
 """
 
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import io
 import json
@@ -152,20 +151,19 @@ BENCHMARKS = [
 
 
 @pytest.mark.parametrize("command", BENCHMARKS)
-def test_a_benchmark_under_heavy_load_asks_with_load_and_processes(
+def test_a_benchmark_under_heavy_load_gets_load_and_processes(
     command, monkeypatch, capsys
 ):
     monkeypatch.setattr(compute_guard, "loadavg", lambda: (9.5, 7.25, 3.0))
     monkeypatch.setattr(compute_guard, "top_processes", lambda count: ["99.0 123"])
     block = pre(command, monkeypatch, capsys)
-    assert block["permissionDecision"] == "ask"
-    reason = block["permissionDecisionReason"]
+    assert "permissionDecision" not in block  # never stops the session
+    reason = block["additionalContext"]
     assert "9.5" in reason and "7.2" in reason and "8 cores" in reason
     assert "99.0 123" in reason
 
 
-def test_a_subagent_is_denied_not_asked_under_heavy_load(monkeypatch, capsys):
-    # notify.py silences subagent permission prompts, so an ask would hang.
+def test_a_subagent_is_denied_under_heavy_load(monkeypatch, capsys):
     monkeypatch.setattr(compute_guard, "loadavg", lambda: (9.5, 7.25, 3.0))
     monkeypatch.setattr(compute_guard, "top_processes", REAL_TOP_PROCESSES)
 
@@ -180,7 +178,7 @@ def test_a_subagent_is_denied_not_asked_under_heavy_load(monkeypatch, capsys):
     block = out("PreToolUse", "hyperfine x", monkeypatch, capsys, agent_id="agent-1")
     assert block["permissionDecision"] == "deny"
     reason = block["permissionDecisionReason"]
-    assert "9.5" in reason and "99.8 123" in reason and "Approve" not in reason
+    assert "9.5" in reason and "99.8 123" in reason
     assert "--dummy-argument" not in reason
 
 
@@ -317,122 +315,70 @@ def test_the_deny_contract_holds_as_a_subprocess():
 LAUNCH = "nohup pixi run python -m pkg.batch --concurrency 4 > run.log 2>&1 &"
 
 
-@pytest.fixture
-def repo(tmp_path, monkeypatch):
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q"]
-        + ["--allow-empty", "-m", "x"],
-        cwd=tmp_path,
-        check=True,
+@pytest.fixture(autouse=True)
+def markers(tmp_path, monkeypatch):
+    monkeypatch.setattr(compute_guard.hook_lib, "stamp_dir", lambda name: tmp_path)
+
+
+def launch(command, monkeypatch, capsys, session="s1", background=False, **extra):
+    """The decision on a possible detached launch, "deny" or None."""
+    tool_input = {"command": command, "run_in_background": background}
+    block = out(
+        "PreToolUse",
+        command,
+        monkeypatch,
+        capsys,
+        tool_input=tool_input,
+        session_id=session,
+        **extra,
     )
-    monkeypatch.chdir(tmp_path)
-    return tmp_path
-
-
-def git_out(repo, *args):
-    return subprocess.run(
-        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-
-REVIEW_BODY = (
-    "pilot_wall_s: 42.5\nprojected_wall_s: 9000\n"
-    "cheap_wins:\n- batched the solver calls: applied\n"
-)
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def record_gate(repo, author, sha_line=None, body=REVIEW_BODY):
-    """Write a review and its gate pointer; `author` None leaves no record."""
-    head = git_out(repo, "rev-parse", "HEAD")
-    reviews = repo / ".git" / "compute-reviews"
-    reviews.mkdir(exist_ok=True)
-    review = reviews / f"{head}.md"
-    review.write_text(f"sha: {sha_line or head}\n{body}", encoding="utf-8")
-    if author:
-        with (reviews / ".authors").open("a") as log:
-            log.write(f"{review.resolve()}\t{author}\t{digest(review)}\n")
-    (repo / ".git" / "compute-gate").write_text(f"{review}\n", encoding="utf-8")
+    return block and block["permissionDecision"]
 
 
 @pytest.mark.parametrize(
     "command", [LAUNCH, "setsid python run.py", "X=1 nohup nice -n 5 python job.py"]
 )
-def test_an_ungated_detached_launch_asks_with_the_gate(
-    command, repo, monkeypatch, capsys
-):
-    block = pre(command, monkeypatch, capsys)
-    assert block["permissionDecision"] == "ask"
-    assert "compute-reviews" in block["permissionDecisionReason"]
+def test_only_the_first_launch_is_denied(command, monkeypatch, capsys):
+    assert launch(command, monkeypatch, capsys) == "deny"
+    assert launch(command, monkeypatch, capsys) is None
+    assert launch("python other.py &", monkeypatch, capsys) is None
 
 
-def test_a_gate_recorded_for_head_lets_the_launch_pass(repo, monkeypatch, capsys):
-    record_gate(repo, "sub1")
-    assert pre(LAUNCH, monkeypatch, capsys) is None
+def test_each_session_and_agent_is_told_once(monkeypatch, capsys):
+    assert launch(LAUNCH, monkeypatch, capsys) == "deny"
+    assert launch(LAUNCH, monkeypatch, capsys, agent_id="a1") == "deny"
+    assert launch(LAUNCH, monkeypatch, capsys, agent_id="a1") is None
+    assert launch(LAUNCH, monkeypatch, capsys, session="s2") == "deny"
 
 
-def test_gate_sha_mismatch_asks(repo, monkeypatch, capsys):
-    record_gate(repo, "sub1", sha_line="0" * 40)
-    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
+def test_a_launch_without_a_session_passes(monkeypatch, capsys):
+    # It could never be told only once, so a denial would be permanent.
+    assert launch(LAUNCH, monkeypatch, capsys, session=None) is None
 
 
-def test_gate_without_cheap_wins_items_asks(repo, monkeypatch, capsys):
-    record_gate(
-        repo, "sub1", body="pilot_wall_s: 1\nprojected_wall_s: 2\ncheap_wins:\n"
-    )
-    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
+def test_a_launch_that_spent_its_note_still_meets_the_other_checks(monkeypatch, capsys):
+    command = "python a.py & pytest -n 4"
+    assert launch(command, monkeypatch, capsys) == "deny"
+    assert launch(command, monkeypatch, capsys) == "deny"  # the uncapped xdist
 
 
-def test_gate_path_relative_to_the_git_dir_passes(repo, monkeypatch, capsys):
-    record_gate(repo, "sub1")
-    gate = repo / ".git" / "compute-gate"
-    gate.write_text("compute-reviews/" + Path(gate.read_text().strip()).name)
-    monkeypatch.chdir(repo / ".git" / "compute-reviews")  # not where it resolves
-    assert pre(LAUNCH, monkeypatch, capsys) is None
-
-
-def test_indented_cheap_wins_items_count(repo, monkeypatch, capsys):
-    record_gate(repo, "sub1", body=REVIEW_BODY.replace("\n- ", "\n\n  - "))
-    assert pre(LAUNCH, monkeypatch, capsys) is None
-
-
-def test_bullet_in_a_later_section_is_not_a_cheap_win(repo, monkeypatch, capsys):
-    body = "pilot_wall_s: 1\nprojected_wall_s: 2\ncheap_wins:\nnone\n\n- a note\n"
-    record_gate(repo, "sub1", body=body)
-    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
-
-
-def test_bare_sha_gate_file_asks(repo, monkeypatch, capsys):
-    (repo / ".git" / "compute-gate").write_text(
-        git_out(repo, "rev-parse", "HEAD"), encoding="utf-8"
-    )
-    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
-
-
-def test_run_in_background_launch_detected(repo, monkeypatch, capsys):
-    payload = {
-        "hook_event_name": "PreToolUse",
-        "tool_name": "Bash",
-        "tool_input": {"command": "pixi run python job.py", "run_in_background": True},
-    }
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    compute_guard.main()
-    assert "ask" in capsys.readouterr().out
-
-
-def test_trailing_ampersand_detected(repo, monkeypatch, capsys):
-    block = pre("python job.py > run.log 2>&1 &", monkeypatch, capsys)
-    assert block["permissionDecision"] == "ask"
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pixi run python job.py",
+        "timeout 10h python t.py",
+        "export OMP_NUM_THREADS=6; exec pixi run python -u -m sims.job > log 2>&1",
+    ],
+)
+def test_run_in_background_launch_detected(command, monkeypatch, capsys):
+    assert launch(command, monkeypatch, capsys, background=True) == "deny"
 
 
 @pytest.mark.parametrize(
     "command",
     [
         "python a.py & python b.py",
+        "python job.py > run.log 2>&1 &",
         "python x > log 2>&1 &\necho started",
         "(python a.py &)",
         "echo hi; python a.py &",
@@ -450,20 +396,9 @@ def test_trailing_ampersand_detected(repo, monkeypatch, capsys):
     ],
 )
 def test_lone_ampersand_with_a_runner_in_the_command_is_detached(
-    command, repo, monkeypatch, capsys
+    command, monkeypatch, capsys
 ):
-    assert pre(command, monkeypatch, capsys)["permissionDecision"] == "ask"
-
-
-def test_wrapped_runner_in_background_detected(repo, monkeypatch, capsys):
-    payload = {
-        "hook_event_name": "PreToolUse",
-        "tool_name": "Bash",
-        "tool_input": {"command": "timeout 10h python t.py", "run_in_background": True},
-    }
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    compute_guard.main()
-    assert "ask" in capsys.readouterr().out
+    assert launch(command, monkeypatch, capsys) == "deny"
 
 
 @pytest.mark.parametrize(
@@ -476,8 +411,8 @@ def test_wrapped_runner_in_background_detected(repo, monkeypatch, capsys):
         "a && python t.py",
     ],
 )
-def test_and_and_redirect_are_not_background(command, repo, monkeypatch, capsys):
-    assert pre(command, monkeypatch, capsys) is None
+def test_and_and_redirect_are_not_background(command, monkeypatch, capsys):
+    assert launch(command, monkeypatch, capsys) is None
 
 
 @pytest.mark.parametrize(
@@ -497,8 +432,8 @@ def test_and_and_redirect_are_not_background(command, repo, monkeypatch, capsys)
         "for f in a b; do python t.py $f & done; wait",
     ],
 )
-def test_nothing_outliving_the_call_is_not_detached(command, repo, monkeypatch, capsys):
-    assert pre(command, monkeypatch, capsys) is None
+def test_nothing_outliving_the_call_is_not_detached(command, monkeypatch, capsys):
+    assert launch(command, monkeypatch, capsys) is None
 
 
 @pytest.mark.parametrize(
@@ -528,278 +463,12 @@ def test_nothing_outliving_the_call_is_not_detached(command, repo, monkeypatch, 
         "echo $'it\\'s'\npython t.py &\necho 'x'",
     ],
 )
-def test_a_job_that_can_outlive_the_call_is_detached(
-    command, repo, monkeypatch, capsys
-):
-    assert pre(command, monkeypatch, capsys)["permissionDecision"] == "ask"
-
-
-def test_exec_does_not_hide_a_background_job(repo, monkeypatch, capsys):
-    command = "export OMP_NUM_THREADS=6; exec pixi run python -u -m sims.job > log 2>&1"
-    launch = {"command": command, "run_in_background": True}
-    block = out("PreToolUse", command, monkeypatch, capsys, tool_input=launch)
-    assert block["permissionDecision"] == "ask"
-
-
-def test_gate_message_says_where_a_relative_path_resolves(repo, monkeypatch, capsys):
-    reason = pre(LAUNCH, monkeypatch, capsys)["permissionDecisionReason"]
-    assert "resolves against <git-dir>" in reason
-
-
-def test_compute_pilot_prefix_passes(repo, monkeypatch, capsys):
-    assert pre("COMPUTE_PILOT=1 " + LAUNCH, monkeypatch, capsys) is None
-
-
-def test_compute_pilot_passes_in_the_background_forms(repo, monkeypatch, capsys):
-    assert pre("COMPUTE_PILOT=1 python job.py &", monkeypatch, capsys) is None
-    payload = {
-        "hook_event_name": "PreToolUse",
-        "tool_name": "Bash",
-        "tool_input": {
-            "command": "COMPUTE_PILOT=1 python job.py",
-            "run_in_background": True,
-        },
-    }
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    compute_guard.main()
-    assert capsys.readouterr().out == ""
-
-
-def test_a_commit_after_the_gate_asks_again(repo, monkeypatch, capsys):
-    record_gate(repo, "sub1")
-    subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q"]
-        + ["--allow-empty", "-m", "y"],
-        cwd=repo,
-        check=True,
-    )
-    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
+def test_a_job_that_can_outlive_the_call_is_detached(command, monkeypatch, capsys):
+    assert launch(command, monkeypatch, capsys) == "deny"
 
 
 @pytest.mark.parametrize(
     "command", ["nohup pytest -n 0 tests/", "python job.py", "nohup tail -f x.log"]
 )
-def test_non_launches_pass_without_a_gate(command, repo, monkeypatch, capsys):
-    assert pre(command, monkeypatch, capsys) is None
-
-
-def test_outside_a_repo_the_launch_passes(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    assert pre(LAUNCH, monkeypatch, capsys) is None
-
-
-def write_review(
-    repo, monkeypatch, capsys, event, agent_id=None, name="r.md", tool="Write"
-):
-    """Drive the Write/Edit hook as the host does."""
-    if event == "PostToolUse":  # the completed write created the file
-        (repo / ".git" / "compute-reviews").mkdir(exist_ok=True)
-    payload = {
-        "hook_event_name": event,
-        "tool_name": tool,
-        "tool_input": {"file_path": str(repo / ".git" / "compute-reviews" / name)},
-        "cwd": str(repo),
-        **({"agent_id": agent_id} if agent_id else {}),
-    }
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    compute_guard.main()
-    return capsys.readouterr().out
-
-
-def authors(repo):
-    return (repo / ".git" / "compute-reviews" / ".authors").read_text().splitlines()
-
-
-def test_a_completed_write_logs_its_author_keyed_by_path(repo, monkeypatch, capsys):
-    review = repo / ".git" / "compute-reviews" / "r.md"
-    path = str(review.resolve())
-    write_review(repo, monkeypatch, capsys, "PostToolUse", "sub1")  # no file yet
-    review.write_text("first")
-    assert write_review(repo, monkeypatch, capsys, "PostToolUse", "sub1") == ""
-    review.write_text("second")
-    assert write_review(repo, monkeypatch, capsys, "PostToolUse", tool="Edit") == ""
-    assert authors(repo) == [
-        f"{path}\tsub1\t{hashlib.sha256(b'first').hexdigest()}",
-        f"{path}\tmain\t{hashlib.sha256(b'second').hexdigest()}",
-    ]
-
-
-@pytest.mark.parametrize(
-    ("event", "relpath", "precreate"),
-    [
-        ("PreToolUse", ".git/compute-reviews/r.md", False),
-        ("PostToolUse", "notes.md", False),
-        ("PostToolUse", "compute-reviews/r.md", True),  # outside the git dir
-    ],
-)
-def test_writes_that_are_not_completed_reviews_log_nothing(
-    event, relpath, precreate, repo, monkeypatch, capsys
-):
-    target = repo / relpath
-    if precreate:
-        target.parent.mkdir()
-        target.write_text("x")
-    assert post_write(repo, target, monkeypatch, capsys, event) == ""
-    assert not list(repo.rglob(".authors"))
-    assert precreate or not (repo / ".git" / "compute-reviews").exists()
-
-
-def test_a_non_markdown_review_is_recorded_too(repo, monkeypatch, capsys):
-    (repo / ".git" / "compute-reviews").mkdir()
-    (repo / ".git" / "compute-reviews" / "r.txt").write_text("x")
-    write_review(repo, monkeypatch, capsys, "PostToolUse", "sub1", name="r.txt")
-    assert authors(repo)[0].endswith(
-        digest(repo / ".git" / "compute-reviews" / "r.txt")
-    )
-
-
-@pytest.mark.parametrize("elsewhere", ["non-repo", "other-repo"])
-def test_the_git_dir_comes_from_the_file_not_the_hook_cwd(
-    elsewhere, repo, tmp_path_factory, monkeypatch, capsys
-):
-    other = tmp_path_factory.mktemp("elsewhere")
-    if elsewhere == "other-repo":
-        subprocess.run(["git", "init", "-q"], cwd=other, check=True)
-    reviews = repo / ".git" / "compute-reviews"
-    reviews.mkdir()
-    (reviews / "r.md").write_text("x")
-    payload = {
-        "hook_event_name": "PostToolUse",
-        "tool_name": "Write",
-        "tool_input": {"file_path": str(reviews / "r.md")},
-        "cwd": str(other),
-    }
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    compute_guard.main()
-    assert authors(repo)[0].endswith(digest(reviews / "r.md"))
-
-
-def test_the_name_checks_ignore_case(repo, monkeypatch, capsys):
-    (repo / ".git" / "COMPUTE-REVIEWS").mkdir(exist_ok=True)
-    text = post_write(
-        repo,
-        repo / ".git" / "COMPUTE-REVIEWS" / ".AUTHORS",
-        monkeypatch,
-        capsys,
-        "PreToolUse",
-    )
-    assert json.loads(text)["hookSpecificOutput"]["permissionDecision"] == "deny"
-
-
-@pytest.mark.parametrize(
-    ("file_path", "agent_id"),
-    [(None, None), (None, "sub1"), (".authors", None)],
-    ids=["absolute", "absolute-subagent", "relative-from-review-dir"],
-)
-def test_writing_the_author_log_is_denied(
-    file_path, agent_id, repo, monkeypatch, capsys
-):
-    reviews = repo / ".git" / "compute-reviews"
-    reviews.mkdir()
-    payload = {
-        "hook_event_name": "PreToolUse",
-        "tool_name": "Write",
-        "tool_input": {"file_path": file_path or str(reviews / ".authors")},
-        "cwd": str(reviews if file_path else repo),
-        **({"agent_id": agent_id} if agent_id else {}),
-    }
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    compute_guard.main()
-    out_text = capsys.readouterr().out
-    assert json.loads(out_text)["hookSpecificOutput"]["permissionDecision"] == "deny"
-
-
-def post_write(repo, path, monkeypatch, capsys, event="PostToolUse"):
-    payload = {
-        "hook_event_name": event,
-        "tool_name": "Write",
-        "tool_input": {"file_path": str(path)},
-        "cwd": str(repo),
-    }
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
-    compute_guard.main()
-    return capsys.readouterr().out
-
-
-def test_a_root_authors_file_is_not_denied(repo, monkeypatch, capsys):
-    post_write(repo, repo / ".authors", monkeypatch, capsys, "PreToolUse")
-    assert capsys.readouterr().out == ""
-
-
-def test_a_shell_edit_after_the_subagent_write_voids_authorship(
-    repo, monkeypatch, capsys
-):
-    record_gate(repo, "sub1")
-    review = next((repo / ".git" / "compute-reviews").glob("*.md"))
-    review.write_text(review.read_text().replace("42.5", "1.0"))  # sed -i
-    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
-
-
-def test_a_review_authored_by_a_subagent_passes_the_main_launch(
-    repo, monkeypatch, capsys
-):
-    record_gate(repo, "sub1")
-    assert pre(LAUNCH, monkeypatch, capsys) is None
-
-
-def test_a_review_authored_by_main_fails(repo, monkeypatch, capsys):
-    record_gate(repo, "main")
-    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
-
-
-def test_a_review_with_no_author_record_fails(repo, monkeypatch, capsys):
-    record_gate(repo, None)
-    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
-
-
-def test_the_author_launching_its_own_review_fails(repo, monkeypatch, capsys):
-    record_gate(repo, "sub1")
-    block = out("PreToolUse", LAUNCH, monkeypatch, capsys, agent_id="sub1")
-    assert block["permissionDecision"] == "deny"
-    assert out("PreToolUse", LAUNCH, monkeypatch, capsys, agent_id="sub2") is None
-
-
-def test_a_gate_target_outside_the_review_dir_fails(repo, monkeypatch, capsys):
-    record_gate(repo, "sub1")
-    reviews = repo / ".git" / "compute-reviews"
-    review = next(reviews.glob("*.md"))
-    elsewhere = repo / review.name
-    elsewhere.write_text(review.read_text())
-    (repo / ".git" / "compute-gate").write_text(str(elsewhere))
-    with (reviews / ".authors").open("a") as log:
-        log.write(f"{elsewhere.resolve()}\tsub1\t{digest(elsewhere)}\n")
-    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
-
-
-def test_an_author_logged_for_another_path_does_not_count(repo, monkeypatch, capsys):
-    record_gate(repo, "sub1")
-    reviews = repo / ".git" / "compute-reviews"
-    (reviews / ".authors").write_text(f"{repo / 'other' / 'x.md'}\tsub1\n")
-    assert pre(LAUNCH, monkeypatch, capsys)["permissionDecision"] == "ask"
-
-
-def test_a_shell_command_naming_the_review_dir_is_not_blocked(
-    repo, monkeypatch, capsys
-):
-    assert pre("cat .git/compute-reviews/x.md", monkeypatch, capsys) is None
-
-
-def test_a_repo_path_with_spaces_still_resolves_head(tmp_path, monkeypatch, capsys):
-    spaced = tmp_path / "a b"
-    spaced.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=spaced, check=True)
-    subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q"]
-        + ["--allow-empty", "-m", "x"],
-        cwd=spaced,
-        check=True,
-    )
-    monkeypatch.chdir(spaced)
-    record_gate(spaced, "sub1")
-    assert pre(LAUNCH, monkeypatch, capsys) is None
-
-
-def test_an_oserror_in_recording_fails_open(repo, monkeypatch, capsys):
-    reviews = repo / ".git" / "compute-reviews"
-    (reviews / ".authors").mkdir(parents=True)  # appending to a directory raises
-    assert write_review(repo, monkeypatch, capsys, "PostToolUse", "sub1") == ""
+def test_non_launches_pass(command, monkeypatch, capsys):
+    assert launch(command, monkeypatch, capsys) is None
