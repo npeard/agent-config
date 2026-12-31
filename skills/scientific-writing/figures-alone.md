@@ -12,8 +12,9 @@ Reader 2 twice), then one scorer. Each goes to a fresh subagent on a
 Sonnet-tier model, since Haiku runs disagreed on 4 of 14 questions and
 under-reported extras about twofold; none may have written or reviewed
 the draft. No reader sees text outside the figures and captions (body,
-abstract, intro answers). Caption leads state results, so readers see
-them; overclaiming is out of scope.
+abstract, intro answers), except Reader 1 under the fallback below.
+Caption leads state results, so readers see them; overclaiming is out of
+scope.
 
 **Input common to both readers:**
 
@@ -23,8 +24,11 @@ them; overclaiming is out of scope.
   `prose-metrics FILE --captions` prints them in order, with LaTeX
   labels or Typst indices.
 
-If no `QUESTIONS.md` states the questions, stop: the draft has failed
-`scientific-writing` section 1, so fix that first.
+If there is no `QUESTIONS.md`, the abstract and conclusion stand in for
+it: each result they state is one listed question, frozen as section 3
+requires. Paste them wherever a step or brief takes `QUESTIONS.md` or
+the questions, and say in the brief what they are. Reader 2 stays blind
+to them.
 
 ## 1. Reader 1: evidence quality
 

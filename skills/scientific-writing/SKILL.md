@@ -180,6 +180,11 @@ just written. Without the hook, run `prose-density FILE... --depth 1`,
 which counts prose numbers and code names per section (add
 `--max-numbers-per-100 4` to make it exit 1 on a breach).
 
+Run `prose-density`, `value-owners`, `questions-lint` and
+`prose-metrics --captions` through the same `pixi run --manifest-path`
+prefix, with absolute paths: outside this repo the bare names are not
+commands.
+
 ## 5. Precision
 
 - **A term of art is not jargon.** Write "propagator", not "the forward
@@ -243,6 +248,9 @@ Per section:
 - **Fresh expert reader**: a subagent playing the genre's reader, given
   only the rendered text and figures, says what each section established
   and which sentences it would skip.
+
+Per whole draft:
+
 - **Whole document**: one fresh subagent reads the compiled document,
   not the diff. It checks the arc from question to conclusion, one
   symbol per quantity throughout, and anything the edit removed that a
@@ -277,7 +285,7 @@ Quoted from agent runs, and from agent sentences an author cut.
 | "We use it as a test of sign structure rather than as a model of a one-dimensional metal" (added by a revision run)                                                   | A new sentence needs a reason the request gave. This one has none.                                                                     |
 | "The three examples thus differ in what reduction gives up."                                                                                                          | A synthesis no ledger row asked for. Each example already made its claim.                                                              |
 | "warm-starting each step from the previous solution"; "a bound-constrained quasi-Newton solver (L-BFGS-B) suffices" (added by a revision run)                         | Solver internals that do not change the result. State the problem; justify only result-affecting method choices (section 3).           |
-| "The number of points in the Brillouin zone --- and hence the number of pulses per Floquet cycle --- is at most $2^d$ times larger..."                                | Two clauses and an aside. Give each its own sentence, or drop it.                                                                      |
+| "The number of points in the Brillouin zone --- and hence the number of pulses per Floquet cycle --- is at most $2^d$ times larger..."                                | Two clauses and an aside. Drop first; split only what the claim needs.                                                                 |
 | `This example and the RKKY model of Sec.~\ref{sec:rkky} are complementary` (before that section)                                                                      | A forward reference. Point backward, or cut it.                                                                                        |
 | (A paragraph per figure, walking through what each panel shows)                                                                                                       | A PI: "I can see them and would ask for detail if I felt it were needed." Say why it is the right test, and how it was made.           |
 | "New labelled tables carry the values taken out of prose."                                                                                                            | Relocation is not a cut, and neither is a merge that keeps every value. The exhibit count rose; cut the values a figure already shows. |
