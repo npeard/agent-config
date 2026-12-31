@@ -17,7 +17,3 @@
     DOIs to Semantic Scholar, OpenAlex, arXiv and doi.org.
   - Test on a made-up `.bib` first: correct, wrong link, wrong DOI,
     wrong authors, invented.
-- [ ] **`arc-review` and `notify` disagree on a blocked Stop.** When
-  `arc-review` sends the model back to work, `notify` has already
-  announced "done", and stays silent when the work really ends. Fix
-  before registering `arc-review`.

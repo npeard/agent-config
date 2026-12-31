@@ -32,13 +32,16 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
+
+import hook_lib
 
 # --------------------------------------------------------------------------
 # Customization. Edit these; they are the point of the hook being code, and
 # they are version-controlled, so a new machine sounds like this one. For a
 # single session instead, the environment wins: CLAUDE_NOTIFY_OFF=1 mutes
-# everything and CLAUDE_NOTIFY_SOUND_DONE=Tink overrides one reason.
+# everything and CLAUDE_NOTIFY_SOUND_REVIEW=Tink overrides one reason.
 # --------------------------------------------------------------------------
 
 # Sound per reason. On macOS a bare name resolves to
@@ -48,10 +51,16 @@ from pathlib import Path
 # anywhere. An empty string silences that reason while leaving the knob
 # visible -- deleting the key would make the reason look unsupported.
 SOUNDS = {
-    "done": "Hero",
+    "review": "Hero",
     "permission": "Glass",
     "question": "Funk",
+    # A quick answer to someone still at the prompt: banner only.
+    "replied": "",
 }
+
+# A turn that ends within this many seconds of the user's last message, with
+# no question in it, is a reply rather than work to review.
+REPLY_SECONDS = 60
 
 # afplay's -v is a linear multiplier, so 1.0 is the file's own level and
 # values above 1 amplify. Ignored on platforms whose player takes no volume.
@@ -89,8 +98,9 @@ NOTIFICATION_REASONS = {
 # which is more specific than anything written here, so permission only falls
 # back to these.
 MESSAGES = {
-    "done": "Finished -- your turn",
-    "question": "Waiting on your answer",
+    "review": "Done -- ready for your review",
+    "question": "Question for you",
+    "replied": "Replied",
     "permission": "Needs your permission",
 }
 
@@ -104,6 +114,44 @@ TERMINAL_NOTIFIER = (
 )
 
 
+def asks(message):
+    """Whether the reply closes on a question."""
+    lines = message.split("\n") if isinstance(message, str) else []
+    last = next((line for line in reversed(lines) if line.strip()), "")
+    return last.rstrip(" \t*_`\"')").endswith("?")
+
+
+def seconds_since_user(transcript):
+    """Seconds since the user last typed, or None if that cannot be read.
+
+    Measured from the last entry the host marks as human, not from the start of
+    this turn: a background task that reports in starts a turn of its own, and
+    the short turn that closes a long job would pass for a quick reply.
+    """
+    typed = None
+    try:
+        with open(transcript, encoding="utf-8") as lines:
+            for line in lines:
+                if '"human"' not in line:
+                    continue
+                entry = json.loads(line)
+                if (entry.get("origin") or {}).get("kind") == "human":
+                    typed = entry["timestamp"]
+        start = datetime.fromisoformat(typed)
+        return (datetime.now(start.tzinfo) - start).total_seconds()
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return None
+
+
+def finished(data):
+    """Which reason a turn that is over deserves."""
+    if asks(data.get("last_assistant_message")):
+        return "question"
+    elapsed = seconds_since_user(data.get("transcript_path"))
+    # Unknown counts as work: an extra sound costs less than a missed one.
+    return "replied" if elapsed is not None and elapsed < REPLY_SECONDS else "review"
+
+
 def reason(data):
     """Which SOUNDS key this payload deserves, or None to stay quiet."""
     # Claude Code adds agent_id to the input of a hook that fires inside a
@@ -113,10 +161,14 @@ def reason(data):
         return None
     event = data.get("hook_event_name")
     if event == "Stop":
-        # A Stop hook that fed something back to the model gets Stop again
-        # when the model stops a second time. The turn was already announced
-        # on the first pass, so this one is a duplicate.
+        session, prompt = data.get("session_id"), data.get("prompt_id")
         if data.get("stop_hook_active"):
+            # A Stop hook sent the model back to work and it has now stopped
+            # again. Announced on the first pass, unless that pass was the
+            # arc-review reminder, which the branch below held back for.
+            if not prompt or hook_lib.arc_reminded(str(session)) != prompt:
+                return None
+        elif hook_lib.arc_words_due(session, prompt):
             return None
         # Stop fires whenever the main loop yields, not only when the work is
         # done: a turn that dispatched background subagents ends here too and
@@ -129,7 +181,7 @@ def reason(data):
         # mute every turn on a host that omits it.
         if data.get("background_tasks"):
             return None
-        return "done"
+        return finished(data)
     if event == "Notification":
         return NOTIFICATION_REASONS.get(data.get("notification_type"))
     if event == "PreToolUse":

@@ -22,19 +22,12 @@ Stdlib only: the interpreter that runs a hook is named in
 ~/.claude/settings.json, outside this repo and its checks.
 """
 
-import hashlib
 import json
 import sys
-from pathlib import Path
 
 import hook_lib
 
-NAME = "claude-arc-review"
 SUFFIXES = (".tex", ".typ")
-# Two sentences at the 30-word cap in scientific-writing section 3. Below that
-# the change is a line edit, which the skill exempts.
-LINE_EDIT_WORDS = 60
-REVIEW = "review"
 
 MESSAGE = (
     "This session changed about {words} words of a .tex or .typ document and no "
@@ -44,11 +37,6 @@ MESSAGE = (
     "not the final report, or the edits were line edits only, say in one line "
     "that the arc review has not run, and stop. This reminder appears once."
 )
-
-
-def log_path(session: str) -> Path:
-    digest = hashlib.sha256(session.encode()).hexdigest()[:16]
-    return hook_lib.stamp_dir(NAME) / f"{digest}.log"
 
 
 def words_touched(tool_input: dict, cwd) -> int:
@@ -73,13 +61,13 @@ def record(session: str, tool_input: dict, cwd) -> None:
     if "subagent_type" in tool_input or "prompt" in tool_input:
         if not isinstance(description, str) or "arc review" not in description.lower():
             return
-        entry = REVIEW
+        entry = hook_lib.REVIEWED
     else:
         words = words_touched(tool_input, cwd)
         if not words:
             return
         entry = str(words)
-    log = log_path(session)
+    log = hook_lib.arc_file(session, ".log")
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
         # O_APPEND: parallel subagents log to one file.
@@ -89,21 +77,28 @@ def record(session: str, tool_input: dict, cwd) -> None:
         pass  # a missed reminder must not fail the edit
 
 
-def words_unreviewed(session: str) -> int:
-    """Words changed with no review; a turn that ran one starts the count over.
+def start_over_if_reviewed(session: str) -> None:
+    """A turn that ran a review starts the word count over.
 
     Edits made after the review in that turn are fixes to what it found, and
     counting them would ask for a review of the review.
     """
-    log = log_path(session)
+    log = hook_lib.arc_file(session, ".log")
     try:
-        entries = log.read_text(encoding="utf-8").split()
-        if REVIEW in entries:
+        if hook_lib.REVIEWED in log.read_text(encoding="utf-8").split():
             log.unlink()
-            return 0
     except OSError:
-        return 0
-    return sum(map(int, entries))
+        pass
+
+
+def claim_reminder(session: str, prompt: str) -> bool:
+    """True if this call is the one that gets to remind."""
+    try:
+        with hook_lib.arc_file(session, ".reminded").open("x") as stamp:
+            stamp.write(prompt)
+    except OSError:  # FileExistsError included
+        return False
+    return True
 
 
 def main():
@@ -121,14 +116,20 @@ def main():
         if isinstance(tool_input, dict):
             record(session, tool_input, data.get("cwd"))
         return
-    # stop_hook_active: another Stop hook already sent the model back to work.
-    if data.get("stop_hook_active") or data.get("agent_id"):
+    # background_tasks: the turn is only parked, perhaps on the reviewer itself,
+    # whose findings are still to be fixed.
+    if data.get("agent_id") or data.get("background_tasks"):
         return
-    words = words_unreviewed(session)
-    if words <= LINE_EDIT_WORDS:
-        return
-    if hook_lib.claim_for(NAME, session, None, "reminder", fallback=False):
-        print(json.dumps({"decision": "block", "reason": MESSAGE.format(words=words)}))
+    # stop_hook_active: a Stop hook, this one included, already sent the model
+    # back to work once.
+    if not data.get("stop_hook_active"):
+        prompt = data.get("prompt_id")
+        words = hook_lib.arc_words_due(session, prompt)
+        if words and claim_reminder(session, prompt):
+            reason = MESSAGE.format(words=words)
+            print(json.dumps({"decision": "block", "reason": reason}))
+            return
+    start_over_if_reviewed(session)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import io
 import json
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -78,7 +79,7 @@ def test_a_headless_session_does_not_ping(
     assert bool(spawned) is pings
 
 
-def test_codex_stop_payload_keeps_the_done_notification(notify):
+def test_codex_stop_payload_still_notifies(notify):
     """Codex's mapped Stop payload retains notify's existing disposition."""
     assert (
         notify.reason(
@@ -88,7 +89,7 @@ def test_codex_stop_payload_keeps_the_done_notification(notify):
                 "hook_event_name": "Stop",
             }
         )
-        == "done"
+        == "review"
     )
 
 
@@ -140,7 +141,7 @@ class TestReason:
         """Absent and empty have to behave alike. The field is optional in
         the host's schema, so reading a missing key as "something is running"
         would mute every turn on a host that omits it."""
-        assert notify.reason(payload) == "done"
+        assert notify.reason(payload) == "review"
 
     @pytest.mark.parametrize(
         "task",
@@ -162,6 +163,43 @@ class TestReason:
         the turn this fires for was already announced on the first pass."""
         payload = {"hook_event_name": "Stop", "stop_hook_active": True}
         assert notify.reason(payload) is None
+
+    @pytest.mark.parametrize(
+        ("message", "expected"),
+        [
+            ("Fixed.\n\nShall I merge it?", "question"),
+            ("Fixed.\n\n**Shall I merge it?**\n", "question"),
+            ("Why did it fail? A stale path.", "review"),
+            ("Fixed.", "review"),
+            (None, "review"),
+        ],
+    )
+    def test_a_reply_that_closes_on_a_question(self, notify, message, expected):
+        payload = {"hook_event_name": "Stop", "last_assistant_message": message}
+        assert notify.reason(payload) == expected
+
+    @pytest.mark.parametrize(
+        ("typed_ago", "woken_ago", "expected"),
+        [(5, None, "replied"), (600, None, "review"), (600, 5, "review")],
+        ids=["quick", "long", "long-job-closed-by-a-wake-up"],
+    )
+    def test_a_quick_reply_is_told_from_work(
+        self, notify, tmp_path, typed_ago, woken_ago, expected
+    ):
+        def entry(kind, ago):
+            at = datetime.now(UTC) - timedelta(seconds=ago)
+            return json.dumps({"origin": {"kind": kind}, "timestamp": at.isoformat()})
+
+        lines = [entry("human", typed_ago)]
+        if woken_ago is not None:
+            lines.append(entry("task-notification", woken_ago))
+        transcript = tmp_path / "t.jsonl"
+        transcript.write_text("\n".join(lines))
+        payload = {"hook_event_name": "Stop", "transcript_path": str(transcript)}
+        assert notify.reason(payload) == expected
+
+    def test_a_quick_reply_makes_no_sound(self, notify):
+        assert notify.SOUNDS["replied"] == ""
 
     @pytest.mark.parametrize(
         ("notification_type", "expected"),
@@ -305,7 +343,7 @@ class TestBanner:
 
 
 class TestEndToEnd:
-    def test_stop_plays_the_done_sound_and_names_the_project(
+    def test_stop_plays_the_review_sound_and_names_the_project(
         self,
         notify,
         monkeypatch,
@@ -343,7 +381,7 @@ class TestEndToEnd:
         no sound *and* no banner would make the knob indistinguishable from
         deleting the reason."""
         monkeypatch.setattr(sys, "platform", "darwin")
-        monkeypatch.setenv("CLAUDE_NOTIFY_SOUND_DONE", "")
+        monkeypatch.setenv("CLAUDE_NOTIFY_SOUND_REVIEW", "")
         feed(notify, monkeypatch, {"hook_event_name": "Stop"})
         assert not any("afplay" in argv[0] for argv in spawned)
         assert spawned
@@ -379,7 +417,7 @@ class TestEndToEnd:
     def test_an_environment_override_wins(self, notify, monkeypatch, spawned, tmp_path):
         monkeypatch.setattr(sys, "platform", "darwin")
         mac_sounds_present(notify, monkeypatch, tmp_path)
-        monkeypatch.setenv("CLAUDE_NOTIFY_SOUND_DONE", "Tink")
+        monkeypatch.setenv("CLAUDE_NOTIFY_SOUND_REVIEW", "Tink")
         feed(notify, monkeypatch, {"hook_event_name": "Stop"})
         assert any("Tink.aiff" in arg for argv in spawned for arg in argv)
 

@@ -339,6 +339,51 @@ def claim_for(name: str, session, agent, scope: str, *, fallback: bool) -> bool:
     return claim(name, f"{session}\0{agent or ''}\0{scope}", fallback=fallback)
 
 
+ARC_REVIEW = "claude-arc-review"
+# Two sentences at the 30-word cap in scientific-writing section 3. Below that
+# the change is a line edit, which the skill exempts.
+LINE_EDIT_WORDS = 60
+REVIEWED = "review"
+
+
+def arc_file(session: str, suffix: str) -> Path:
+    import hashlib
+
+    digest = hashlib.sha256(session.encode()).hexdigest()[:16]
+    return stamp_dir(ARC_REVIEW) / f"{digest}{suffix}"
+
+
+def arc_words_due(session, prompt) -> int:
+    """Words of a paper changed this session if this Stop owes a reminder, else 0.
+
+    arc-review blocks the Stop on this and notify stays quiet on it. The host
+    runs the two in parallel and neither sees the other's answer, so they must
+    reach the same one in either order. Hence the stamp holds the prompt it was
+    written for: one left by *this* Stop does not change the answer.
+    """
+    if not isinstance(session, str) or not isinstance(prompt, str):
+        return 0
+    try:
+        entries = arc_file(session, ".log").read_text(encoding="utf-8").split()
+    except OSError:
+        return 0
+    words = 0 if REVIEWED in entries else sum(map(int, entries))
+    if words <= LINE_EDIT_WORDS or arc_reminded(session) not in (None, "", prompt):
+        return 0
+    return words
+
+
+def arc_reminded(session: str) -> "str | None":
+    """The prompt whose Stop carried the session's reminder; None if none did.
+
+    "" is a stamp caught between its creation and its write.
+    """
+    try:
+        return arc_file(session, ".reminded").read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
 TRACE_NAME = "agent-config-hook-trace"
 
 
