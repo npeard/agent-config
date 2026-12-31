@@ -22,6 +22,6 @@ reason to differ leads the text.
 **Two reports in one directory:** one Snakefile each, with its own
 `DOCUMENT` and `BIB` (`""` if outside); share scripts and data, never
 another report's `build/`; list shared scripts as figure rule inputs;
-name pixi tasks by hand when basenames collide. In a test of five
-scaffolded reports, a shared bibliography raised `MissingInputException`
-and an `#image` into another report's unbuilt `build/` was not found.
+name pixi tasks by hand when basenames collide. A shared bibliography
+raises `MissingInputException`, and an `#image` into another report's
+unbuilt `build/` is not found.

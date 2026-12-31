@@ -33,8 +33,3 @@ section answers.
 
 - The first screen, about 25 lines, answers what and why.
 - A feature bullet: at most three sentences.
-
-Written against this repo's own README (6,276 words, 735 lines): an
-introduction and feature list in the first 70 lines, a file-by-file
-index in the last 380. Its owner judged it "far too long, dense", with
-"too many low-altitude details".

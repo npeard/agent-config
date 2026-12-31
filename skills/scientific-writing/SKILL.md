@@ -90,9 +90,9 @@ result, appears in neither; outside methods, prose names no code module.
 
 **One primary figure per question**, with a panel per evidence tier
 (analytic, synthetic, real); a tier gap is a result shown by adjacent
-panels, not a new section, since sectioning by tier spread one SMI
-quantity across 17 exhibits. A table is for lookup only, and an exhibit
-like any other.
+panels, not a new section, since sectioning by tier repeats one quantity
+across exhibits. A table is for lookup only, and an exhibit like any
+other.
 
 **An appendix holds derivations only**, behind a pointer from the body;
 its exhibits face the ablation read (`figures-alone.md` section 5). A

@@ -115,11 +115,10 @@ condition or a method stated.
 
 ## 4. Designer step
 
-Pruning cut 57 exhibits to 40, yet results stayed shaped by the
-experiment that produced them (ridge and LightGBM kept a table beside
-the all-model figure they belong in). So at round start, before the
-reads, redesign by question; section 5's candidates include the design
-and the exhibits it retires.
+Pruning alone leaves results grouped by the experiment that produced
+them, such as a table for one model beside the all-model figure it
+belongs in. So at round start, before the reads, redesign by question;
+section 5's candidates include the design and the exhibits it retires.
 
 Per question, one fresh designer subagent gets the question and an
 inventory of every result available for it: the result keys or files and
@@ -147,12 +146,11 @@ the failure.
 ## 5. Ablation read
 
 Scoring checks that each question is recovered, never what could go, so
-the SMI report reached 57 exhibits with one RMSE in about 17. The
-ablation read is the penalty. An exhibit is any figure or table,
-labelled or not; each panel counts as one. Appendix exhibits enter every
-read, so the appendix holds derivations only. The baseline is the
-current round's reads, passing or not: the pass is relative, so it holds
-on a failing draft.
+exhibits accumulate and repeat one value. The ablation read is the
+penalty. An exhibit is any figure or table, labelled or not; each panel
+counts as one. Appendix exhibits enter every read, so the appendix holds
+derivations only. The baseline is the current round's reads, passing or
+not: the pass is relative, so it holds on a failing draft.
 
 1. **Candidates** are the drops and merges proposed by either Reader 1
    run, plus each designed figure and the exhibits it retires.
