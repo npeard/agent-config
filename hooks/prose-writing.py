@@ -224,8 +224,8 @@ def main():
         # this parser lifts out of a shell command is whatever the tokenizer
         # produced, and can be an arbitrary string carrying spaces and
         # newlines. Quoting that back would put text the session did not
-        # author into context, which is the injection principle 5 forbids and
-        # which task-list.py has already been burned by once.
+        # author into context, which is an injection path
+        # task-list.py has already been burned by once.
         target = ""
     else:
         return

@@ -99,9 +99,9 @@ skill's questions, which is why the checker asks rather than decides --
 3. Does it belong in a lower tier -- a reference file, a hook, a script
    -- or a new skill, rather than more prose here?
 
-A warning is re-asked every run on purpose and is not ledgerable: the
-answer changes as the asset grows. Crossing the warn band is a prompt to
-review, never permission to keep going to the fail band.
+A warning is re-asked every run on purpose: the answer changes as the
+asset grows. Crossing the warn band is a prompt to review, never
+permission to keep going to the fail band.
 
 ## Prescribing: why hooks outrank skills and prose
 

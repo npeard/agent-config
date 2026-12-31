@@ -13,7 +13,7 @@ should feel heavier than adding a sentence, which is the whole point.
 
 The ceilings and the frontmatter parser now live in scripts/audit_assets.py
 and are imported here. This file remains the gate -- it is what fails the
-build -- while the script is the report the config-audit skill reads. The
+build -- while the script is the report. The
 measurements are not reimplemented here, because a test asserting that two
 copies of an implementation agree is a test that a refactor happened.
 
