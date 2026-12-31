@@ -43,13 +43,15 @@ points are fixed:
   why in the message.
 - **One code review per spec,** when it is fully implemented and before
   the final report: commit, then run it at high effort over the whole
-  branch (`/code-review`; on Codex,
+  branch (`/code-review high --include-nits`, since it files a broken
+  house rule as a nit and otherwise omits it; on Codex,
   `codex review --base <default branch>`, run escalated, since a sandbox
   failure means nothing was reviewed). Check each finding against the
   code before fixing it, then run the tests on the final tree. Phases,
   fixes and follow-ups get tests, not another review, unless one
   rewrites the logic; then review only that diff. A trivial change needs
-  no review.
+  no review. If the spec is written down, also check the branch against
+  it once with `standards-and-spec-review`.
 - **Once I approve the final report,** merge with `git merge --no-ff`,
   push, confirm CI and delete the branch. Open a PR only when I ask.
 - **Prose** -- a paper, talk, thesis, report or README -- follows

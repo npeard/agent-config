@@ -42,3 +42,8 @@ py-modules = [
     "gitutil",
     "prose_metrics",
 ]
+
+[tool.pytest.ini_options]
+# scratch/ is gitignored but still collected by a bare pytest, and its
+# experiments import packages this environment does not have.
+testpaths = ["tests"]
