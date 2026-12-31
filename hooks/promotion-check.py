@@ -16,20 +16,10 @@ Stdlib only, like every hook here: its interpreter is named in
 
 import fnmatch
 import json
-import os
 import sys
 
 import hook_lib
 
-# Resolution order: the env overrides, then the link the
-# installer writes, so the hook works from any clone path.
-MASTER_REPO = hook_lib.resolve(
-    os.path.expanduser(
-        os.environ.get("AGENT_CONFIG_REPO")
-        or os.environ.get("CLAUDE_CONFIG_REPO")
-        or "~/.agents/agent-config"
-    )
-).lower()
 PATTERNS = (
     "*/agents.md",
     "*/claude.md",
@@ -51,9 +41,7 @@ def promotable(file_path: str) -> bool:
     # Canonicalize before comparing: a symlinked or relative path would
     # otherwise never match a raw startswith/fnmatch.
     path = hook_lib.resolve(file_path).lower()
-    # The trailing slash matters: a bare prefix test would also swallow a
-    # sibling directory like "agent-config-other".
-    if path.startswith(MASTER_REPO + "/"):
+    if hook_lib.in_master_repo(path):
         return False
     # fnmatchcase, not fnmatch: both sides are already lowercased above, so
     # the platform-dependent normcase inside fnmatch would be a second,

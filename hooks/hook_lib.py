@@ -1,12 +1,14 @@
-"""What several hooks share: say-once markers, a shell tokenizer and splitter,
+"""What several hooks share: where this repo is, which prose files are drafts,
+say-once markers, a shell tokenizer and splitter, which papers a command
+changed, the arc-review word count,
 deny, and the opt-in hook trace.
 
 Not a hook: it carries no `# claude-hook:` marker, so the registrars skip it.
 The hooks `import hook_lib` plainly: both registrars run a hook as
 `python <path>` without -I or -P, so the script's own directory is on sys.path
 whatever the cwd. Registering a hook with either flag would break that import.
-Stdlib only, like the hooks that import it. hashlib, tempfile and
-subprocess are imported inside the functions that need them: poll-guard runs on every
+Stdlib only, like the hooks that import it. fnmatch, hashlib,
+tempfile and subprocess are imported inside the functions that need them: poll-guard runs on every
 shell call and only splits commands and reports denials.
 """
 
@@ -245,6 +247,71 @@ def resolve(path: str) -> str:
     return os.path.realpath(os.path.normpath(path)).replace(os.sep, "/")
 
 
+# Generated output, dependencies, agent configuration, and session-scoped
+# scaffolding: prose-shaped files that are nobody's draft. `build/` matters
+# most, since a Snakemake pipeline writes .tex into it, and advising a rewrite
+# of a generated file is worse than useless. `.claude/` matters because agent
+# and command definitions are Markdown but are configuration.
+NOT_A_DRAFT = (
+    # One level, not two: `*/skills/*/*` let a flat `skills/foo.md` through.
+    "*/skills/*",
+    "*/.claude/*",
+    "*/.codex/*",
+    "*/memory/*",
+    "*/docs/superpowers/*",
+    "*/scratch/*",
+    # The harness directs agents to write throwaway files to a scratchpad path.
+    "*/scratchpad/*",
+    "*/_build/*",
+    "*/.github/*",
+    "*/.git/*",
+    "*/node_modules/*",
+    "*/site-packages/*",
+    "*/build/*",
+    "*/.pixi/*",
+    "*/.venv/*",
+    "*/.tox/*",
+    "*/.snakemake/*",
+)
+
+
+def not_a_draft(path: str) -> bool:
+    """True if a resolved, lowercased path is throwaway, generated or config."""
+    import fnmatch
+    import tempfile
+
+    # Asked of the platform rather than pattern-matched, because the temp
+    # directory is /tmp, /private/tmp or /var/folders/... depending on the
+    # machine, and prose written there is by definition throwaway.
+    if path.startswith(resolve(tempfile.gettempdir()).lower() + "/"):
+        return True
+    # A worktree under .claude/ is a checkout, not configuration.
+    path = re.sub(r"^.*/\.claude/worktrees/[^/]+/", "/", path)
+    # fnmatchcase, not fnmatch: `path` is already lowercased, so fnmatch's
+    # platform-dependent normcase would be a second, invisible normalization.
+    return any(fnmatch.fnmatchcase(path, p) for p in NOT_A_DRAFT)
+
+
+# Resolution order: the env overrides, then the link the
+# installer writes, so a hook works from any clone path.
+MASTER_REPO = resolve(
+    os.path.expanduser(
+        os.environ.get("AGENT_CONFIG_REPO")
+        or os.environ.get("CLAUDE_CONFIG_REPO")
+        or "~/.agents/agent-config"
+    )
+).lower()
+
+
+def in_master_repo(path: str) -> bool:
+    """True if a resolved, lowercased path is inside agent-config itself.
+
+    The trailing slash matters: a bare prefix test would also swallow a sibling
+    directory like "agent-config-other".
+    """
+    return path.startswith(MASTER_REPO + "/")
+
+
 def stamp_dir(name: str) -> Path:
     """Where a hook's markers live, namespaced per user.
 
@@ -294,6 +361,134 @@ def claim_for(name: str, session, agent, scope: str, *, fallback: bool) -> bool:
     if not session:
         return fallback
     return claim(name, f"{session}\0{agent or ''}\0{scope}", fallback=fallback)
+
+
+PAPER_SUFFIXES = (".tex", ".typ")
+# Well inside the 10 s both registrars give a hook.
+GIT_TIMEOUT_SECONDS = 2
+FIRST_CALL_WINDOW_SECONDS = 10
+MAX_WALK_DEPTH = 3
+MAX_WALK_FILES = 200
+
+
+def previous_call(stamp: "Path | None") -> float:
+    """When the hook that owns `stamp` last ran; the stamp is moved to now.
+
+    Move it on every call, whatever the call goes on to do, so a Bash call is
+    credited only with what changed since the session's previous tool call.
+    None means there is no session to key a stamp on.
+    """
+    import time
+
+    since = time.time() - FIRST_CALL_WINDOW_SECONDS
+    if stamp is None:
+        return since
+    try:
+        since = stamp.stat().st_mtime
+    except OSError:
+        pass
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.touch()
+    except OSError:
+        pass
+    return since
+
+
+def walked(cwd: str) -> list[str]:
+    """The .tex and .typ files of a bounded walk, standing in for git."""
+    found, seen = [], 0
+    for directory, subdirs, files in os.walk(cwd):
+        if os.path.relpath(directory, cwd).count(os.sep) >= MAX_WALK_DEPTH:
+            subdirs.clear()
+        found += [
+            os.path.join(directory, f) for f in files if f.endswith(PAPER_SUFFIXES)
+        ]
+        seen += len(files)
+        if seen >= MAX_WALK_FILES:
+            break
+    return found
+
+
+def changed_papers(cwd: str, since: float) -> list[str]:
+    """.tex and .typ files under `cwd` changed after `since`, newest first.
+
+    Observed, not read off the command text: a program in a heredoc writes
+    files no shell parse can see, and a misread `cd` measures the wrong file.
+    """
+    import subprocess
+
+    try:
+        listed = subprocess.run(
+            ["git", "-C", cwd, "ls-files", "-z", "-m", "-o", "--exclude-standard"]
+            + ["--", "*.tex", "*.typ"],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_SECONDS,
+            check=True,
+        ).stdout
+        paths = {os.path.join(cwd, name) for name in listed.split("\0") if name}
+    except (OSError, subprocess.SubprocessError):
+        paths = set(walked(cwd))
+    stamped = []
+    for path in paths:
+        try:
+            mtime = os.stat(path).st_mtime
+        except OSError:
+            continue
+        if mtime > since:
+            stamped.append((mtime, path))
+    return [path for _, path in sorted(stamped, reverse=True)]
+
+
+ARC_REVIEW = "claude-arc-review"
+# Two sentences at the 30-word cap in scientific-writing section 3. Below that
+# the change is a line edit, which the skill exempts.
+LINE_EDIT_WORDS = 60
+# About a page more. The first reminder may land on a turn that is not the
+# final report, so it cannot be the only one.
+REMIND_AGAIN_WORDS = 500
+REVIEWED = "review"
+
+
+def arc_file(session: str, suffix: str) -> Path:
+    import hashlib
+
+    digest = hashlib.sha256(session.encode()).hexdigest()[:16]
+    return stamp_dir(ARC_REVIEW) / f"{digest}{suffix}"
+
+
+def arc_reminded(session: str) -> "tuple[str, int] | None":
+    """(prompt, words) of the last reminder since a review, if there was one."""
+    try:
+        text = arc_file(session, ".reminded").read_text(encoding="utf-8")
+        prompt, words = text.split()
+        return prompt, int(words)
+    except (OSError, ValueError):
+        return None
+
+
+def arc_words_due(session, prompt) -> int:
+    """Words of a paper changed unreviewed if this Stop owes a reminder, else 0.
+
+    arc-review blocks the Stop on this and notify stays quiet on it. The host
+    runs the two in parallel and neither sees the other's answer, so they must
+    reach the same one in either order. Hence the stamp names its prompt: one
+    left by *this* Stop does not change the answer.
+    """
+    if not isinstance(session, str) or not isinstance(prompt, str):
+        return 0
+    try:
+        entries = arc_file(session, ".log").read_text(encoding="utf-8").split()
+    except OSError:
+        return 0
+    if REVIEWED in entries:
+        return 0
+    words = sum(map(int, entries))
+    reminded = arc_reminded(session)
+    if reminded and reminded[0] != prompt:
+        return words if words - reminded[1] > REMIND_AGAIN_WORDS else 0
+    return words if words > LINE_EDIT_WORDS else 0
 
 
 TRACE_NAME = "agent-config-hook-trace"

@@ -276,6 +276,9 @@ Codex usage carries no prices, so it never estimates a cost.
   prose file is about to be written, because the task rarely announces
   itself as writing ("tighten section 3") and a coding workflow is what
   gets reached for otherwise.
+- `hooks/arc-review.py` -- at the end of a turn, reminds the session
+  that no arc review (`scientific-writing` section 6) has run, if `.tex`
+  or `.typ` edits went beyond a line edit. Claude Code only.
 - `hooks/hook_lib.py` -- not a hook: the module the hooks import for
   what they share (the docstring lists it).
 - `hooks/prose-feedback.py` -- after an edit to a `.tex` or `.typ` file
@@ -381,11 +384,14 @@ Codex usage carries no prices, so it never estimates a cost.
   the turn that left it open was announced when it ended. Only the
   orchestrating agent pings: a payload carrying `agent_id` (the host
   adds it inside a subagent) and the subagent notification types are
-  silent, and there is one ping per turn, with no delayed follow-up.
-  Sounds are a table at the top of the file, so they are
-  version-controlled and a new machine sounds like this one;
-  `CLAUDE_NOTIFY_OFF=1 claude` mutes a single session,
-  `CLAUDE_NOTIFY_SOUND_DONE=Tink` overrides one reason.
+  silent, and there is one ping per turn, with no delayed follow-up. A
+  headless `claude -p` session is silent too, since its turn returns to
+  whatever launched it. The banner says whether the reply closes on a
+  question, is work to review, or came within a minute of your last
+  message, which makes no sound. Sounds are a table at the top of the
+  file, so they are version-controlled and a new machine sounds like
+  this one; `CLAUDE_NOTIFY_OFF=1 claude` mutes a single session,
+  `CLAUDE_NOTIFY_SOUND_REVIEW=Tink` overrides one reason.
   Terminal-agnostic because the sound comes from the OS rather than a
   BEL written to a tty, so a bare terminal, the VSCode integrated
   terminal and tmux all behave alike. It replaces the

@@ -250,13 +250,26 @@ Per section:
   only the rendered text and figures, says what each section established
   and which sentences it would skip.
 
+**Arc review**, after any draft or revision beyond line edits, a single
+section included. One fresh subagent on a Sonnet-tier model, with the
+description "Arc review", gets the compiled document, the diff and this
+brief, not your reasoning:
+
+> Read the whole document, then the diff. Return: (1) each break in the
+> arc from question to conclusion; (2) each headline claim of the
+> abstract, introduction and conclusion, with the place its evidence is,
+> marked unsupported or broader than its evidence where it is; (3) each
+> claim the diff adds, drops, strengthens or weakens; (4) anything the
+> diff removed that another section relies on; (5) any symbol standing
+> for two quantities, or quantity with two symbols; (6) a ranked cut
+> list, naming every exhibit you inspected. Report only what a referee
+> would want fixed; "none" is a valid answer to any item.
+
+Check each finding against the text before acting on it. The final
+report says what the review found, or that it did not run and why.
+
 Per whole draft:
 
-- **Whole document**: one fresh subagent reads the compiled document,
-  not the diff. It checks the arc from question to conclusion, one
-  symbol per quantity throughout, and anything the edit removed that a
-  later section relies on. It returns a ranked cut list and names every
-  exhibit it inspected.
 - **Figures-alone test**, for a paper or report: Reader 1 scores the
   figures' evidence per question, blind Reader 2 infers the questions
   (`figures-alone.md`).
