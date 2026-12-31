@@ -4,10 +4,10 @@
 
 Fires after a Write, Edit, apply_patch or Bash call that changed a .tex or
 .typ file, and reports forward references (scripts/check_forward_refs.py, on
-the document that includes the file) and sentence shape
+the document that includes the file) and over-long sentences
 (scripts/prose_metrics.py, on the file itself, since it does not follow
-\\input). A number after each edit, against the session's first, changes
-sentence length where style advice did not.
+\\input). It names defects and their lines, never summary statistics, which
+would leave the agent to grade its own prose.
 
 A forward reference in a file the tool named blocks; one elsewhere in the
 document, or in a file only observed through Bash, is only listed. A block
@@ -164,7 +164,7 @@ def baseline(session, key: str, current):
     """The session's first measurement under `key`; records `current` if none."""
     if not session:
         return None
-    stamp = session_file(session, key, ".json")
+    stamp = session_file(session, key, ".count")
     try:
         stamp.parent.mkdir(parents=True, exist_ok=True)
         return json.loads(stamp.read_text(encoding="utf-8"))
@@ -179,48 +179,12 @@ def baseline(session, key: str, current):
     return None
 
 
-def signed(value: float, digits: int) -> str:
-    return f"{value:+.{digits}f}"
-
-
-def metrics_line(sentences: dict, first) -> str:
-    count, median, p90 = (
-        sentences["count"],
-        sentences["median_words"],
-        sentences["p90_words"],
-    )
-    chained = round(100 * sentences["chained_clause_rate"])
-    line = (
-        f"Prose: {count} sentences, median {median:g} words, p90 {p90:g}, "
-        f"{chained}% chained-clause"
-    )
-    # An all-zero delta says nothing, and omitting it keeps a repeat of the
-    # session's first report byte-identical to it, which repeats_last skips.
-    if first is None:
-        return line
-    deltas = (
-        count - first["count"],
-        median - first["median_words"],
-        p90 - first["p90_words"],
-        chained - round(100 * first["chained_clause_rate"]),
-    )
-    if not any(deltas):
-        return line
-    line += (
-        f" (since first this session: sentences {signed(deltas[0], 0)}, "
-        f"median {signed(deltas[1], 1)}, "
-        f"p90 {signed(deltas[2], 0)}, "
-        f"chained {signed(deltas[3], 0)} pp)"
-    )
-    # Said in words because a bare "+5" was measured not to work: agents
-    # shown only the delta kept splitting sentences. Conditional, because a
-    # rise is right when the edit was asked to add content.
-    if count > first["count"]:
-        line += (
-            "; if this edit revises existing prose, cut sentences rather than "
-            "split them"
-        )
-    return line
+# Words, not counts: shown a bare "+5", agents kept splitting sentences.
+# Conditional, because a rise is right when the edit was asked to add content.
+RISE_NOTE = (
+    "This file has more sentences than when this session first edited it; if "
+    "this edit revises existing prose, cut sentences rather than split them."
+)
 
 
 HERE_HEADER = (
@@ -267,13 +231,18 @@ def violation_lines(header: str, violations: list, root: str, room: int) -> list
     return lines
 
 
+LONG_HEADER = "Sentences over {limit} words; drop a clause before splitting:"
+
+
 def long_lines(sentences: dict, room: int) -> list[str]:
     # The script's own threshold, so the hook cannot disagree with it.
     threshold = sentences["long_threshold_words"]
     over = [s for s in sentences["longest"] if s["words"] > threshold]
     over.sort(key=lambda s: -s["words"])
-    out = []
-    for item in over[: min(MAX_LONGEST, max(room, 0))]:
+    if not over or room < 2:
+        return []
+    out = [LONG_HEADER.format(limit=threshold)]
+    for item in over[: min(MAX_LONGEST, room - 1)]:
         text = " ".join(item["text"].split())
         if len(text) > EXCERPT_CHARS:
             text = text[: EXCERPT_CHARS - 3] + "..."
@@ -371,20 +340,23 @@ def file_lines(path, measured, session, share, elsewhere):
         for v in violations
         if hook_lib.resolve(v["file"]).lower() == hook_lib.resolve(path).lower()
     ]
-    # One line is kept for the metrics.
-    lines = violation_lines(HERE_HEADER, here, root, share - 1)
-    lines += violation_lines(ELSEWHERE_HEADER, elsewhere, root, share - 1 - len(lines))
+    note = []
     if sentences:
-        # Recorded even when nothing is said, so a later breach reports its
-        # delta against the session's first measurement.
-        first = baseline(session, path, sentences)
-        # `share - 1`: the metrics line takes one of the room long_lines gets.
-        over = long_lines(sentences, share - 1 - len(lines))
-        flagged = inline_lines(inline, share - 1 - len(lines) - len(over))
-        if lines or over or flagged:
-            lines.append(metrics_line(sentences, first))
-            lines += over + flagged
+        # Recorded even when nothing is said, so a later breach is compared
+        # with the session's first measurement.
+        first = baseline(session, path, sentences["count"])
+        if first is not None and sentences["count"] > first:
+            note = [RISE_NOTE]
+            share -= 1
+    lines = violation_lines(HERE_HEADER, here, root, share)
+    lines += violation_lines(ELSEWHERE_HEADER, elsewhere, root, share - len(lines))
+    if sentences:
+        lines += long_lines(sentences, share - len(lines))
+        lines += inline_lines(inline, share - len(lines))
     lines += density_lines(density, share - len(lines))
+    # Only beside a finding: a rise alone is what adding content looks like.
+    if lines:
+        lines += note
     return lines, bool(here)
 
 

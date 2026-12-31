@@ -85,11 +85,13 @@ def feedback(out: str) -> tuple[dict, str]:
     return parsed, specific["additionalContext"]
 
 
-def test_clean_write_gives_metrics_as_context_not_a_block(tmp_path: Path):
+def test_long_sentence_is_context_not_a_block_and_carries_no_statistics(tmp_path: Path):
     path = project(tmp_path, BACKWARD)
     parsed, context = feedback(run(write(path), tmp_path))
     assert "decision" not in parsed
-    assert "3 sentences" in context
+    assert "Sentences over 30 words" in context
+    for statistic in ("median", "p90", "chained", "Prose:"):
+        assert statistic not in context
     assert "forward" not in context.lower()
 
 
@@ -145,10 +147,22 @@ def test_rising_sentence_count_is_called_out_once(tmp_path: Path):
     path.write_text(BACKWARD.replace("again.", "again. Split here."))
     _, second = feedback(run(write(path), tmp_path))
     assert (
-        "if this edit revises existing prose, cut sentences rather than "
-        "split them" in second
+        second.count(
+            "if this edit revises existing prose, cut sentences rather than split them"
+        )
+        == 1
     )
-    assert second.count("+1") == 1
+    # A different session starts its own baseline.
+    _, other = feedback(run(write(path, session="s2"), tmp_path))
+    assert "cut sentences" not in other
+
+
+def test_rising_sentence_count_alone_is_silent(tmp_path: Path):
+    clean = FORWARD.replace("first", "now").replace("sec:b", "sec:a")
+    path = project(tmp_path, clean)
+    assert run(write(path), tmp_path) == ""
+    path.write_text(clean.replace("Later one.", "Later one. Added one."))
+    assert run(write(path), tmp_path) == ""
 
 
 def test_violations_capped_at_ten_with_a_count_of_the_rest(tmp_path: Path):
@@ -180,21 +194,6 @@ def test_no_long_sentences_means_no_sentence_listing(tmp_path: Path):
     assert "words)" not in context
 
 
-def test_delta_against_first_measurement_this_session(tmp_path: Path):
-    path = project(tmp_path, BACKWARD)
-    _, first = feedback(run(write(path), tmp_path))
-    assert "since first" not in first
-    path.write_text(
-        BACKWARD.replace("\\end{document}", "\nExtra one here.\n\\end{document}")
-    )
-    _, second = feedback(run(write(path), tmp_path))
-    assert "4 sentences" in second
-    assert "+1" in second and "since first" in second
-    # A different session starts its own baseline.
-    _, other = feedback(run(write(path, session="s2"), tmp_path))
-    assert "since first" not in other
-
-
 def test_typst_file_is_measured(tmp_path: Path):
     path = project(
         tmp_path,
@@ -202,7 +201,7 @@ def test_typst_file_is_measured(tmp_path: Path):
         "p.typ",
     )
     _, context = feedback(run(write(path), tmp_path))
-    assert "3 sentences" in context
+    assert "word0 word1" in context
 
 
 def test_included_file_runs_on_the_root_tex(tmp_path: Path):
@@ -223,7 +222,7 @@ def test_included_file_is_measured_itself_not_its_root(tmp_path: Path):
     project(tmp_path, "\\begin{document}\n\\input{ch/one}\n\\end{document}\n")
     path = project(tmp_path, f"One here. Two here. Three {LONG}.\n", "ch/one.tex")
     _, context = feedback(run(write(path), tmp_path))
-    assert "3 sentences" in context
+    assert "word0 word1" in context
 
 
 def test_codex_apply_patch_headers_name_the_file(tmp_path: Path):
@@ -239,7 +238,7 @@ def test_codex_apply_patch_headers_name_the_file(tmp_path: Path):
         "tool_input": {"command": patch},
     }
     _, context = feedback(run(payload, tmp_path))
-    assert "3 sentences" in context
+    assert "word0 word1" in context
 
 
 def repo(tmp_path: Path) -> Path:
@@ -269,7 +268,7 @@ def test_bash_write_is_measured_by_its_effect(tmp_path: Path):
     (root / "sub").mkdir()
     (root / "sub" / "x.tex").write_text(f"One here. Two here. Three {LONG}.\n")
     _, context = feedback(run(bash(root), tmp_path))
-    assert "3 sentences" in context
+    assert "word0 word1" in context
 
 
 def test_bash_rewrite_of_a_tracked_file_is_measured(tmp_path: Path):
@@ -279,7 +278,7 @@ def test_bash_rewrite_of_a_tracked_file_is_measured(tmp_path: Path):
     run_git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
     (root / "main.tex").write_text(BACKWARD.replace("again.", "again. Split here."))
     _, context = feedback(run(bash(root), tmp_path))
-    assert "4 sentences" in context
+    assert "word0 word1" in context
 
 
 def test_bash_that_writes_nothing_is_silent(tmp_path: Path):
@@ -302,7 +301,7 @@ def test_non_git_directory_falls_back_to_a_walk(tmp_path: Path):
     (root / "a" / "b").mkdir(parents=True)
     (root / "a" / "b" / "x.tex").write_text(f"One here. Two here. Three {LONG}.\n")
     _, context = feedback(run(bash(root), tmp_path))
-    assert "3 sentences" in context
+    assert "word0 word1" in context
 
 
 def test_bash_reports_at_most_two_files_newest_first(tmp_path: Path):
@@ -439,7 +438,7 @@ def test_both_scripts_run_concurrently(tmp_path: Path):
                 "p90_words": 4,
                 "chained_clause_rate": 0,
                 "long_threshold_words": 30,
-                "longest": [],
+                "longest": [{"words": 40, "line": 7, "text": "Too long."}],
             }
         },
     }
@@ -453,7 +452,7 @@ def test_both_scripts_run_concurrently(tmp_path: Path):
     path = project(tmp_path, FORWARD)
     _, text = feedback(run(write(path), tmp_path, hook))
     assert "sec:z" in text
-    assert "2 sentences" in text
+    assert "line 7 (40 words)" in text
 
 
 def test_malformed_payloads_are_silent(tmp_path: Path):
@@ -500,7 +499,7 @@ def violating(count: int, label: str) -> str:
     return "\\begin{document}\n\\section{A}\n" + refs + defs + "\\end{document}\n"
 
 
-def test_truncation_keeps_more_line_and_metrics_for_every_file(tmp_path: Path):
+def test_truncation_keeps_more_line_for_every_file(tmp_path: Path):
     first = project(tmp_path, violating(12, "a"), "a.tex")
     second = project(tmp_path, violating(12, "b"), "b.tex")
     payload = {
@@ -515,7 +514,6 @@ def test_truncation_keeps_more_line_and_metrics_for_every_file(tmp_path: Path):
     assert parsed["decision"] == "block"
     assert len(reason.splitlines()) <= 15
     assert reason.count("more)") == 2
-    assert reason.count("Prose:") == 2
 
 
 def test_shared_root_lists_elsewhere_once(tmp_path: Path):
@@ -536,17 +534,19 @@ def test_shared_root_lists_elsewhere_once(tmp_path: Path):
     assert reason.count(ELSEWHERE) == 1
 
 
-def test_no_session_id_means_no_stamp_and_no_delta(tmp_path: Path):
+def test_no_session_id_means_no_stamp_and_no_rise_note(tmp_path: Path):
     root = repo(tmp_path)
     (root / "main.tex").write_text(BACKWARD)
     payload = {k: v for k, v in bash(root).items() if k != "session_id"}
     _, first = feedback(run(payload, tmp_path))
-    assert "since first" not in first
+    assert "cut sentences" not in first
+    path = root / "main.tex"
+    path.write_text(BACKWARD.replace("again.", "again. Split here."))
     # Nothing was stamped, so the same fresh file is reported again.
     _, second = feedback(run(payload, tmp_path))
-    assert "since first" not in second
+    assert "cut sentences" not in second
     assert not list((tmp_path / "state").rglob("*.stamp"))
-    assert not list((tmp_path / "state").rglob("*.json"))
+    assert not list((tmp_path / "state").rglob("*.count"))
 
 
 def test_crafted_file_name_is_framed_as_data(tmp_path):
