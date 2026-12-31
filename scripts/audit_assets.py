@@ -67,8 +67,7 @@ REFERENCE_MAX_WORDS = 5800
 # seven skills here exceeded the body ceiling while the gate reported all
 # seven comfortably under -- humanizer at 4878 words, 244% of it.
 #
-# Deliberately larger than the body ceiling. Measured against 2000 this would
-# report standards-and-spec-review (803 + 1390), whose split into a body plus
+# Deliberately larger than the body ceiling, since a split into a body plus
 # one reference is exactly what these budgets ask for. Derived rather than
 # picked, so it cannot be tuned to exempt an asset: a skill may cost one body
 # and one full reference per invocation, and needing more than that means a

@@ -305,9 +305,11 @@ class TestStandardsPointerIntegrity:
     def test_rules_are_numbered_consecutively_from_one(self):
         assert self.rules() == [str(i) for i in range(1, len(self.rules()) + 1)]
 
-    def test_the_review_skill_states_the_right_count(self):
-        """SKILL.md names the number of rules, so it drifts silently too."""
-        path = REPO_ROOT / "skills" / "standards-and-spec-review" / "SKILL.md"
+    def test_the_standards_file_states_the_right_count(self):
+        """The smells section names the number of rules, so it drifts silently."""
+        path = (
+            REPO_ROOT / "skills" / "standards-and-spec-review" / "CODING_STANDARDS.md"
+        )
         spelled = {
             8: "eight",
             9: "nine",
@@ -323,5 +325,5 @@ class TestStandardsPointerIntegrity:
         # the opposite of what a drift gate is for.
         assert word, f"no spelling known for {n} rules; extend this table"
         assert word in path.read_text(), (
-            f"SKILL.md should say '{word} house rules' for {n} rules"
+            f"CODING_STANDARDS.md should say '{word} rules' for {n} rules"
         )

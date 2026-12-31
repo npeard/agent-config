@@ -49,7 +49,8 @@ points are fixed:
   code before fixing it, then run the tests on the final tree. Phases,
   fixes and follow-ups get tests, not another review, unless one
   rewrites the logic; then review only that diff. A trivial change needs
-  no review.
+  no review. If the spec is written down, also check the branch against
+  it once with `standards-and-spec-review`.
 - **Once I approve the final report,** merge with `git merge --no-ff`,
   push, confirm CI and delete the branch. Open a PR only when I ask.
 - **Prose** -- a paper, talk, thesis, report or README -- follows

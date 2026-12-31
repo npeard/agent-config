@@ -1,9 +1,8 @@
 # Coding standards
 
 The single definition of the house rules. The master `AGENTS.md` lists
-these by name as author-facing triggers and points here; `SKILL.md`
-carries the review process and points here. Neither restates the
-content, so there is one place to change a rule.
+these by name as author-facing triggers and points here without
+restating the content, so there is one place to change a rule.
 
 **Layering.** These are cross-project rules and travel with the skill. A
 project's own `CODING_STANDARDS.md` or `CLAUDE.md` layers on top and
