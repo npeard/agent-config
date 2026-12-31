@@ -361,7 +361,7 @@ def test_a_launch_passes_when_the_marker_cannot_be_written(
 ):
     blocked = tmp_path / "file"
     blocked.write_text("")
-    monkeypatch.setattr(compute_guard.hook_lib, "stamp_dir", lambda name: blocked)
+    monkeypatch.setattr(compute_guard.hook_lib, "stamp_dir", lambda name: blocked / "x")
     assert launch(LAUNCH, monkeypatch, capsys) is None
 
 
