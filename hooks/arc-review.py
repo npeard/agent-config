@@ -90,12 +90,19 @@ def record(session: str, tool_input: dict, cwd) -> None:
 
 
 def words_unreviewed(session: str) -> int:
+    """Words changed with no review; a turn that ran one starts the count over.
+
+    Edits made after the review in that turn are fixes to what it found, and
+    counting them would ask for a review of the review.
+    """
+    log = log_path(session)
     try:
-        entries = log_path(session).read_text(encoding="utf-8").split()
+        entries = log.read_text(encoding="utf-8").split()
+        if REVIEW in entries:
+            log.unlink()
+            return 0
     except OSError:
         return 0
-    if REVIEW in entries:
-        entries = entries[len(entries) - entries[::-1].index(REVIEW) :]
     return sum(map(int, entries))
 
 

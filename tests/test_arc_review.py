@@ -85,6 +85,13 @@ def test_silent_once_reviewed_until_the_paper_changes_again(hook):
     assert hook("Stop")
 
 
+def test_fixing_what_the_review_found_does_not_ask_for_another(hook):
+    edit(hook)
+    dispatch(hook, "Arc review")
+    edit(hook)
+    assert hook("Stop") == ""
+
+
 def test_another_subagent_is_not_an_arc_review(hook):
     edit(hook)
     dispatch(hook, "Check citations")

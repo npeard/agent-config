@@ -251,8 +251,9 @@ Per section:
   and which sentences it would skip.
 
 **Arc review**, after any draft or revision beyond line edits, a single
-section included. One fresh subagent, with the description "Arc review",
-gets the compiled document, the diff and this brief, not your reasoning:
+section included. One fresh subagent on a Sonnet-tier model, with the
+description "Arc review", gets the compiled document, the diff and this
+brief, not your reasoning:
 
 > Read the whole document, then the diff. Return: (1) each break in the
 > arc from question to conclusion; (2) each headline claim of the
